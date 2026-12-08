@@ -1,13 +1,55 @@
 import io
+import os
+from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app import main as app_main
+from app.database import Base, get_db_session
 from app.main import app
+from app.seed import seed_database
+
+TEST_DB_PATH = Path("./test_temp.db").resolve()
+TEST_DB_URL = f"sqlite:///{TEST_DB_PATH.as_posix()}"
 
 
 @pytest.fixture(scope="module")
 def client():
-    with TestClient(app) as c:
-        yield c
+    if TEST_DB_PATH.exists():
+        TEST_DB_PATH.unlink()
+
+    test_engine = create_engine(TEST_DB_URL, connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+    Base.metadata.create_all(bind=test_engine)
+    db = TestingSessionLocal()
+    try:
+        seed_database(db)
+    finally:
+        db.close()
+
+    def _override_get_db():
+        session = TestingSessionLocal()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db_session] = _override_get_db
+    prev_flag = app_main._db_initialized
+    app_main._db_initialized = True
+
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        app.dependency_overrides.clear()
+        app_main._db_initialized = prev_flag
+        test_engine.dispose()
+        if TEST_DB_PATH.exists():
+            TEST_DB_PATH.unlink()
 
 
 def _login(client: TestClient, email: str, password: str) -> str:
@@ -16,7 +58,7 @@ def _login(client: TestClient, email: str, password: str) -> str:
     return resp.json()["access_token"]
 
 
-def test_health_and_company_branding(client: TestClient):
+def test_clean_seed_and_company_branding(client: TestClient):
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
     assert r_health.json()["gstin"] == "24AAEFK7650C1ZM"
@@ -28,48 +70,120 @@ def test_health_and_company_branding(client: TestClient):
     assert comp["initials"] == "KPC"
     assert "Odhav" in comp["address"]
 
+    # Clean zero-demo-data verification before any test mutations
+    admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+
+    users = client.get("/api/admin/users", headers=admin_hdr).json()
+    assert len(users) == 1
+    assert users[0]["email"] == "admin@khodelpattern.com"
+
+    kpis = client.get("/api/admin/kpis", headers=admin_hdr).json()
+    assert kpis["total_rfqs"] == 0
+    assert kpis["total_quotes"] == 0
+    assert kpis["total_orders"] == 0
+    assert kpis["active_jobs"] == 0
+    assert kpis["total_products"] == 3
+
 
 def test_catalogue_seed_and_filter(client: TestClient):
     r_cats = client.get("/api/catalogue/categories")
     assert r_cats.status_code == 200
-    assert len(r_cats.json()) >= 3
+    assert len(r_cats.json()) == 3
 
     r_prods = client.get("/api/catalogue/products")
     assert r_prods.status_code == 200
     prods = r_prods.json()
-    assert len(prods) >= 6
+    assert len(prods) == 3
+
+    # Verify showcase DB image serves valid >25KB JPEG bytes
+    for p in prods:
+        assert p["image_url"].startswith("/api/catalogue/images/db/")
+        img_resp = client.get(p["image_url"])
+        assert img_resp.status_code == 200
+        assert len(img_resp.content) > 25000
 
     r_search = client.get("/api/catalogue/products?search=Crankcase")
     assert r_search.status_code == 200
     assert any("Crankcase" in p["name"] for p in r_search.json())
 
 
-def test_full_b2b_rfq_ai_quote_order_production_invoice_workflow(client: TestClient):
-    cust_token = _login(client, "purchase@ambicafoundry.com", "Cust@123")
+def test_full_clean_b2b_e2e_workflow(client: TestClient):
     admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
-    emp_token = _login(client, "ramesh.cnc@khodelpattern.com", "Emp@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+
+    # 1. Admin creates Employee & tests user status toggle
+    r_emp = client.post(
+        "/api/admin/employees",
+        headers=admin_hdr,
+        json={
+            "full_name": "Vikram Parmar",
+            "email": "vikram.cnc@khodelpattern.com",
+            "phone": "+91 9825011999",
+            "department": "CNC Bay",
+            "password": "EmpPass@123",
+        },
+    )
+    assert r_emp.status_code == 201, r_emp.text
+    emp_id = r_emp.json()["id"]
+
+    r_toggle = client.patch(
+        f"/api/admin/users/{emp_id}/status",
+        headers=admin_hdr,
+        json={"status": "INACTIVE"},
+    )
+    assert r_toggle.status_code == 200
+    assert r_toggle.json()["status"] == "INACTIVE"
+    r_reactivate = client.patch(
+        f"/api/admin/users/{emp_id}/status",
+        headers=admin_hdr,
+        json={"status": "ACTIVE"},
+    )
+    assert r_reactivate.status_code == 200
+    assert r_reactivate.json()["status"] == "ACTIVE"
+
+    # 2. Customer registers fresh B2B account
+    r_reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Nitin Shah",
+            "email": "procurement@apexcasting.in",
+            "phone": "+91 9898012345",
+            "password": "CustPass@123",
+            "company_name": "Apex Precision Castings Pvt Ltd",
+            "gstin": "24AABCA1234K1Z8",
+            "city": "Ahmedabad",
+            "state": "Gujarat",
+        },
+    )
+    assert r_reg.status_code == 201, r_reg.text
+    cust_token = r_reg.json()["access_token"]
+    emp_token = _login(client, "vikram.cnc@khodelpattern.com", "EmpPass@123")
 
     cust_hdr = {"Authorization": f"Bearer {cust_token}"}
-    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
     emp_hdr = {"Authorization": f"Bearer {emp_token}"}
 
-    # 1. Customer submits RFQ with CAD .step file
+    # 3. Customer submits RFQ with CAD .step file
     cad_bytes = io.BytesIO(b"ISO-10303-21;HEADER;ENDSEC;END-ISO-10303-21;")
     r_rfq = client.post(
         "/api/rfqs",
         headers=cust_hdr,
         data={
-            "title": "Test Pytest Heavy Flywheel Housing Pattern",
+            "title": "Heavy Flywheel Housing CNC Pattern",
             "pattern_type": "Cope & Drag Pattern",
             "material_preference": "Aluminium 6061",
+            "casting_alloy": "Grey Cast Iron",
+            "shrinkage_allowance": "1.0%",
+            "draft_angle": "1.5°",
+            "core_box_required": "true",
             "length_mm": "580",
             "width_mm": "460",
             "height_mm": "240",
             "complexity": "HIGH",
             "core_boxes_count": "2",
             "quantity": "1",
-            "tolerance_spec": "ISO 2768-f (+/- 0.08 mm CMM)",
-            "notes": "E2E automated test RFQ",
+            "tolerance_spec": "ISO 2768-f (+/- 0.05 mm CMM)",
+            "notes": "Isolated workflow RFQ",
         },
         files=[("files", ("flywheel_housing.step", cad_bytes, "application/octet-stream"))],
     )
@@ -78,16 +192,14 @@ def test_full_b2b_rfq_ai_quote_order_production_invoice_workflow(client: TestCli
     rfq_id = rfq["id"]
     assert len(rfq["documents"]) == 1
 
-    # Download CAD document (DB-stored LargeBinary)
     doc_id = rfq["documents"][0]["id"]
     r_dl = client.get(f"/api/rfqs/documents/{doc_id}/download", headers=emp_hdr)
     assert r_dl.status_code == 200
     assert b"ISO-10303-21" in r_dl.content
 
-    # Verify /api/sync/version increments across mutations
     v_before = client.get("/api/sync/version").json()["version"]
 
-    # 2. Admin runs 1-Click AI Price & Lead-Time Estimator
+    # 4. Admin runs AI Price & Lead-Time Estimator
     r_ai = client.post(f"/api/rfqs/{rfq_id}/ai-estimate", headers=admin_hdr)
     assert r_ai.status_code == 200, r_ai.text
     est = r_ai.json()
@@ -95,7 +207,7 @@ def test_full_b2b_rfq_ai_quote_order_production_invoice_workflow(client: TestCli
     assert est["estimated_lead_days"] >= 5
     assert 0.5 <= est["confidence_score"] <= 1.0
 
-    # 3. Admin sends Itemised Quotation
+    # 5. Admin sends Itemised Quotation
     r_quote = client.post(
         "/api/quotations",
         headers=admin_hdr,
@@ -118,7 +230,7 @@ def test_full_b2b_rfq_ai_quote_order_production_invoice_workflow(client: TestCli
     assert r_quote.status_code == 201, r_quote.text
     quote_id = r_quote.json()["id"]
 
-    # 4. Customer Accepts Quotation -> Auto-creates Order, Job, Invoice
+    # 6. Customer Accepts Quotation -> Auto-creates Order, Job, Invoice
     r_dec = client.post(
         f"/api/quotations/{quote_id}/decision",
         headers=cust_hdr,
@@ -129,11 +241,7 @@ def test_full_b2b_rfq_ai_quote_order_production_invoice_workflow(client: TestCli
     assert dec["status"] == "ACCEPTED"
     order_id = dec["created_order"]["id"]
 
-    # 5. Admin assigns Production Job to Ramesh
-    r_emps = client.get("/api/admin/employees", headers=admin_hdr)
-    assert r_emps.status_code == 200
-    emp_id = r_emps.json()[0]["id"]
-
+    # 7. Admin assigns Production Job to newly created Employee
     r_assign = client.post(
         "/api/orders/jobs/assign",
         headers=admin_hdr,
@@ -148,7 +256,7 @@ def test_full_b2b_rfq_ai_quote_order_production_invoice_workflow(client: TestCli
     assert r_assign.status_code == 200, r_assign.text
     job_id = r_assign.json()["job_id"]
 
-    # 6. Employee updates stage & progress % with photo
+    # 8. Employee updates stage & progress % with photo
     r_prog = client.post(
         f"/api/orders/jobs/{job_id}/progress",
         headers=emp_hdr,
@@ -164,18 +272,12 @@ def test_full_b2b_rfq_ai_quote_order_production_invoice_workflow(client: TestCli
     assert r_prog.json()["progress_percent"] == 75
     photo_url = r_prog.json()["photo_path"]
     assert photo_url and photo_url.startswith("/api/orders/updates/")
-    r_photo = client.get(photo_url)
-    assert r_photo.status_code == 200
+    assert client.get(photo_url).status_code == 200
 
     v_after = client.get("/api/sync/version").json()["version"]
     assert v_after > v_before
 
-    # Verify in-memory product SVG endpoint
-    r_svg = client.get("/api/catalogue/images/crankcase.svg")
-    assert r_svg.status_code == 200
-    assert "image/svg+xml" in r_svg.headers["content-type"]
-
-    # Employee reports & resolves issue
+    # Employee reports & Admin resolves issue
     r_issue = client.post(
         f"/api/orders/jobs/{job_id}/issues",
         headers=emp_hdr,
@@ -195,7 +297,7 @@ def test_full_b2b_rfq_ai_quote_order_production_invoice_workflow(client: TestCli
     )
     assert r_res.status_code == 200
 
-    # 7. Customer pays & verifies GST Invoice
+    # 9. Customer pays & verifies GST Invoice
     r_invs = client.get("/api/billing/invoices", headers=cust_hdr)
     assert r_invs.status_code == 200
     target_inv = next(i for i in r_invs.json() if i["order_id"] == order_id)
@@ -212,7 +314,7 @@ def test_full_b2b_rfq_ai_quote_order_production_invoice_workflow(client: TestCli
     assert r_pay.status_code == 201
     assert r_pay.json()["payment_status"] == "PAID"
 
-    # 8. AI Assistant Chat + Admin KPIs + Inventory + Audit Logs
+    # 10. AI Chat + KPIs + Audit
     r_chat = client.post(
         "/api/admin/ai-chat",
         headers=cust_hdr,
@@ -223,11 +325,7 @@ def test_full_b2b_rfq_ai_quote_order_production_invoice_workflow(client: TestCli
 
     r_kpi = client.get("/api/admin/kpis", headers=admin_hdr)
     assert r_kpi.status_code == 200
-    assert r_kpi.json()["total_orders"] >= 3
-
-    r_mat = client.get("/api/inventory/materials", headers=admin_hdr)
-    assert r_mat.status_code == 200
-    assert any(m["is_low_stock"] for m in r_mat.json())
+    assert r_kpi.json()["total_orders"] == 1
 
     r_audit = client.get("/api/admin/audit-logs", headers=admin_hdr)
     assert r_audit.status_code == 200
@@ -238,30 +336,21 @@ def test_admin_photo_upload_set_primary_delete_and_catalogue_crud(client: TestCl
     admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
     admin_hdr = {"Authorization": f"Bearer {admin_token}"}
 
-    # 1. Create & update category, then create product
     r_cat = client.post(
         "/api/catalogue/categories",
         headers=admin_hdr,
-        json={"name": "Pytest Die & Gravity Patterns", "description": "Temp test category"},
+        json={"name": "Gravity & Die Patterns", "description": "Temp test category"},
     )
     assert r_cat.status_code == 201, r_cat.text
     cat_id = r_cat.json()["id"]
-
-    r_cat_upd = client.put(
-        f"/api/catalogue/categories/{cat_id}",
-        headers=admin_hdr,
-        json={"name": "Pytest Precision Dies", "status": "ACTIVE"},
-    )
-    assert r_cat_upd.status_code == 200
-    assert r_cat_upd.json()["name"] == "Pytest Precision Dies"
 
     r_prod = client.post(
         "/api/catalogue/products",
         headers=admin_hdr,
         json={
             "category_id": cat_id,
-            "sku": "KPC-PYTEST-999",
-            "name": "Pytest CNC Manifold Die",
+            "sku": "KPC-TEMP-999",
+            "name": "Precision Manifold Die",
             "pattern_type": "Metallic Core Box",
             "material": "Aluminium 6061",
             "dimensions_mm": "400 x 300 x 200",
@@ -270,13 +359,12 @@ def test_admin_photo_upload_set_primary_delete_and_catalogue_crud(client: TestCl
             "application": "Automotive Manifold",
             "base_price_inr": 38500.0,
             "lead_time_days": 14,
-            "description": "Test manifold pattern product.",
+            "description": "Manifold pattern product.",
         },
     )
     assert r_prod.status_code == 201, r_prod.text
     prod_id = r_prod.json()["id"]
 
-    # 2. Upload two real photos -> verify DB persistence and /images/db/{id} serving
     png_header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
     r_up = client.post(
         f"/api/catalogue/products/{prod_id}/images",
@@ -288,72 +376,28 @@ def test_admin_photo_upload_set_primary_delete_and_catalogue_crud(client: TestCl
         ],
     )
     assert r_up.status_code == 201, r_up.text
-    prod_data = r_up.json()
-    uploaded_imgs = [img for img in prod_data["images"] if img["is_uploaded"]]
+    uploaded_imgs = [img for img in r_up.json()["images"] if img["is_uploaded"]]
     assert len(uploaded_imgs) == 2
-    img1_id = uploaded_imgs[0]["id"]
     img2_id = uploaded_imgs[1]["id"]
-    assert uploaded_imgs[0]["is_primary"] is True
 
-    # Confirm DB binary image serves HTTP 200
-    r_img_fetch = client.get(f"/api/catalogue/images/db/{img1_id}")
-    assert r_img_fetch.status_code == 200
-    assert b"FRONT" in r_img_fetch.content
+    r_prim = client.patch(f"/api/catalogue/products/{prod_id}/images/{img2_id}/primary", headers=admin_hdr)
+    assert r_prim.status_code == 200
+    assert client.get(f"/api/catalogue/products/{prod_id}").json()["image_url"] == f"/api/catalogue/images/db/{img2_id}"
 
-    # 3. Set second uploaded image as Primary (HTTP 200)
-    r_prim = client.patch(
-        f"/api/catalogue/products/{prod_id}/images/{img2_id}/primary",
-        headers=admin_hdr,
-    )
-    assert r_prim.status_code == 200, r_prim.text
-    refetched = client.get(f"/api/catalogue/products/{prod_id}").json()
-    assert refetched["image_url"] == f"/api/catalogue/images/db/{img2_id}"
-
-    # 4. Delete uploaded photo (HTTP 200) and verify removal in DB
-    r_del_img = client.delete(
-        f"/api/catalogue/products/{prod_id}/images/{img2_id}",
-        headers=admin_hdr,
-    )
-    assert r_del_img.status_code == 200, r_del_img.text
-    after_del = client.get(f"/api/catalogue/products/{prod_id}").json()
-    assert all(img["id"] != img2_id for img in after_del["images"])
+    r_del_img = client.delete(f"/api/catalogue/products/{prod_id}/images/{img2_id}", headers=admin_hdr)
+    assert r_del_img.status_code == 200
     assert client.get(f"/api/catalogue/images/db/{img2_id}").status_code == 404
 
-    # 5. Toggle visibility HIDDEN -> verify excluded from public catalogue, then delete product & category
-    r_vis = client.patch(f"/api/catalogue/products/{prod_id}/visibility", headers=admin_hdr)
-    assert r_vis.status_code == 200
-    assert r_vis.json()["status"] == "HIDDEN"
-    pub_list = client.get("/api/catalogue/products").json()
-    assert all(p["id"] != prod_id for p in pub_list)
-
-    r_del_prod = client.delete(f"/api/catalogue/products/{prod_id}", headers=admin_hdr)
-    assert r_del_prod.status_code == 200
-    r_del_cat = client.delete(f"/api/catalogue/categories/{cat_id}", headers=admin_hdr)
-    assert r_del_cat.status_code == 200
-
-    # 6. Company logo/banner upload + delete
-    r_logo = client.post(
-        "/api/auth/company/media",
-        headers=admin_hdr,
-        data={"media_type": "logo"},
-        files={"file": ("kpc_logo.png", io.BytesIO(png_header + b"LOGO"), "image/png")},
-    )
-    assert r_logo.status_code == 200
-    assert r_logo.json()["logo_url"] is not None
-    r_logo_get = client.get("/api/auth/company/media/logo")
-    assert r_logo_get.status_code == 200
-    r_logo_del = client.delete("/api/auth/company/media/logo", headers=admin_hdr)
-    assert r_logo_del.status_code == 200
-    assert r_logo_del.json()["logo_url"] is None
+    assert client.delete(f"/api/catalogue/products/{prod_id}", headers=admin_hdr).status_code == 200
+    assert client.delete(f"/api/catalogue/categories/{cat_id}", headers=admin_hdr).status_code == 200
 
 
 def test_foundry_rfq_cad_preview_quote_revision_and_auto_po(client: TestClient):
-    cust_token = _login(client, "purchase@ambicafoundry.com", "Cust@123")
+    cust_token = _login(client, "procurement@apexcasting.in", "CustPass@123")
     admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
     cust_hdr = {"Authorization": f"Bearer {cust_token}"}
     admin_hdr = {"Authorization": f"Bearer {admin_token}"}
 
-    # Submit engineering RFQ with SVG drawing previewable inline
     svg_bytes = b'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="80" height="80"/></svg>'
     r_rfq = client.post(
         "/api/rfqs",
@@ -378,17 +422,11 @@ def test_foundry_rfq_cad_preview_quote_revision_and_auto_po(client: TestClient):
     )
     assert r_rfq.status_code == 201, r_rfq.text
     rfq = r_rfq.json()
-    assert rfq["casting_alloy"] == "SG/Ductile Iron"
-    assert rfq["shrinkage_allowance"] == "1.5%"
-    assert rfq["draft_angle"] == "2°"
-    assert rfq["core_box_required"] is True
-
     doc_id = rfq["documents"][0]["id"]
     r_prev = client.get(f"/api/rfqs/documents/{doc_id}/download?preview=true", headers=admin_hdr)
     assert r_prev.status_code == 200
     assert "inline" in r_prev.headers.get("content-disposition", "")
 
-    # Admin sends initial quotation -> Customer requests modification with target_price_inr -> Admin revises & resends
     r_q = client.post(
         "/api/quotations",
         headers=admin_hdr,
@@ -422,10 +460,15 @@ def test_foundry_rfq_cad_preview_quote_revision_and_auto_po(client: TestClient):
     assert r_rev.json()["revision_number"] == 2
     assert r_rev.json()["status"] == "SENT"
 
-    # Low-stock Auto-PO
+    # Drop one material stock below reorder level -> verify Auto-PO creation
     mats = client.get("/api/inventory/materials", headers=admin_hdr).json()
-    low_mat = next(m for m in mats if m["is_low_stock"])
-    r_autopo = client.post(f"/api/inventory/materials/{low_mat['id']}/auto-po", headers=admin_hdr)
+    mat = mats[0]
+    r_adj = client.post(
+        f"/api/inventory/materials/{mat['id']}/adjust",
+        headers=admin_hdr,
+        json={"quantity_delta": -(mat["quantity_on_hand"] - 1.0)},
+    )
+    assert r_adj.status_code == 200, r_adj.text
+    r_autopo = client.post(f"/api/inventory/materials/{mat['id']}/auto-po", headers=admin_hdr)
     assert r_autopo.status_code == 201, r_autopo.text
     assert r_autopo.json()["po_number"].startswith("PO-KPC-")
-

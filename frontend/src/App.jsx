@@ -141,10 +141,10 @@ export default function App() {
           style={{ zIndex: 1080, borderColor: '#0284C7', minWidth: '290px' }}
         >
           <div className="d-flex justify-content-between align-items-center">
-            <span className="badge bg-kpc-cobalt font-mono">LIVE SYNC ({liveToast.source})</span>
+            <span className="badge bg-kpc-cobalt font-mono">PORTAL UPDATE</span>
             <small className="text-white-50 font-mono">{liveToast.time}</small>
           </div>
-          <div className="small fw-semibold mt-1">Event: {liveToast.event} — Data updated without reload</div>
+          <div className="small fw-semibold mt-1">Status updated: {liveToast.event.replace(/_/g, ' ')}</div>
         </div>
       )}
 

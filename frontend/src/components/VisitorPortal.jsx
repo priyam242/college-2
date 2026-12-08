@@ -21,7 +21,12 @@ export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpe
   });
   const [inqStatus, setInqStatus] = useState('');
 
+  const [loadingCat, setLoadingCat] = useState(true);
+  const [catError, setCatError] = useState(false);
+
   const loadCatalogue = async () => {
+    setLoadingCat(true);
+    setCatError(false);
     try {
       const [cats, prods] = await Promise.all([
         apiFetch('/api/catalogue/categories'),
@@ -30,7 +35,9 @@ export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpe
       setCategories(cats);
       setProducts(prods);
     } catch {
-      // handled gracefully
+      setCatError(true);
+    } finally {
+      setLoadingCat(false);
     }
   };
 
@@ -81,11 +88,11 @@ export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpe
 
   return (
     <div>
-      {/* Precision Industrial Hero Banner */}
+      {/* Precision Industrial Split Hero Banner */}
       <section className="kpc-hero py-5">
         <div className="container">
           <div className="row align-items-center g-4">
-            <div className="col-lg-7">
+            <div className="col-lg-6">
               <div className="d-inline-flex align-items-center gap-2 bg-white bg-opacity-10 border border-info border-opacity-25 rounded-pill px-3 py-1 small mb-3">
                 <span className="badge bg-kpc-cobalt font-mono">ISO 2768-f CNC</span>
                 <span className="font-mono text-white-75">
@@ -94,24 +101,25 @@ export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpe
               </div>
               <h1 className="display-5 fw-bold mb-3">
                 {KPC_BRAND.name}
-                <span className="d-block fs-4 fw-normal mt-1" style={{ color: '#93C5FD' }}>
+                <span className="d-block fs-4 fw-normal mt-2" style={{ color: '#93C5FD' }}>
                   {KPC_BRAND.tagline}
                 </span>
               </h1>
-              <p className="lead text-white-75 mb-4" style={{ fontSize: '1.08rem' }}>
-                Precision 5-Axis CNC Aluminium 6061, SG/Cast Iron, Match Plate, Cold-Box Core Assemblies &amp; Seasoned
-                Burma Teak Foundry Tooling — powered by AI Price &amp; Lead-Time Estimation and Live 11-Stage Tracking.
+              <p className="lead text-white-75 mb-4" style={{ fontSize: '1.05rem', lineHeight: '1.65' }}>
+                Precision 5-Axis CNC Aluminium 6061, SG &amp; Grey Cast Iron, Match Plates, Cold-Box Core Assemblies &amp;
+                Seasoned Burma Teak Foundry Tooling — backed by AI-assisted cost estimation and real-time 11-stage
+                production tracking.
               </p>
-              <div className="d-flex flex-wrap gap-2">
+              <div className="d-flex flex-wrap gap-2 mb-4">
                 <a href="#catalogue" className="btn btn-kpc-amber btn-lg">
-                  <i className="bi bi-grid-3x3-gap me-2"></i>Explore Pattern Catalogue
+                  <i className="bi bi-grid-3x3-gap me-2"></i>Explore Tooling Gallery
                 </a>
                 <button
                   className="btn btn-kpc-cobalt btn-lg"
                   onClick={() => (user ? onGoToPortal() : onOpenAuth())}
                 >
                   <i className="bi bi-file-earmark-arrow-up me-2"></i>
-                  {user ? `Open ${user.role_name} Portal` : 'Submit CAD RFQ / Login'}
+                  {user ? `Open ${user.role_name} Portal` : 'Request Custom Quotation'}
                 </button>
                 <a
                   href="https://wa.me/919979231737?text=Hello%20KPC%20Odhav,%20we%20need%20a%20pattern%20tooling%20quotation."
@@ -122,58 +130,99 @@ export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpe
                   <i className="bi bi-whatsapp text-success me-2"></i>WhatsApp Desk
                 </a>
               </div>
+              <div className="row g-2 pt-2 border-top border-secondary border-opacity-50 small">
+                <div className="col-4">
+                  <div className="fw-bold font-mono text-white fs-6">±0.05 mm</div>
+                  <div className="text-white-50">CMM Tolerance</div>
+                </div>
+                <div className="col-4">
+                  <div className="fw-bold font-mono text-white fs-6">5-Axis VMC</div>
+                  <div className="text-white-50">&amp; Teak Craft</div>
+                </div>
+                <div className="col-4">
+                  <div className="fw-bold font-mono text-white fs-6">HSN 8480</div>
+                  <div className="text-white-50">GST Certified</div>
+                </div>
+              </div>
             </div>
-            <div className="col-lg-5">
-              <div className="bg-white text-dark rounded-4 p-4 shadow-lg border">
-                {companyInfo?.banner_url && (
+            <div className="col-lg-6">
+              <div className="bg-white text-dark rounded-4 overflow-hidden shadow-lg border">
+                <div className="position-relative">
                   <img
-                    src={companyInfo.banner_url}
-                    alt="KPC Odhav Pattern Workshop"
-                    className="w-100 rounded-3 mb-3 border"
-                    style={{ maxHeight: '145px', objectFit: 'cover' }}
+                    src={companyInfo?.banner_url || '/images/workshop-hero.jpg'}
+                    alt="Khodel Pattern Craft Odhav CNC Machining Workshop"
+                    className="w-100"
+                    style={{ height: '275px', objectFit: 'cover', display: 'block' }}
                   />
-                )}
-                <div className="d-flex align-items-center gap-3 border-bottom pb-3 mb-3">
-                  <KPCLogo size={54} customLogoUrl={companyInfo?.logo_url} />
-                  <div>
-                    <h5 className="fw-bold text-kpc-slate mb-0">Workshop &amp; Contact Identity</h5>
-                    <small className="text-muted">Verified B2B Foundry Tooling Partner</small>
+                  <div
+                    className="position-absolute bottom-0 start-0 end-0 px-3 py-2 text-white d-flex justify-content-between align-items-center"
+                    style={{ background: 'linear-gradient(transparent, rgba(11,19,43,0.92))' }}
+                  >
+                    <span className="small fw-semibold">
+                      <i className="bi bi-geo-alt-fill text-kpc-amber me-1"></i>Odhav G.I.D.C. Precision Unit
+                    </span>
+                    <span className="badge bg-kpc-cobalt font-mono">AI Costing + 11-Stage QC</span>
                   </div>
                 </div>
-                <ul className="list-unstyled small mb-0 d-grid gap-2">
-                  <li>
-                    <i className="bi bi-geo-alt-fill text-kpc-cobalt me-2"></i>
-                    <strong>Address:</strong> {KPC_BRAND.address}
-                  </li>
-                  <li>
-                    <i className="bi bi-telephone-fill text-kpc-cobalt me-2"></i>
-                    <strong>Contact:</strong> <span className="font-mono">{KPC_BRAND.phoneLandline} | {KPC_BRAND.phoneMobile}</span>
-                  </li>
-                  <li>
-                    <i className="bi bi-file-earmark-check-fill text-kpc-cobalt me-2"></i>
-                    <strong>GSTIN:</strong> <span className="font-mono">{KPC_BRAND.gstin}</span> <span className="badge bg-light text-dark border font-mono">HSN 8480</span>
-                  </li>
-                  <li>
-                    <i className="bi bi-cpu-fill text-kpc-amber me-2"></i>
-                    <strong>Capabilities:</strong> 5-Axis VMC, SolidCAM, CMM QC, Burma Teak Carpentry
-                  </li>
-                </ul>
+                <div className="p-3 bg-white">
+                  <div className="d-flex align-items-center gap-3 mb-2 pb-2 border-bottom">
+                    <KPCLogo size={46} customLogoUrl={companyInfo?.logo_url} />
+                    <div>
+                      <h6 className="fw-bold text-kpc-slate mb-0">Verified B2B Foundry Tooling Partner</h6>
+                      <small className="text-muted font-mono">{KPC_BRAND.phoneLandline} | {KPC_BRAND.phoneMobile}</small>
+                    </div>
+                  </div>
+                  <div className="small text-muted">
+                    <i className="bi bi-building-fill-check text-kpc-cobalt me-2"></i>
+                    <strong>Plant:</strong> {KPC_BRAND.address}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Catalogue Search & Filter */}
+      {/* 4-Step Engineering & Manufacturing Process Strip */}
+      <section className="bg-white border-bottom py-4">
+        <div className="container">
+          <div className="row g-3 text-center text-md-start">
+            {[
+              ['01', 'CAD / CAM 3D Modeling', 'STEP, STL & DWG verification with shrinkage & draft allowance checks.', 'bi-box-seam'],
+              ['02', '5-Axis CNC & Teak Craft', 'High-speed billet machining & seasoned Burma Teak fabrication.', 'bi-cpu'],
+              ['03', 'CMM Metrology & Coating', '±0.05 mm dimensional QC, dowel alignment & industrial epoxy coat.', 'bi-rulers'],
+              ['04', 'Foundry-Ready Dispatch', 'Complete Cope/Drag, Match Plate & Core Box assembly delivered GST-billed.', 'bi-truck'],
+            ].map(([step, title, desc, icon]) => (
+              <div key={step} className="col-md-6 col-lg-3">
+                <div className="p-3 rounded-3 border bg-light h-100 d-flex align-items-start gap-3">
+                  <div className="rounded-2 bg-kpc-slate text-white px-2 py-1 font-mono fw-bold small">{step}</div>
+                  <div>
+                    <div className="fw-bold text-kpc-slate small mb-1">
+                      <i className={`bi ${icon} text-kpc-cobalt me-1`}></i>{title}
+                    </div>
+                    <div className="text-muted" style={{ fontSize: '0.78rem', lineHeight: '1.45' }}>{desc}</div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Visual Pattern Showcase Catalogue */}
       <section id="catalogue" className="container py-5">
         <div className="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
           <div>
-            <span className="badge bg-kpc-cobalt font-mono mb-1">INDUSTRIAL CATALOGUE</span>
+            <span className="badge bg-kpc-cobalt font-mono mb-1">INDUSTRIAL SHOWCASE</span>
             <h2 className="fw-bold text-kpc-slate mb-0">Wooden &amp; Metallic Pattern Solutions</h2>
           </div>
-          <div className="text-muted small font-mono">
-            Showing {filteredProducts.length} of {products.length} standard tooling systems
-          </div>
+          {!loadingCat && !catError && (
+            <div className="badge bg-white text-kpc-slate border px-3 py-2 font-mono">
+              {filteredProducts.length > 0
+                ? `${filteredProducts.length} Precision Tooling System${filteredProducts.length === 1 ? '' : 's'}`
+                : 'No Matching Patterns'}
+            </div>
+          )}
         </div>
 
         <div className="kpc-card p-3 mb-4">
@@ -217,63 +266,102 @@ export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpe
           </div>
         </div>
 
-        <div className="row g-4">
-          {filteredProducts.map((p) => (
-            <div key={p.id} className="col-md-6 col-lg-4">
-              <div className="kpc-card kpc-product-card h-100 d-flex flex-column overflow-hidden">
-                <div className="position-relative" style={{ cursor: 'pointer' }} onClick={() => openSpecs(p)}>
-                  <img
-                    src={p.image_url}
-                    alt={p.name}
-                    className="w-100 border-bottom"
-                    style={{ height: '195px', objectFit: 'cover', background: '#F1F5F9' }}
-                  />
-                  {p.images && p.images.length > 1 && (
-                    <span className="position-absolute bottom-0 end-0 m-2 badge bg-kpc-slate font-mono">
-                      <i className="bi bi-images me-1"></i>{p.images.length} photos
-                    </span>
-                  )}
-                </div>
-                <div className="p-3 d-flex flex-column flex-grow-1">
-                  <div className="d-flex justify-content-between align-items-center mb-1">
-                    <span className="badge bg-kpc-slate font-mono">{p.sku}</span>
-                    <span className="badge bg-light text-kpc-cobalt border font-mono">{p.material}</span>
+        {catError ? (
+          <div className="kpc-card p-4 text-center">
+            <i className="bi bi-wifi-off fs-2 text-kpc-amber"></i>
+            <h5 className="fw-bold text-kpc-slate mt-2">Catalogue Connection Interrupted</h5>
+            <p className="small text-muted mb-3">Unable to reach the pattern catalogue service right now.</p>
+            <button className="btn btn-sm btn-kpc-cobalt" onClick={loadCatalogue}>
+              <i className="bi bi-arrow-clockwise me-1"></i>Reconnect Catalogue
+            </button>
+          </div>
+        ) : filteredProducts.length === 0 ? (
+          <div className="kpc-card p-5 text-center">
+            <i className="bi bi-tools fs-2 text-kpc-cobalt"></i>
+            <h5 className="fw-bold text-kpc-slate mt-2">
+              {products.length === 0 ? 'Custom Tooling Manufactured to Your CAD' : 'No Matching Patterns Found'}
+            </h5>
+            <p className="small text-muted mb-3">
+              {products.length === 0
+                ? 'Submit your .STEP, .STL, .DWG or PDF blueprint to receive an AI-verified quotation.'
+                : 'Clear active search or material filters to browse all foundry pattern capabilities.'}
+            </p>
+            {products.length > 0 ? (
+              <button
+                className="btn btn-sm btn-outline-kpc-slate"
+                onClick={() => {
+                  setSearch('');
+                  setSelectedCat('');
+                  setMaterialFilter('');
+                }}
+              >
+                Reset Filters
+              </button>
+            ) : (
+              <button className="btn btn-sm btn-kpc-cobalt" onClick={() => (user ? onGoToPortal() : onOpenAuth())}>
+                Submit Custom CAD RFQ
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="row g-4">
+            {filteredProducts.map((p) => (
+              <div key={p.id} className="col-md-6 col-lg-4">
+                <div className="kpc-card kpc-product-card h-100 d-flex flex-column overflow-hidden">
+                  <div className="position-relative overflow-hidden" style={{ cursor: 'pointer', aspectRatio: '16 / 10' }} onClick={() => openSpecs(p)}>
+                    <img
+                      src={p.image_url}
+                      alt={p.name}
+                      className="w-100 h-100 border-bottom kpc-showcase-img"
+                      style={{ objectFit: 'cover', background: '#F1F5F9' }}
+                    />
+                    {p.images && p.images.length > 1 && (
+                      <span className="position-absolute bottom-0 end-0 m-2 badge bg-kpc-slate font-mono">
+                        <i className="bi bi-images me-1"></i>{p.images.length} photos
+                      </span>
+                    )}
                   </div>
-                  <h5 className="fw-bold text-kpc-slate mt-1">{p.name}</h5>
-                  <p className="small text-muted flex-grow-1 mb-2">{p.description}</p>
-                  <div className="small border-top pt-2 mb-3">
-                    <div><strong>Type:</strong> {p.pattern_type}</div>
-                    <div><strong>Tolerance:</strong> <span className="font-mono">{p.tolerance_grade}</span></div>
-                    <div className="d-flex justify-content-between align-items-baseline mt-1">
-                      <span className="fw-bold text-kpc-slate font-mono fs-6">{formatINR(p.base_price_inr)}</span>
-                      <span className="text-muted font-mono">Lead: {p.lead_time_days} days</span>
+                  <div className="p-3 d-flex flex-column flex-grow-1">
+                    <div className="d-flex justify-content-between align-items-center mb-1">
+                      <span className="badge bg-kpc-slate font-mono">{p.sku}</span>
+                      <span className="badge bg-light text-kpc-cobalt border font-mono">{p.material}</span>
                     </div>
-                  </div>
-                  <div className="d-flex gap-2">
-                    <button
-                      className="btn btn-sm btn-outline-kpc-slate flex-grow-1"
-                      onClick={() => openSpecs(p)}
-                    >
-                      <i className="bi bi-rulers me-1"></i>View Specs
-                    </button>
-                    <button
-                      className="btn btn-sm btn-kpc-cobalt flex-grow-1"
-                      onClick={() => {
-                        if (user && user.role_name === 'CUSTOMER') {
-                          onRequestCustomRFQ(p);
-                        } else {
-                          onOpenAuth();
-                        }
-                      }}
-                    >
-                      <i className="bi bi-send me-1"></i>Request Quote
-                    </button>
+                    <h5 className="fw-bold text-kpc-slate mt-1">{p.name}</h5>
+                    <p className="small text-muted flex-grow-1 mb-2">{p.description}</p>
+                    <div className="small border-top pt-2 mb-3">
+                      <div><strong>Type:</strong> {p.pattern_type}</div>
+                      <div><strong>Tolerance:</strong> <span className="font-mono">{p.tolerance_grade}</span></div>
+                      <div className="d-flex justify-content-between align-items-baseline mt-1">
+                        <span className="fw-bold text-kpc-slate font-mono fs-6">{formatINR(p.base_price_inr)}</span>
+                        <span className="text-muted font-mono">Lead: {p.lead_time_days} days</span>
+                      </div>
+                    </div>
+                    <div className="d-flex gap-2">
+                      <button
+                        className="btn btn-sm btn-outline-kpc-slate flex-grow-1"
+                        onClick={() => openSpecs(p)}
+                      >
+                        <i className="bi bi-rulers me-1"></i>View Specs
+                      </button>
+                      <button
+                        className="btn btn-sm btn-kpc-cobalt flex-grow-1"
+                        onClick={() => {
+                          if (user && user.role_name === 'CUSTOMER') {
+                            onRequestCustomRFQ(p);
+                          } else {
+                            onOpenAuth();
+                          }
+                        }}
+                      >
+                        <i className="bi bi-send me-1"></i>Request Quote
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* About Company & Visitor Inquiry Section */}

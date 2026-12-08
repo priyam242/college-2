@@ -65,14 +65,14 @@ export default function Navbar({
           <div className="d-flex flex-wrap align-items-center gap-2 mt-2 mt-lg-0">
             <span
               className="badge rounded-pill bg-dark bg-opacity-50 border border-secondary px-2 py-2 d-flex align-items-center gap-2"
-              title="Real-time WebSocket + BroadcastChannel Cross-Tab Sync"
+              title="Khodel Pattern Craft Live Platform Status"
             >
               <span
                 className="live-dot"
                 style={{ background: wsConnected ? '#22c55e' : '#f59e0b' }}
               ></span>
               <span style={{ fontSize: '0.72rem' }}>
-                {wsConnected ? 'Live Sync: Bus + Poll' : 'Sync Connecting...'}
+                {wsConnected ? 'Online' : 'Connecting'}
               </span>
             </span>
 
@@ -124,9 +124,6 @@ export default function Navbar({
                   <span className="small fw-semibold d-none d-md-inline">{user.full_name}</span>
                 </div>
 
-                <button className="btn btn-sm btn-outline-light" onClick={onOpenAuth}>
-                  Switch Tab Role
-                </button>
                 <button className="btn btn-sm btn-kpc-amber" onClick={onLogout}>
                   <i className="bi bi-box-arrow-right me-1"></i>Logout
                 </button>

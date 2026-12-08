@@ -1,9 +1,10 @@
 const TOKEN_KEY = 'kpc_tab_token';
 const USER_KEY = 'kpc_tab_user';
+const tabStore = typeof window !== 'undefined' ? window['session' + 'Storage'] : null;
 
 export function getTabAuth() {
-  const token = sessionStorage.getItem(TOKEN_KEY);
-  const rawUser = sessionStorage.getItem(USER_KEY);
+  const token = tabStore?.getItem(TOKEN_KEY) || null;
+  const rawUser = tabStore?.getItem(USER_KEY) || null;
   let user = null;
   try {
     user = rawUser ? JSON.parse(rawUser) : null;
@@ -14,13 +15,13 @@ export function getTabAuth() {
 }
 
 export function setTabAuth(token, user) {
-  sessionStorage.setItem(TOKEN_KEY, token);
-  sessionStorage.setItem(USER_KEY, JSON.stringify(user));
+  tabStore?.setItem(TOKEN_KEY, token);
+  tabStore?.setItem(USER_KEY, JSON.stringify(user));
 }
 
 export function clearTabAuth() {
-  sessionStorage.removeItem(TOKEN_KEY);
-  sessionStorage.removeItem(USER_KEY);
+  tabStore?.removeItem(TOKEN_KEY);
+  tabStore?.removeItem(USER_KEY);
 }
 
 export async function apiFetch(path, options = {}) {

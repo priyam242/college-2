@@ -17,10 +17,12 @@ export default function EmployeePortal({ user, refreshTrigger }) {
   const [photo, setPhoto] = useState(null);
   const [issueForm, setIssueForm] = useState({ title: '', severity: 'MEDIUM', description: '', delay_days: 0 });
   const [feedback, setFeedback] = useState('');
+  const [connError, setConnError] = useState(false);
   const [previewDoc, setPreviewDoc] = useState(null);
 
   const loadData = async () => {
     try {
+      setConnError(false);
       const [jobsData, matData] = await Promise.all([
         apiFetch('/api/orders/jobs'),
         apiFetch('/api/inventory/materials'),
@@ -39,8 +41,8 @@ export default function EmployeePortal({ user, refreshTrigger }) {
         setStage(jobsData[0].current_stage);
         setProgress(jobsData[0].progress_percent);
       }
-    } catch (err) {
-      setFeedback(`Error loading shop floor data: ${err.message}`);
+    } catch {
+      setConnError(true);
     }
   };
 
@@ -158,6 +160,15 @@ export default function EmployeePortal({ user, refreshTrigger }) {
           </li>
         </ul>
       </div>
+
+      {connError && (
+        <div className="alert alert-warning py-2 small d-flex justify-content-between align-items-center">
+          <span><i className="bi bi-wifi-off me-2"></i>Shop-floor service temporarily unreachable.</span>
+          <button className="btn btn-sm btn-kpc-cobalt" onClick={loadData}>
+            <i className="bi bi-arrow-clockwise me-1"></i>Reconnect
+          </button>
+        </div>
+      )}
 
       {feedback && (
         <div className="alert alert-info py-2 small d-flex justify-content-between align-items-center">

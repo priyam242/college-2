@@ -1,10 +1,10 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from app.ai_estimator import generate_ai_chat_response
-from app.auth import get_current_user, require_roles
+from app.auth import get_current_user, get_password_hash, require_roles
 from app.config import settings
 from app.database import ACTIVE_DB_BACKEND, get_db_session
 from app.models import (
@@ -24,7 +24,8 @@ from app.models import (
     SystemSetting,
     User,
 )
-from app.schemas import AIChatRequest
+from app.schemas import AIChatRequest, EmployeeCreate, UserStatusUpdate
+from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/admin", tags=["Admin Analytics, AI Chat & Logs"])
 
@@ -88,6 +89,125 @@ def list_employees(
         }
         for e in emps
     ]
+
+
+@router.get("/users")
+def list_all_users(
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    users = (
+        db.query(User)
+        .options(joinedload(User.role), joinedload(User.business_profile))
+        .order_by(User.id.asc())
+        .all()
+    )
+    return [
+        {
+            "id": u.id,
+            "full_name": u.full_name,
+            "email": u.email,
+            "phone": u.phone,
+            "department": u.department,
+            "status": u.status,
+            "role_name": u.role.name if u.role else "CUSTOMER",
+            "company_name": u.business_profile.company_name if u.business_profile else None,
+            "gstin": u.business_profile.gstin if u.business_profile else None,
+            "created_at": u.created_at.isoformat() if u.created_at else None,
+        }
+        for u in users
+    ]
+
+
+@router.post("/employees", status_code=status.HTTP_201_CREATED)
+async def create_employee(
+    payload: EmployeeCreate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    existing = db.query(User).filter(User.email == payload.email.lower()).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="An account with this email already exists")
+
+    emp_role = db.query(Role).filter(Role.name == "EMPLOYEE").first()
+    if not emp_role:
+        raise HTTPException(status_code=500, detail="EMPLOYEE role missing in system")
+
+    emp = User(
+        role_id=emp_role.id,
+        full_name=payload.full_name.strip(),
+        email=payload.email.lower().strip(),
+        phone=payload.phone.strip() if payload.phone else None,
+        department=payload.department.strip(),
+        password_hash=get_password_hash(payload.password),
+        status="ACTIVE",
+    )
+    db.add(emp)
+    db.flush()
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="EMPLOYEE_CREATED",
+        entity_type="USER",
+        entity_id=str(emp.id),
+        details={"email": emp.email, "department": emp.department},
+    )
+    db.commit()
+    db.refresh(emp)
+
+    await ws_manager.broadcast_event(
+        "USER_CREATED",
+        {"user_id": emp.id, "role": "EMPLOYEE", "full_name": emp.full_name},
+        target_roles=["ADMIN"],
+    )
+
+    return {
+        "id": emp.id,
+        "full_name": emp.full_name,
+        "email": emp.email,
+        "phone": emp.phone,
+        "department": emp.department,
+        "status": emp.status,
+        "role_name": "EMPLOYEE",
+    }
+
+
+@router.patch("/users/{user_id}/status")
+async def update_user_status(
+    user_id: int,
+    payload: UserStatusUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    user = db.query(User).options(joinedload(User.role)).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.id == current_user.id and payload.status != "ACTIVE":
+        raise HTTPException(status_code=400, detail="Cannot deactivate the active administrator account")
+
+    user.status = payload.status
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="USER_STATUS_UPDATED",
+        entity_type="USER",
+        entity_id=str(user.id),
+        details={"email": user.email, "status": user.status},
+    )
+    db.commit()
+
+    await ws_manager.broadcast_event(
+        "USER_STATUS_UPDATED",
+        {"user_id": user.id, "status": user.status},
+        target_roles=["ADMIN"],
+    )
+
+    return {"id": user.id, "email": user.email, "status": user.status, "role_name": user.role.name if user.role else "CUSTOMER"}
 
 
 @router.get("/audit-logs")

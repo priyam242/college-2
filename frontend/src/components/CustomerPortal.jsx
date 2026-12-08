@@ -21,6 +21,7 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
   const [negModal, setNegModal] = useState(null);
   const [negForm, setNegForm] = useState({ target_price_inr: '', feedback: '' });
   const [feedback, setFeedback] = useState('');
+  const [connError, setConnError] = useState(false);
 
   const [rfqForm, setRfqForm] = useState({
     title: prefilledProduct ? `Custom ${prefilledProduct.name}` : '',
@@ -77,6 +78,7 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
 
   const loadAll = async () => {
     try {
+      setConnError(false);
       const [rfqD, qD, ordD, invD, prodD, inqD, compD] = await Promise.all([
         apiFetch('/api/rfqs'),
         apiFetch('/api/quotations'),
@@ -96,8 +98,8 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
       if (prodD.length > 0 && !reviewForm.product_id) {
         setReviewForm((r) => ({ ...r, product_id: prodD[0].id }));
       }
-    } catch (err) {
-      setFeedback(`Error syncing customer portal: ${err.message}`);
+    } catch {
+      setConnError(true);
     }
   };
 
@@ -257,6 +259,15 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
           </a>
         </div>
       </div>
+
+      {connError && (
+        <div className="alert alert-warning py-2 small d-flex justify-content-between align-items-center">
+          <span><i className="bi bi-wifi-off me-2"></i>Connection interrupted while refreshing customer data.</span>
+          <button className="btn btn-sm btn-kpc-cobalt" onClick={loadAll}>
+            <i className="bi bi-arrow-clockwise me-1"></i>Reconnect
+          </button>
+        </div>
+      )}
 
       {feedback && (
         <div className="alert alert-info py-2 small d-flex justify-content-between align-items-center">

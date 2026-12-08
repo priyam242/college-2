@@ -26,6 +26,16 @@ export default function AdminPortal({ user, refreshTrigger }) {
   const [auditLogs, setAuditLogs] = useState([]);
   const [sysInfo, setSysInfo] = useState({ settings: [], backups: [], database_backend: '' });
   const [companyInfo, setCompanyInfo] = useState(null);
+  const [usersList, setUsersList] = useState([]);
+  const [connError, setConnError] = useState(false);
+
+  const [newEmployee, setNewEmployee] = useState({
+    full_name: '',
+    email: '',
+    phone: '',
+    department: 'CNC Metallic Pattern Shop',
+    password: '',
+  });
 
   const [feedback, setFeedback] = useState('');
   const [quoteModalRfq, setQuoteModalRfq] = useState(null);
@@ -78,12 +88,14 @@ export default function AdminPortal({ user, refreshTrigger }) {
 
   const loadAll = async () => {
     try {
+      setConnError(false);
       const [
         kpiD,
         rfqD,
         qD,
         ordD,
         empD,
+        usrD,
         prodD,
         catD,
         matD,
@@ -102,6 +114,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
         apiFetch('/api/quotations'),
         apiFetch('/api/orders'),
         apiFetch('/api/admin/employees'),
+        apiFetch('/api/admin/users'),
         apiFetch('/api/catalogue/products?include_hidden=true'),
         apiFetch('/api/catalogue/categories?include_hidden=true'),
         apiFetch('/api/inventory/materials'),
@@ -120,6 +133,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
       setQuotes(qD);
       setOrders(ordD);
       setEmployees(empD);
+      setUsersList(usrD);
       setProducts(prodD);
       setCategories(catD);
       setMaterials(matD);
@@ -148,8 +162,8 @@ export default function AdminPortal({ user, refreshTrigger }) {
       if (matD.length > 0 && !newPO.raw_material_id) {
         setNewPO((p) => ({ ...p, raw_material_id: matD[0].id, unit_price_inr: matD[0].unit_cost_inr }));
       }
-    } catch (err) {
-      setFeedback(`Admin load error: ${err.message}`);
+    } catch {
+      setConnError(true);
     }
   };
 
@@ -584,6 +598,37 @@ export default function AdminPortal({ user, refreshTrigger }) {
     await loadAll();
   };
 
+  const handleCreateEmployee = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await apiFetch('/api/admin/employees', {
+        method: 'POST',
+        body: JSON.stringify(newEmployee),
+      });
+      realtimeBus.publishLocal('USER_CREATED', res);
+      setFeedback(`Employee ${res.full_name} (${res.department}) created and enabled.`);
+      setNewEmployee({ full_name: '', email: '', phone: '', department: 'CNC Metallic Pattern Shop', password: '' });
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Error creating employee: ${err.message}`);
+    }
+  };
+
+  const handleToggleUserStatus = async (u) => {
+    const nextStatus = u.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    try {
+      await apiFetch(`/api/admin/users/${u.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      realtimeBus.publishLocal('USER_STATUS_UPDATED', { id: u.id, status: nextStatus });
+      setFeedback(`${u.full_name} marked ${nextStatus}.`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
   const activePhotoProd = photoModalProdId ? products.find((p) => p.id === photoModalProdId) : null;
 
   return (
@@ -601,6 +646,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
             ['rfqs', `RFQs & AI Estimator (${rfqs.length})`],
             ['production', `Orders & Jobs (${orders.length})`],
             ['catalogue', `Catalogue & Photos (${products.length})`],
+            ['users', `Team & Users (${usersList.length})`],
             ['inventory', `Inventory & POs (${materials.length})`],
             ['billing', `Invoices & Support (${invoices.length})`],
             ['audit', 'Audit & Backup'],
@@ -614,6 +660,15 @@ export default function AdminPortal({ user, refreshTrigger }) {
           ))}
         </ul>
       </div>
+
+      {connError && (
+        <div className="alert alert-warning py-2 small d-flex justify-content-between align-items-center">
+          <span><i className="bi bi-wifi-off me-2"></i>Backend API temporarily unreachable while syncing data.</span>
+          <button className="btn btn-sm btn-kpc-cobalt" onClick={loadAll}>
+            <i className="bi bi-arrow-clockwise me-1"></i>Reconnect
+          </button>
+        </div>
+      )}
 
       {feedback && (
         <div className="alert alert-info py-2 small d-flex justify-content-between align-items-center">
@@ -677,17 +732,28 @@ export default function AdminPortal({ user, refreshTrigger }) {
           <div className="kpc-card p-3">
             <h6 className="fw-bold text-kpc-slate border-bottom pb-2">Live Production Floor Overview</h6>
             <div className="d-grid gap-3">
-              {orders.map((ord) =>
-                ord.jobs.map((job) => <ProductionTracker key={job.id} job={job} />)
+              {orders.length === 0 ? (
+                <div className="p-4 text-center text-muted small">
+                  No production orders active yet. New RFQs &amp; customer quotations will appear here automatically.
+                </div>
+              ) : (
+                orders.map((ord) =>
+                  ord.jobs.map((job) => <ProductionTracker key={job.id} job={job} />)
+                )
               )}
             </div>
           </div>
         </div>
       )}
 
-      {/* 2. RFQs + 1-Click AI Estimator + Send / Revise Quotation */}
+      {/* 2. RFQs + AI Price Estimator & Revisions */}
       {tab === 'rfqs' && (
         <div className="d-grid gap-3">
+          {rfqs.length === 0 && (
+            <div className="kpc-card p-5 text-center text-muted">
+              No custom RFQs submitted yet. Customer engineering requests with CAD files will appear here.
+            </div>
+          )}
           {rfqs.map((r) => (
             <div key={r.id} className="kpc-card p-3">
               <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 border-bottom pb-2 mb-2">
@@ -1475,6 +1541,139 @@ export default function AdminPortal({ user, refreshTrigger }) {
       )}
 
       {tab === 'ai' && <AIChatWidget />}
+
+      {/* 8. Team & User Provisioning */}
+      {tab === 'users' && (
+        <div className="row g-4">
+          <div className="col-lg-4">
+            <div className="kpc-card p-3">
+              <h6 className="fw-bold text-kpc-slate mb-3">
+                <i className="bi bi-person-plus-fill text-kpc-cobalt me-2"></i>Create Workshop Employee
+              </h6>
+              <form onSubmit={handleCreateEmployee} className="d-grid gap-2">
+                <div>
+                  <label className="form-label small fw-semibold mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={newEmployee.full_name}
+                    onChange={(e) => setNewEmployee({ ...newEmployee, full_name: e.target.value })}
+                    placeholder="e.g. Mahesh Panchal"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="form-label small fw-semibold mb-1">Work Email</label>
+                  <input
+                    type="email"
+                    className="form-control form-control-sm"
+                    value={newEmployee.email}
+                    onChange={(e) => setNewEmployee({ ...newEmployee, email: e.target.value })}
+                    placeholder="engineer@khodelpattern.com"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="form-label small fw-semibold mb-1">Phone</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={newEmployee.phone}
+                    onChange={(e) => setNewEmployee({ ...newEmployee, phone: e.target.value })}
+                    placeholder="+91 98..."
+                  />
+                </div>
+                <div>
+                  <label className="form-label small fw-semibold mb-1">Department / Shop Bay</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={newEmployee.department}
+                    onChange={(e) => setNewEmployee({ ...newEmployee, department: e.target.value })}
+                  >
+                    <option value="CNC Metallic Pattern Shop">CNC Metallic Pattern Shop</option>
+                    <option value="Burma Teak & Wood Pattern Shop">Burma Teak &amp; Wood Pattern Shop</option>
+                    <option value="CMM Metrology & QC">CMM Metrology &amp; QC</option>
+                    <option value="Core Box & Assembly Bay">Core Box &amp; Assembly Bay</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="form-label small fw-semibold mb-1">Temporary Password (min 6 chars)</label>
+                  <input
+                    type="password"
+                    className="form-control form-control-sm"
+                    value={newEmployee.password}
+                    onChange={(e) => setNewEmployee({ ...newEmployee, password: e.target.value })}
+                    minLength={6}
+                    required
+                  />
+                </div>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt mt-2">
+                  <i className="bi bi-check2-circle me-1"></i>Create Employee Account
+                </button>
+              </form>
+            </div>
+          </div>
+          <div className="col-lg-8">
+            <div className="kpc-card p-3">
+              <h6 className="fw-bold text-kpc-slate mb-3">
+                Registered Accounts &amp; Staff Directory ({usersList.length})
+              </h6>
+              <div className="table-responsive">
+                <table className="table table-sm align-middle small mb-0">
+                  <thead className="table-light">
+                    <tr>
+                      <th>User</th>
+                      <th>Role</th>
+                      <th>Department / Company</th>
+                      <th>Status</th>
+                      <th className="text-end">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usersList.map((u) => (
+                      <tr key={u.id}>
+                        <td>
+                          <div className="fw-bold">{u.full_name}</div>
+                          <div className="text-muted font-mono" style={{ fontSize: '0.75rem' }}>{u.email}</div>
+                        </td>
+                        <td>
+                          <span className={`badge font-mono ${u.role_name === 'ADMIN' ? 'bg-kpc-slate' : u.role_name === 'EMPLOYEE' ? 'bg-kpc-cobalt' : 'bg-secondary'}`}>
+                            {u.role_name}
+                          </span>
+                        </td>
+                        <td>
+                          {u.company_name ? (
+                            <span>{u.company_name}</span>
+                          ) : (
+                            <span>{u.department || 'Staff'}</span>
+                          )}
+                        </td>
+                        <td>
+                          <span className={`badge font-mono ${u.status === 'ACTIVE' ? 'bg-success' : 'bg-danger'}`}>
+                            {u.status}
+                          </span>
+                        </td>
+                        <td className="text-end">
+                          {u.id !== user.id ? (
+                            <button
+                              className={`btn btn-sm py-0 ${u.status === 'ACTIVE' ? 'btn-outline-danger' : 'btn-outline-success'}`}
+                              onClick={() => handleToggleUserStatus(u)}
+                            >
+                              {u.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                            </button>
+                          ) : (
+                            <span className="text-muted font-mono">Active Owner</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Generate OR Revise Quotation Modal */}
       {(quoteModalRfq || reviseQuote) && (

@@ -257,3 +257,15 @@ class ComplaintResolve(BaseModel):
 class AIChatRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     session_id: Optional[str] = "kpc-session"
+
+
+class EmployeeCreate(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=150)
+    email: EmailStr
+    phone: Optional[str] = Field(None, max_length=50)
+    department: str = Field("CNC Metallic Pattern Shop", max_length=100)
+    password: str = Field(..., min_length=6)
+
+
+class UserStatusUpdate(BaseModel):
+    status: str = Field(..., pattern="^(ACTIVE|INACTIVE)$")

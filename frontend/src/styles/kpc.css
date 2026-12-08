@@ -269,6 +269,14 @@ code {
   background-color: #E0F2FE;
 }
 
+.kpc-showcase-img {
+  transition: transform 0.35s ease;
+}
+
+.kpc-product-card:hover .kpc-showcase-img {
+  transform: scale(1.04);
+}
+
 /* Clean A4 Invoice-Only Print Media Query */
 @media print {
   @page {

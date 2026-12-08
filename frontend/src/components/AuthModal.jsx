@@ -62,13 +62,13 @@ export default function AuthModal({ show, onClose, onLoginSuccess }) {
     <div className="modal d-block" style={{ backgroundColor: 'rgba(15, 44, 89, 0.65)' }}>
       <div className="modal-dialog modal-lg modal-dialog-centered">
         <div className="modal-content border-0 shadow-lg">
-          <div className="modal-header bg-kpc-navy text-white">
+          <div className="modal-header bg-kpc-slate text-white">
             <div className="d-flex align-items-center gap-2">
               <span className="kpc-logo-badge">{KPC_BRAND.initials}</span>
               <div>
-                <h5 className="modal-title mb-0">{KPC_BRAND.name} — Multi-Tab Role Portal</h5>
+                <h5 className="modal-title mb-0">{KPC_BRAND.name} — Partner Portal</h5>
                 <small className="text-white-50">
-                  Tab-isolated <code>sessionStorage</code> auth: open Customer, Admin &amp; Employee tabs side-by-side!
+                  Authorized Customer, Engineering Staff &amp; Management Access
                 </small>
               </div>
             </div>
@@ -85,7 +85,7 @@ export default function AuthModal({ show, onClose, onLoginSuccess }) {
                     setError('');
                   }}
                 >
-                  Sign In / 1-Click Demo
+                  Partner Sign In
                 </button>
               </li>
               <li className="nav-item">
@@ -105,47 +105,9 @@ export default function AuthModal({ show, onClose, onLoginSuccess }) {
 
             {mode === 'login' ? (
               <>
-                <div className="p-3 rounded bg-light border mb-3">
-                  <div className="small fw-bold text-kpc-navy mb-2">
-                    <i className="bi bi-lightning-charge-fill text-kpc-amber me-1"></i>
-                    1-Click Client Pitch Demo Logins (Tab-Independent)
-                  </div>
-                  <div className="row g-2">
-                    <div className="col-md-4">
-                      <button
-                        type="button"
-                        disabled={loading}
-                        className="btn btn-outline-kpc-navy w-100 text-start p-2"
-                        onClick={() => performLogin('purchase@ambicafoundry.com', 'Cust@123')}
-                      >
-                        <div className="fw-bold small">1. Customer Portal</div>
-                        <div style={{ fontSize: '0.72rem' }}>Ambica Foundry Pvt Ltd</div>
-                      </button>
-                    </div>
-                    <div className="col-md-4">
-                      <button
-                        type="button"
-                        disabled={loading}
-                        className="btn btn-outline-kpc-navy w-100 text-start p-2"
-                        onClick={() => performLogin('admin@khodelpattern.com', 'Admin@123')}
-                      >
-                        <div className="fw-bold small">2. Admin ERP Portal</div>
-                        <div style={{ fontSize: '0.72rem' }}>KPC Director (AI &amp; Quotes)</div>
-                      </button>
-                    </div>
-                    <div className="col-md-4">
-                      <button
-                        type="button"
-                        disabled={loading}
-                        className="btn btn-outline-kpc-navy w-100 text-start p-2"
-                        onClick={() => performLogin('ramesh.cnc@khodelpattern.com', 'Emp@123')}
-                      >
-                        <div className="fw-bold small">3. Employee Portal</div>
-                        <div style={{ fontSize: '0.72rem' }}>Ramesh Panchal (CNC Bay)</div>
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                <p className="small text-muted mb-3">
+                  Sign in with your registered foundry customer account, workshop engineer credentials, or administrator login.
+                </p>
 
                 <form
                   onSubmit={(e) => {
