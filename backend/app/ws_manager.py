@@ -1,0 +1,92 @@
+import json
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+from fastapi import WebSocket
+from sqlalchemy.orm import Session
+from app.models import AuditLog, Notification
+
+
+class ConnectionManager:
+    """Manages active WebSocket clients for live multi-portal synchronization."""
+
+    def __init__(self) -> None:
+        self.active_connections: List[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket) -> None:
+        await websocket.accept()
+        self.active_connections.append(websocket)
+
+    def disconnect(self, websocket: WebSocket) -> None:
+        if websocket in self.active_connections:
+            self.active_connections.remove(websocket)
+
+    async def broadcast_event(
+        self,
+        event_type: str,
+        payload: Dict[str, Any],
+        target_roles: Optional[List[str]] = None,
+    ) -> None:
+        message = json.dumps(
+            {
+                "event": event_type,
+                "payload": payload,
+                "target_roles": target_roles or ["ALL"],
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        stale: List[WebSocket] = []
+        for connection in list(self.active_connections):
+            try:
+                await connection.send_text(message)
+            except Exception:
+                stale.append(connection)
+        for conn in stale:
+            self.disconnect(conn)
+
+
+ws_manager = ConnectionManager()
+
+
+def record_audit_and_notification(
+    db: Session,
+    actor_id: Optional[int],
+    actor_email: str,
+    actor_role: str,
+    action: str,
+    entity_type: str,
+    entity_id: str,
+    details: Optional[Dict[str, Any]] = None,
+    notify_role: Optional[str] = None,
+    notify_user_id: Optional[int] = None,
+    notify_title: Optional[str] = None,
+    notify_message: Optional[str] = None,
+    link_tab: Optional[str] = None,
+) -> Optional[Notification]:
+    audit = AuditLog(
+        user_id=actor_id,
+        actor_email=actor_email,
+        actor_role=actor_role,
+        action=action,
+        entity_type=entity_type,
+        entity_id=str(entity_id),
+        details_json=details or {},
+    )
+    db.add(audit)
+
+    notification: Optional[Notification] = None
+    if notify_title and notify_message:
+        notification = Notification(
+            user_id=notify_user_id,
+            role_target=notify_role,
+            title=notify_title,
+            message=notify_message,
+            event_type=action,
+            link_tab=link_tab,
+            is_read=False,
+        )
+        db.add(notification)
+
+    db.commit()
+    if notification:
+        db.refresh(notification)
+    return notification

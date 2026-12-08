@@ -1,0 +1,1904 @@
+import React, { useEffect, useState } from 'react';
+import { formatINR } from '../constants';
+import { apiFetch, getTabAuth } from '../services/api';
+import { realtimeBus } from '../services/realtime';
+import ProductionTracker from './ProductionTracker';
+import InvoiceModal from './InvoiceModal';
+import AIChatWidget from './AIChatWidget';
+import CADPreviewModal from './CADPreviewModal';
+
+export default function AdminPortal({ user, refreshTrigger }) {
+  const [tab, setTab] = useState('dashboard');
+  const [kpis, setKpis] = useState(null);
+  const [rfqs, setRfqs] = useState([]);
+  const [quotes, setQuotes] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [employees, setEmployees] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [materials, setMaterials] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
+  const [pos, setPos] = useState([]);
+  const [invoices, setInvoices] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [inquiries, setInquiries] = useState([]);
+  const [complaints, setComplaints] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [sysInfo, setSysInfo] = useState({ settings: [], backups: [], database_backend: '' });
+  const [companyInfo, setCompanyInfo] = useState(null);
+
+  const [feedback, setFeedback] = useState('');
+  const [quoteModalRfq, setQuoteModalRfq] = useState(null);
+  const [reviseQuote, setReviseQuote] = useState(null);
+  const [quoteItems, setQuoteItems] = useState([]);
+  const [quoteLeadDays, setQuoteLeadDays] = useState(14);
+  const [quoteRemarks, setQuoteRemarks] = useState('Includes CMM inspection report & epoxy pattern coating.');
+
+  const [assignModalOrder, setAssignModalOrder] = useState(null);
+  const [assignForm, setAssignForm] = useState({
+    assigned_employee_id: '',
+    priority: 'HIGH',
+    workstation: '5-Axis VMC Bay 1',
+    instructions: '',
+  });
+
+  const [selectedInvoice, setSelectedInvoice] = useState(null);
+  const [previewDoc, setPreviewDoc] = useState(null);
+
+  // Catalogue Management state
+  const [editingProd, setEditingProd] = useState(null);
+  const [photoModalProdId, setPhotoModalProdId] = useState(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [draggingOver, setDraggingOver] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [newSubCat, setNewSubCat] = useState({ category_id: '', name: '' });
+
+  const [newProd, setNewProd] = useState({
+    category_id: '',
+    sku: '',
+    name: '',
+    pattern_type: 'CNC Metallic Pattern',
+    material: 'Aluminium 6061',
+    dimensions_mm: '450 x 350 x 220 mm',
+    tolerance_grade: '±0.05 mm CNC',
+    surface_finish: 'Hard Anodized',
+    application: 'Industrial Casting',
+    base_price_inr: 45000,
+    lead_time_days: 15,
+    description: '',
+  });
+
+  const [newPO, setNewPO] = useState({
+    supplier_id: '',
+    raw_material_id: '',
+    quantity: 50,
+    unit_price_inr: 410,
+    expected_date: '2026-12-20',
+  });
+
+  const loadAll = async () => {
+    try {
+      const [
+        kpiD,
+        rfqD,
+        qD,
+        ordD,
+        empD,
+        prodD,
+        catD,
+        matD,
+        supD,
+        poD,
+        invD,
+        payD,
+        inqD,
+        compD,
+        audD,
+        setD,
+        compInfo,
+      ] = await Promise.all([
+        apiFetch('/api/admin/kpis'),
+        apiFetch('/api/rfqs'),
+        apiFetch('/api/quotations'),
+        apiFetch('/api/orders'),
+        apiFetch('/api/admin/employees'),
+        apiFetch('/api/catalogue/products?include_hidden=true'),
+        apiFetch('/api/catalogue/categories?include_hidden=true'),
+        apiFetch('/api/inventory/materials'),
+        apiFetch('/api/inventory/suppliers'),
+        apiFetch('/api/inventory/purchase-orders'),
+        apiFetch('/api/billing/invoices'),
+        apiFetch('/api/billing/payments'),
+        apiFetch('/api/billing/inquiries'),
+        apiFetch('/api/billing/complaints'),
+        apiFetch('/api/admin/audit-logs'),
+        apiFetch('/api/admin/settings'),
+        apiFetch('/api/auth/company'),
+      ]);
+      setKpis(kpiD);
+      setRfqs(rfqD);
+      setQuotes(qD);
+      setOrders(ordD);
+      setEmployees(empD);
+      setProducts(prodD);
+      setCategories(catD);
+      setMaterials(matD);
+      setSuppliers(supD);
+      setPos(poD);
+      setInvoices(invD);
+      setPayments(payD);
+      setInquiries(inqD);
+      setComplaints(compD);
+      setAuditLogs(audD);
+      setSysInfo(setD);
+      setCompanyInfo(compInfo);
+
+      if (empD.length > 0 && !assignForm.assigned_employee_id) {
+        setAssignForm((a) => ({ ...a, assigned_employee_id: empD[0].id }));
+      }
+      if (catD.length > 0 && !newProd.category_id) {
+        setNewProd((p) => ({ ...p, category_id: catD[0].id }));
+      }
+      if (catD.length > 0 && !newSubCat.category_id) {
+        setNewSubCat((s) => ({ ...s, category_id: catD[0].id }));
+      }
+      if (supD.length > 0 && !newPO.supplier_id) {
+        setNewPO((p) => ({ ...p, supplier_id: supD[0].id }));
+      }
+      if (matD.length > 0 && !newPO.raw_material_id) {
+        setNewPO((p) => ({ ...p, raw_material_id: matD[0].id, unit_price_inr: matD[0].unit_cost_inr }));
+      }
+    } catch (err) {
+      setFeedback(`Admin load error: ${err.message}`);
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, [refreshTrigger]);
+
+  const handleRunAiEstimator = async (rfqId) => {
+    setFeedback('');
+    try {
+      const est = await apiFetch(`/api/rfqs/${rfqId}/ai-estimate`, { method: 'POST' });
+      realtimeBus.publishLocal('RFQ_AI_ESTIMATED', est);
+      setFeedback(
+        `AI Estimator (${est.model_version}): Predicted ${formatINR(est.estimated_price_inr)} | Lead Time: ${est.estimated_lead_days} days | Confidence: ${Math.round(est.confidence_score * 100)}%`
+      );
+      await loadAll();
+    } catch (err) {
+      setFeedback(`AI Error: ${err.message}`);
+    }
+  };
+
+  const openQuoteModal = (rfq) => {
+    const estPrice = rfq.ai_estimate ? rfq.ai_estimate.estimated_price_inr : 45000;
+    const estDays = rfq.ai_estimate ? rfq.ai_estimate.estimated_lead_days : 14;
+    setReviseQuote(null);
+    setQuoteModalRfq(rfq);
+    setQuoteLeadDays(estDays);
+    setQuoteItems([
+      {
+        description: `${rfq.title} (${rfq.material_preference}, ${rfq.pattern_type})`,
+        hsn_code: '8480',
+        quantity: rfq.quantity || 1,
+        unit: 'Set',
+        unit_price_inr: Math.round(estPrice / (rfq.quantity || 1)),
+      },
+    ]);
+  };
+
+  const openReviseQuoteModal = (quote) => {
+    setQuoteModalRfq(null);
+    setReviseQuote(quote);
+    setQuoteLeadDays(quote.lead_time_days);
+    setQuoteRemarks(quote.remarks || 'Revised pricing aligned with customer negotiation target.');
+    setQuoteItems(
+      quote.items.map((it) => ({
+        description: it.description,
+        hsn_code: it.hsn_code || '8480',
+        quantity: it.quantity,
+        unit: it.unit || 'Set',
+        unit_price_inr:
+          quote.target_price_inr && quote.items.length === 1
+            ? Math.round(quote.target_price_inr / it.quantity)
+            : it.unit_price_inr,
+      }))
+    );
+  };
+
+  const handleSendOrReviseQuotation = async (e) => {
+    e.preventDefault();
+    try {
+      const itemsPayload = quoteItems.map((it) => ({
+        ...it,
+        quantity: Number(it.quantity),
+        unit_price_inr: Number(it.unit_price_inr),
+      }));
+
+      let res;
+      if (reviseQuote) {
+        res = await apiFetch(`/api/quotations/${reviseQuote.id}/revise`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            lead_time_days: Number(quoteLeadDays),
+            validity_days: 30,
+            remarks: quoteRemarks,
+            items: itemsPayload,
+          }),
+        });
+        setFeedback(`Revised Quotation ${res.quote_number} (Rev ${res.revision_number}) sent live to Customer!`);
+      } else {
+        res = await apiFetch('/api/quotations', {
+          method: 'POST',
+          body: JSON.stringify({
+            rfq_id: quoteModalRfq.id,
+            lead_time_days: Number(quoteLeadDays),
+            validity_days: 30,
+            remarks: quoteRemarks,
+            items: itemsPayload,
+          }),
+        });
+        setFeedback(`Quotation ${res.quote_number} sent live to Customer!`);
+      }
+      realtimeBus.publishLocal('QUOTATION_SENT', res);
+      setQuoteModalRfq(null);
+      setReviseQuote(null);
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleAssignJob = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await apiFetch('/api/orders/jobs/assign', {
+        method: 'POST',
+        body: JSON.stringify({
+          order_id: assignModalOrder.id,
+          assigned_employee_id: Number(assignForm.assigned_employee_id),
+          priority: assignForm.priority,
+          workstation: assignForm.workstation,
+          instructions: assignForm.instructions,
+        }),
+      });
+      realtimeBus.publishLocal('JOB_ASSIGNED', res);
+      setAssignModalOrder(null);
+      setFeedback(`Job ${res.job_code} assigned to ${res.assigned_employee} — Employee portal updated live!`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleResolveIssue = async (issueId) => {
+    const notes = window.prompt('Enter resolution notes:', 'Tooling recalibrated and verified by QA.');
+    if (!notes) return;
+    await apiFetch(`/api/orders/issues/${issueId}/resolve`, {
+      method: 'PUT',
+      body: JSON.stringify({ status: 'RESOLVED', resolution_notes: notes }),
+    });
+    realtimeBus.publishLocal('PRODUCTION_ISSUE_RESOLVED', { issueId });
+    await loadAll();
+  };
+
+  const handleDispatchOrder = async (orderId) => {
+    const transporter = window.prompt('Transporter Name:', 'Shree Maruti Industrial Logistics');
+    if (!transporter) return;
+    const lr = window.prompt('LR / Waybill Number:', `LR-KPC-${Date.now().toString().slice(-5)}`);
+    await apiFetch('/api/orders/deliveries', {
+      method: 'POST',
+      body: JSON.stringify({ order_id: orderId, transporter_name: transporter, lr_number: lr || 'LR-LOCAL' }),
+    });
+    realtimeBus.publishLocal('PRODUCTION_UPDATED', { orderId });
+    setFeedback('Order marked SHIPPED_IN_TRANSIT and Customer notified.');
+    await loadAll();
+  };
+
+  // --- Catalogue & Media CRUD Handlers ---
+  const handleCreateCategory = async (e) => {
+    e.preventDefault();
+    if (!newCatName.trim()) return;
+    try {
+      await apiFetch('/api/catalogue/categories', {
+        method: 'POST',
+        body: JSON.stringify({ name: newCatName.trim(), description: 'Industrial pattern category' }),
+      });
+      setNewCatName('');
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
+      setFeedback('Category added.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleDeleteCategory = async (catId) => {
+    try {
+      await apiFetch(`/api/catalogue/categories/${catId}`, { method: 'DELETE' });
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
+      setFeedback('Category deleted.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Category Error: ${err.message}`);
+    }
+  };
+
+  const handleCreateSubCategory = async (e) => {
+    e.preventDefault();
+    if (!newSubCat.name.trim() || !newSubCat.category_id) return;
+    try {
+      await apiFetch('/api/catalogue/subcategories', {
+        method: 'POST',
+        body: JSON.stringify({ category_id: Number(newSubCat.category_id), name: newSubCat.name.trim() }),
+      });
+      setNewSubCat((s) => ({ ...s, name: '' }));
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
+      setFeedback('Sub-category created.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleDeleteSubCategory = async (subId) => {
+    try {
+      await apiFetch(`/api/catalogue/subcategories/${subId}`, { method: 'DELETE' });
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleCreateProduct = async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/catalogue/products', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...newProd,
+          category_id: Number(newProd.category_id),
+          base_price_inr: Number(newProd.base_price_inr),
+          lead_time_days: Number(newProd.lead_time_days),
+        }),
+      });
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
+      setNewProd((p) => ({ ...p, sku: '', name: '', description: '' }));
+      setFeedback('New pattern added to live catalogue.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleSaveEditedProduct = async (e) => {
+    e.preventDefault();
+    if (!editingProd) return;
+    try {
+      await apiFetch(`/api/catalogue/products/${editingProd.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          category_id: Number(editingProd.category_id),
+          name: editingProd.name,
+          pattern_type: editingProd.pattern_type,
+          material: editingProd.material,
+          dimensions_mm: editingProd.dimensions_mm,
+          tolerance_grade: editingProd.tolerance_grade,
+          surface_finish: editingProd.surface_finish,
+          application: editingProd.application,
+          base_price_inr: Number(editingProd.base_price_inr),
+          lead_time_days: Number(editingProd.lead_time_days),
+          description: editingProd.description,
+          status: editingProd.status,
+        }),
+      });
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: editingProd.id });
+      setEditingProd(null);
+      setFeedback('Product details updated live.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleToggleProductVisibility = async (prodId) => {
+    try {
+      const updated = await apiFetch(`/api/catalogue/products/${prodId}/visibility`, { method: 'PATCH' });
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: prodId });
+      setFeedback(`Product ${updated.sku} is now ${updated.status}.`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleDeleteProduct = async (prod) => {
+    if (!window.confirm(`Delete product ${prod.sku} (${prod.name})?`)) return;
+    try {
+      await apiFetch(`/api/catalogue/products/${prod.id}`, { method: 'DELETE' });
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', { deleted_product_id: prod.id });
+      setFeedback(`Deleted product ${prod.sku}.`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleUploadProductPhotos = async (prodId, fileList, makePrimary = true) => {
+    if (!fileList || fileList.length === 0) return;
+    setPhotoUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('make_primary', makePrimary ? 'true' : 'false');
+      Array.from(fileList).forEach((f) => fd.append('files', f));
+      await apiFetch(`/api/catalogue/products/${prodId}/images`, {
+        method: 'POST',
+        body: fd,
+      });
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: prodId });
+      setFeedback(`Uploaded ${fileList.length} product photo(s) to database!`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Photo Upload Error: ${err.message}`);
+    } finally {
+      setPhotoUploading(false);
+    }
+  };
+
+  const handleSetPrimaryPhoto = async (prodId, imageId) => {
+    try {
+      await apiFetch(`/api/catalogue/products/${prodId}/images/${imageId}/primary`, {
+        method: 'PATCH',
+      });
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: prodId });
+      setFeedback('Updated primary product thumbnail.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleDeleteProductPhoto = async (prodId, imageId) => {
+    try {
+      await apiFetch(`/api/catalogue/products/${prodId}/images/${imageId}`, {
+        method: 'DELETE',
+      });
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: prodId });
+      setFeedback('Product photo deleted from DB.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleUploadCompanyMedia = async (mediaType, file) => {
+    if (!file) return;
+    try {
+      const fd = new FormData();
+      fd.append('media_type', mediaType);
+      fd.append('file', file);
+      await apiFetch('/api/auth/company/media', { method: 'POST', body: fd });
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', { company_media: mediaType });
+      setFeedback(`Company ${mediaType} updated and synced live.`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Media Error: ${err.message}`);
+    }
+  };
+
+  const handleDeleteCompanyMedia = async (mediaType) => {
+    try {
+      await apiFetch(`/api/auth/company/media/${mediaType}`, { method: 'DELETE' });
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', { company_media: mediaType });
+      setFeedback(`Company custom ${mediaType} removed (reverted to default KPC emblem).`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  // --- Inventory & PO Handlers ---
+  const handleAdjustStock = async (matId, delta) => {
+    await apiFetch(`/api/inventory/materials/${matId}/adjust`, {
+      method: 'POST',
+      body: JSON.stringify({ quantity_delta: delta }),
+    });
+    realtimeBus.publishLocal('INVENTORY_UPDATED', { matId });
+    await loadAll();
+  };
+
+  const handleAutoCreatePO = async (matId) => {
+    try {
+      const res = await apiFetch(`/api/inventory/materials/${matId}/auto-po`, { method: 'POST' });
+      realtimeBus.publishLocal('INVENTORY_UPDATED', { po_number: res.po_number });
+      setFeedback(
+        `Smart Procurement: Auto-created ${res.po_number} for ${res.ordered_qty} units of ${res.material_name} (${formatINR(res.total_amount_inr)}).`
+      );
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Auto-PO Error: ${err.message}`);
+    }
+  };
+
+  const handleCreatePO = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await apiFetch('/api/inventory/purchase-orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          supplier_id: Number(newPO.supplier_id),
+          expected_date: newPO.expected_date,
+          items: [
+            {
+              raw_material_id: Number(newPO.raw_material_id),
+              quantity: Number(newPO.quantity),
+              unit_price_inr: Number(newPO.unit_price_inr),
+            },
+          ],
+        }),
+      });
+      setFeedback(`Purchase Order ${res.po_number} issued.`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleReceivePO = async (poId) => {
+    await apiFetch(`/api/inventory/purchase-orders/${poId}/receive`, { method: 'POST' });
+    realtimeBus.publishLocal('INVENTORY_UPDATED', { poId });
+    setFeedback('PO goods received into Odhav stock & Supplier Invoice logged.');
+    await loadAll();
+  };
+
+  const handleDownloadCad = async (doc) => {
+    const { token } = getTabAuth();
+    const res = await fetch(`/api/rfqs/documents/${doc.id}/download`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = doc.file_name;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleReplyInquiry = async (inqId) => {
+    const reply = window.prompt('Enter reply to customer inquiry:', 'Our Odhav team will visit your foundry tomorrow.');
+    if (!reply) return;
+    await apiFetch(`/api/billing/inquiries/${inqId}/reply`, {
+      method: 'PUT',
+      body: JSON.stringify({ admin_reply: reply, status: 'RESPONDED' }),
+    });
+    await loadAll();
+  };
+
+  const handleTriggerBackup = async () => {
+    const res = await apiFetch('/api/admin/backup', { method: 'POST' });
+    setFeedback(`System Backup Snapshot ${res.backup_name} (${res.size_bytes} bytes) completed.`);
+    await loadAll();
+  };
+
+  const activePhotoProd = photoModalProdId ? products.find((p) => p.id === photoModalProdId) : null;
+
+  return (
+    <div className="container-fluid px-3 px-lg-4 py-4">
+      <div className="kpc-card p-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+          <span className="badge bg-kpc-cobalt font-mono">ADMIN ERP &amp; AI COMMAND CENTER</span>
+          <h3 className="fw-bold text-kpc-slate mb-0 mt-1">
+            Khodel Pattern Craft Operations <small className="text-muted fs-6">({user.full_name})</small>
+          </h3>
+        </div>
+        <ul className="nav nav-pills kpc-nav-pills flex-wrap gap-1">
+          {[
+            ['dashboard', 'KPIs & Alerts'],
+            ['rfqs', `RFQs & AI Estimator (${rfqs.length})`],
+            ['production', `Orders & Jobs (${orders.length})`],
+            ['catalogue', `Catalogue & Photos (${products.length})`],
+            ['inventory', `Inventory & POs (${materials.length})`],
+            ['billing', `Invoices & Support (${invoices.length})`],
+            ['audit', 'Audit & Backup'],
+            ['ai', 'AI Assistant'],
+          ].map(([key, label]) => (
+            <li key={key} className="nav-item">
+              <button className={`nav-link ${tab === key ? 'active' : ''}`} onClick={() => setTab(key)}>
+                {label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {feedback && (
+        <div className="alert alert-info py-2 small d-flex justify-content-between align-items-center">
+          <span>{feedback}</span>
+          <button className="btn-close btn-sm" onClick={() => setFeedback('')}></button>
+        </div>
+      )}
+
+      {/* 1. KPI Dashboard */}
+      {tab === 'dashboard' && kpis && (
+        <div>
+          <div className="row g-3 mb-4">
+            <div className="col-md-3">
+              <div className="kpc-card kpc-kpi-card accent-slate p-3">
+                <div className="small text-muted">Revenue Collected</div>
+                <div className="fs-4 fw-bold text-kpc-slate font-mono">{formatINR(kpis.total_collected_inr)}</div>
+                <div className="small text-success font-mono">Order Book: {formatINR(kpis.order_book_value_inr)}</div>
+              </div>
+            </div>
+            <div className="col-md-3">
+              <div className="kpc-card kpc-kpi-card p-3">
+                <div className="small text-muted">Pending RFQs (AI Ready)</div>
+                <div className="fs-4 fw-bold text-kpc-cobalt font-mono">{kpis.pending_rfqs}</div>
+                <div className="small text-muted font-mono">Total RFQs: {kpis.total_rfqs} | Quotes: {kpis.total_quotes}</div>
+              </div>
+            </div>
+            <div className="col-md-3">
+              <div className="kpc-card kpc-kpi-card accent-slate p-3">
+                <div className="small text-muted">Active Shop-Floor Jobs</div>
+                <div className="fs-4 fw-bold text-kpc-slate font-mono">{kpis.active_jobs}</div>
+                <div className="small text-muted font-mono">Completed: {kpis.completed_jobs} | Issues: {kpis.open_issues}</div>
+              </div>
+            </div>
+            <div className="col-md-3">
+              <div className="kpc-card kpc-kpi-card accent-amber p-3">
+                <div className="small text-muted">Low-Stock Material Alerts</div>
+                <div className="fs-4 fw-bold text-kpc-amber font-mono">{kpis.low_stock_count}</div>
+                <div className="small text-muted font-mono">DB Engine: {kpis.database_backend.toUpperCase()}</div>
+              </div>
+            </div>
+          </div>
+
+          {kpis.low_stock_items.length > 0 && (
+            <div className="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <div>
+                <strong>
+                  <i className="bi bi-exclamation-triangle-fill me-2"></i>Raw Material Reorder Alerts:
+                </strong>
+                {kpis.low_stock_items.map((item) => (
+                  <span key={item.code} className="badge bg-danger ms-2 font-mono">
+                    {item.name}: {item.qty} {item.unit} (Min {item.reorder_level})
+                  </span>
+                ))}
+              </div>
+              <button className="btn btn-sm btn-kpc-amber" onClick={() => setTab('inventory')}>
+                Open Smart Procurement
+              </button>
+            </div>
+          )}
+
+          <div className="kpc-card p-3">
+            <h6 className="fw-bold text-kpc-slate border-bottom pb-2">Live Production Floor Overview</h6>
+            <div className="d-grid gap-3">
+              {orders.map((ord) =>
+                ord.jobs.map((job) => <ProductionTracker key={job.id} job={job} />)
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. RFQs + 1-Click AI Estimator + Send / Revise Quotation */}
+      {tab === 'rfqs' && (
+        <div className="d-grid gap-3">
+          {rfqs.map((r) => (
+            <div key={r.id} className="kpc-card p-3">
+              <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 border-bottom pb-2 mb-2">
+                <div>
+                  <span className="badge bg-kpc-slate me-2 font-mono">{r.rfq_number}</span>
+                  <strong className="text-kpc-slate">{r.title}</strong>
+                  <span className="badge bg-kpc-cobalt ms-2 font-mono">{r.status}</span>
+                  <div className="small text-muted mt-1">
+                    Customer: <strong>{r.customer_company}</strong> ({r.customer_email}) |{' '}
+                    {r.material_preference} | {r.pattern_type} |{' '}
+                    <span className="font-mono">{r.length_mm}x{r.width_mm}x{r.height_mm} mm</span>
+                  </div>
+                  <div className="small font-mono text-muted">
+                    Alloy: <strong>{r.casting_alloy || 'Grey Cast Iron'}</strong> | Shrinkage:{' '}
+                    <strong>{r.shrinkage_allowance || '1.0%'}</strong> | Draft:{' '}
+                    <strong>{r.draft_angle || '1.5°'}</strong> | Tol: <strong>{r.tolerance_spec}</strong> |{' '}
+                    Core Box: <strong>{r.core_box_required ? `Yes (${r.core_boxes_count})` : 'No'}</strong> | Qty: {r.quantity}
+                  </div>
+                </div>
+                <div className="d-flex flex-wrap gap-2">
+                  {r.documents.map((d) => (
+                    <div key={d.id} className="btn-group btn-group-sm">
+                      <button
+                        className="btn btn-outline-kpc-cobalt"
+                        onClick={() => setPreviewDoc({ doc: d, title: r.title })}
+                      >
+                        <i className="bi bi-eye me-1"></i>Preview {d.file_name}
+                      </button>
+                      <button
+                        className="btn btn-outline-secondary"
+                        onClick={() => handleDownloadCad(d)}
+                        title="Download CAD file"
+                      >
+                        <i className="bi bi-download"></i>
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    className="btn btn-sm btn-kpc-slate"
+                    onClick={() => handleRunAiEstimator(r.id)}
+                  >
+                    <i className="bi bi-cpu me-1"></i>Run AI Price &amp; Lead-Time Estimator
+                  </button>
+                  <button
+                    className="btn btn-sm btn-kpc-amber"
+                    onClick={() => openQuoteModal(r)}
+                  >
+                    <i className="bi bi-file-earmark-text me-1"></i>Generate &amp; Send Quotation
+                  </button>
+                </div>
+              </div>
+
+              {r.ai_estimate && (
+                <div className="p-2 rounded bg-light border d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+                  <div>
+                    <span className="badge bg-success me-2 font-mono">AI Estimate ({r.ai_estimate.model_version})</span>
+                    <strong>Estimated Cost:</strong>{' '}
+                    <span className="text-kpc-slate fw-bold font-mono fs-6">{formatINR(r.ai_estimate.estimated_price_inr)}</span>{' '}
+                    <span className="text-muted font-mono">
+                      (Range: {formatINR(r.ai_estimate.min_price_inr)} – {formatINR(r.ai_estimate.max_price_inr)})
+                    </span>
+                  </div>
+                  <div className="font-mono">
+                    <strong>Lead Time:</strong> {r.ai_estimate.estimated_lead_days} days |{' '}
+                    <strong>Confidence:</strong>{' '}
+                    <span className="badge bg-kpc-cobalt">{Math.round(r.ai_estimate.confidence_score * 100)}%</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+
+          {quotes.length > 0 && (
+            <div className="kpc-card p-3">
+              <h6 className="fw-bold text-kpc-slate">Sent Quotations &amp; Customer Negotiation Ledger</h6>
+              <div className="table-responsive">
+                <table className="table table-sm small align-middle mb-0">
+                  <thead className="table-light">
+                    <tr>
+                      <th>Quote #</th>
+                      <th>RFQ</th>
+                      <th>Customer</th>
+                      <th>Total (incl. GST)</th>
+                      <th>Status</th>
+                      <th>Customer Feedback / Target Price</th>
+                      <th>Revision Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {quotes.map((q) => (
+                      <tr key={q.id}>
+                        <td className="fw-bold font-mono">
+                          {q.quote_number}
+                          {q.revision_number > 1 && (
+                            <span className="badge bg-info text-dark ms-1">R{q.revision_number}</span>
+                          )}
+                        </td>
+                        <td className="font-mono">{q.rfq_number}</td>
+                        <td>{q.customer_company}</td>
+                        <td className="font-mono fw-semibold">{formatINR(q.total_inr)}</td>
+                        <td>
+                          <span className={`badge font-mono ${q.status === 'MODIFICATION_REQUESTED' ? 'bg-kpc-amber' : 'bg-kpc-slate'}`}>
+                            {q.status}
+                          </span>
+                        </td>
+                        <td>
+                          <div>{q.customer_feedback || '—'}</div>
+                          {q.target_price_inr && (
+                            <div className="font-mono text-kpc-amber fw-bold">
+                              Target Subtotal: {formatINR(q.target_price_inr)}
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          {q.status !== 'ACCEPTED' && q.status !== 'REJECTED' && (
+                            <button
+                              className="btn btn-sm btn-outline-kpc-cobalt py-0"
+                              onClick={() => openReviseQuoteModal(q)}
+                            >
+                              <i className="bi bi-pencil-square me-1"></i>Revise &amp; Resend
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 3. Production & Job Assignment */}
+      {tab === 'production' && (
+        <div className="d-grid gap-3">
+          {orders.map((ord) => (
+            <div key={ord.id} className="kpc-card p-3">
+              <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                <div>
+                  <span className="badge bg-kpc-slate font-mono me-2">{ord.order_number}</span>
+                  <strong>{ord.customer_company}</strong>
+                  <span className="badge bg-kpc-cobalt font-mono ms-2">{ord.status}</span>
+                </div>
+                <div className="d-flex gap-2">
+                  <button
+                    className="btn btn-sm btn-kpc-slate"
+                    onClick={() => setAssignModalOrder(ord)}
+                  >
+                    <i className="bi bi-person-gear me-1"></i>Assign / Reassign Job
+                  </button>
+                  <button
+                    className="btn btn-sm btn-outline-kpc-cobalt"
+                    onClick={() => handleDispatchOrder(ord.id)}
+                  >
+                    <i className="bi bi-truck me-1"></i>Dispatch Delivery
+                  </button>
+                </div>
+              </div>
+
+              {ord.jobs.map((job) => (
+                <div key={job.id} className="mb-2">
+                  <ProductionTracker job={job} />
+                  {job.issues && job.issues.length > 0 && (
+                    <div className="mt-2 p-2 border rounded bg-light small">
+                      <strong className="text-danger">Shop-Floor Issues:</strong>
+                      {job.issues.map((iss) => (
+                        <div key={iss.id} className="d-flex justify-content-between align-items-center mt-1">
+                          <span>
+                            <span className="badge bg-warning text-dark me-1">{iss.severity}</span>
+                            {iss.title} — <em>{iss.status}</em> ({iss.description})
+                          </span>
+                          {iss.status === 'OPEN' && (
+                            <button
+                              className="btn btn-sm btn-success py-0"
+                              onClick={() => handleResolveIssue(iss.id)}
+                            >
+                              Resolve
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 4. Full Catalogue CRUD + Multi-Image Photo Upload/Delete + Company Branding Media */}
+      {tab === 'catalogue' && (
+        <div className="d-grid gap-4">
+          {/* Company Workshop Banner & Logo Media Settings */}
+          <div className="kpc-card p-3">
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
+              <div>
+                <h6 className="fw-bold text-kpc-slate mb-1">
+                  <i className="bi bi-image-alt text-kpc-cobalt me-2"></i>Company Logo &amp; Workshop Banner Media
+                </h6>
+                <small className="text-muted">
+                  Stored securely in database for local &amp; Vercel deployment. Updates Public &amp; Navbar instantly.
+                </small>
+              </div>
+              <div className="d-flex flex-wrap gap-3 align-items-center">
+                <div className="d-flex align-items-center gap-2 border rounded p-2 bg-light">
+                  <span className="small fw-semibold">Custom Logo:</span>
+                  <label className="btn btn-sm btn-outline-kpc-cobalt mb-0">
+                    Upload Logo
+                    <input
+                      type="file"
+                      accept=".jpg,.jpeg,.png,.webp,.svg"
+                      hidden
+                      onChange={(e) => handleUploadCompanyMedia('logo', e.target.files[0])}
+                    />
+                  </label>
+                  {companyInfo?.logo_url && (
+                    <button className="btn btn-sm btn-outline-danger" onClick={() => handleDeleteCompanyMedia('logo')}>
+                      Remove
+                    </button>
+                  )}
+                </div>
+                <div className="d-flex align-items-center gap-2 border rounded p-2 bg-light">
+                  <span className="small fw-semibold">Workshop Banner:</span>
+                  <label className="btn btn-sm btn-outline-kpc-cobalt mb-0">
+                    Upload Banner
+                    <input
+                      type="file"
+                      accept=".jpg,.jpeg,.png,.webp,.svg"
+                      hidden
+                      onChange={(e) => handleUploadCompanyMedia('banner', e.target.files[0])}
+                    />
+                  </label>
+                  {companyInfo?.banner_url && (
+                    <button className="btn btn-sm btn-outline-danger" onClick={() => handleDeleteCompanyMedia('banner')}>
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="row g-4">
+            <div className="col-lg-4 d-grid gap-3 align-content-start">
+              {/* Create Product Form */}
+              <form onSubmit={handleCreateProduct} className="kpc-card p-3">
+                <h6 className="fw-bold text-kpc-slate mb-3">
+                  <i className="bi bi-plus-square text-kpc-cobalt me-2"></i>Add Pattern Product
+                </h6>
+                <div className="mb-2">
+                  <label className="form-label small fw-semibold">Category</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={newProd.category_id}
+                    onChange={(e) => setNewProd({ ...newProd, category_id: e.target.value })}
+                  >
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="row g-2 mb-2">
+                  <div className="col-5">
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="SKU (KPC-AL-707)"
+                      value={newProd.sku}
+                      onChange={(e) => setNewProd({ ...newProd, sku: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-7">
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="Pattern Name"
+                      value={newProd.name}
+                      onChange={(e) => setNewProd({ ...newProd, name: e.target.value })}
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="row g-2 mb-2">
+                  <div className="col-6">
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="Pattern Type"
+                      value={newProd.pattern_type}
+                      onChange={(e) => setNewProd({ ...newProd, pattern_type: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-6">
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="Material"
+                      value={newProd.material}
+                      onChange={(e) => setNewProd({ ...newProd, material: e.target.value })}
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="row g-2 mb-2">
+                  <div className="col-6">
+                    <input
+                      type="number"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="Base Price (INR)"
+                      value={newProd.base_price_inr}
+                      onChange={(e) => setNewProd({ ...newProd, base_price_inr: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-6">
+                    <input
+                      type="number"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="Lead Days"
+                      value={newProd.lead_time_days}
+                      onChange={(e) => setNewProd({ ...newProd, lead_time_days: e.target.value })}
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="mb-2">
+                  <textarea
+                    rows="2"
+                    className="form-control form-control-sm"
+                    placeholder="Technical description..."
+                    value={newProd.description}
+                    onChange={(e) => setNewProd({ ...newProd, description: e.target.value })}
+                    required
+                  ></textarea>
+                </div>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt w-100">
+                  Publish Pattern to Catalogue
+                </button>
+              </form>
+
+              {/* Categories & Subcategories CRUD */}
+              <div className="kpc-card p-3">
+                <h6 className="fw-bold text-kpc-slate mb-2">Categories &amp; Sub-Categories</h6>
+                <form onSubmit={handleCreateCategory} className="input-group input-group-sm mb-2">
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="New category name..."
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                  />
+                  <button type="submit" className="btn btn-kpc-slate">Add</button>
+                </form>
+                <form onSubmit={handleCreateSubCategory} className="row g-1 mb-3">
+                  <div className="col-5">
+                    <select
+                      className="form-select form-select-sm"
+                      value={newSubCat.category_id}
+                      onChange={(e) => setNewSubCat({ ...newSubCat, category_id: e.target.value })}
+                    >
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="col-5">
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="Sub-category..."
+                      value={newSubCat.name}
+                      onChange={(e) => setNewSubCat({ ...newSubCat, name: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-2">
+                    <button type="submit" className="btn btn-sm btn-outline-kpc-cobalt w-100">+</button>
+                  </div>
+                </form>
+
+                <div className="d-grid gap-2 small" style={{ maxHeight: '240px', overflowY: 'auto' }}>
+                  {categories.map((c) => (
+                    <div key={c.id} className="border rounded p-2 bg-light">
+                      <div className="d-flex justify-content-between align-items-center fw-semibold">
+                        <span>{c.name}</span>
+                        <button
+                          className="btn btn-link btn-sm text-danger p-0"
+                          title="Delete Category"
+                          onClick={() => handleDeleteCategory(c.id)}
+                        >
+                          <i className="bi bi-trash"></i>
+                        </button>
+                      </div>
+                      {c.sub_categories && c.sub_categories.length > 0 && (
+                        <div className="d-flex flex-wrap gap-1 mt-1">
+                          {c.sub_categories.map((sc) => (
+                            <span key={sc.id} className="badge bg-white text-dark border d-inline-flex align-items-center gap-1">
+                              {sc.name}
+                              <button
+                                type="button"
+                                className="btn-close"
+                                style={{ fontSize: '0.5rem' }}
+                                onClick={() => handleDeleteSubCategory(sc.id)}
+                              ></button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Catalogue Products Table with Photos / Edit / Toggle / Delete */}
+            <div className="col-lg-8">
+              <div className="kpc-card p-3">
+                <h6 className="fw-bold text-kpc-slate mb-3">Catalogue Products &amp; Photo Gallery Manager</h6>
+                <div className="table-responsive">
+                  <table className="table table-sm align-middle small mb-0">
+                    <thead className="table-light">
+                      <tr>
+                        <th>Preview</th>
+                        <th>SKU &amp; Name</th>
+                        <th>Material</th>
+                        <th>Price / Lead</th>
+                        <th>Visibility</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {products.map((p) => (
+                        <tr key={p.id} className={p.status === 'HIDDEN' ? 'table-secondary opacity-75' : ''}>
+                          <td>
+                            <img
+                              src={p.image_url}
+                              alt={p.name}
+                              className="rounded border"
+                              style={{ width: '58px', height: '42px', objectFit: 'cover', cursor: 'pointer' }}
+                              onClick={() => setPhotoModalProdId(p.id)}
+                              title="Manage product photos"
+                            />
+                            <div className="font-mono text-muted" style={{ fontSize: '0.68rem' }}>
+                              {(p.images || []).length} img
+                            </div>
+                          </td>
+                          <td>
+                            <div className="badge bg-kpc-slate font-mono">{p.sku}</div>
+                            <div className="fw-bold text-kpc-slate">{p.name}</div>
+                            <div className="text-muted">{p.category_name}</div>
+                          </td>
+                          <td>{p.material}</td>
+                          <td className="font-mono">
+                            <div>{formatINR(p.base_price_inr)}</div>
+                            <small className="text-muted">{p.lead_time_days} days</small>
+                          </td>
+                          <td>
+                            <button
+                              className={`btn btn-sm py-0 font-mono ${p.status === 'ACTIVE' ? 'btn-outline-success' : 'btn-outline-secondary'}`}
+                              onClick={() => handleToggleProductVisibility(p.id)}
+                            >
+                              {p.status}
+                            </button>
+                          </td>
+                          <td>
+                            <div className="d-flex flex-wrap gap-1">
+                              <button
+                                className="btn btn-sm btn-kpc-cobalt py-0"
+                                onClick={() => setPhotoModalProdId(p.id)}
+                                title="Upload / Set Primary / Delete Photos"
+                              >
+                                <i className="bi bi-images me-1"></i>Photos
+                              </button>
+                              <button
+                                className="btn btn-sm btn-outline-kpc-slate py-0"
+                                onClick={() => setEditingProd({ ...p })}
+                                title="Edit Product"
+                              >
+                                <i className="bi bi-pencil"></i>
+                              </button>
+                              <button
+                                className="btn btn-sm btn-outline-danger py-0"
+                                onClick={() => handleDeleteProduct(p)}
+                                title="Delete Product"
+                              >
+                                <i className="bi bi-trash"></i>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Inventory & Smart Procurement POs */}
+      {tab === 'inventory' && (
+        <div className="d-grid gap-4">
+          <div className="kpc-card p-3">
+            <h6 className="fw-bold text-kpc-slate mb-2">Raw Material &amp; Inventory Stock (Odhav Store)</h6>
+            <div className="table-responsive">
+              <table className="table table-sm align-middle small mb-0">
+                <thead className="table-light">
+                  <tr>
+                    <th>Code</th>
+                    <th>Material</th>
+                    <th>On Hand</th>
+                    <th>Reorder Level</th>
+                    <th>Supplier</th>
+                    <th>Alert / Smart PO</th>
+                    <th>Quick Adjust</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {materials.map((m) => (
+                    <tr key={m.id}>
+                      <td className="fw-bold font-mono">{m.code}</td>
+                      <td>{m.name}</td>
+                      <td className="font-mono">{m.quantity_on_hand} {m.unit}</td>
+                      <td className="font-mono">{m.reorder_level} {m.unit}</td>
+                      <td>{m.supplier_name}</td>
+                      <td>
+                        {m.is_low_stock ? (
+                          <div className="d-flex align-items-center gap-2">
+                            <span className="badge bg-danger font-mono">LOW STOCK</span>
+                            <button
+                              className="btn btn-sm btn-kpc-amber py-0"
+                              onClick={() => handleAutoCreatePO(m.id)}
+                            >
+                              <i className="bi bi-lightning-fill me-1"></i>Auto-Create PO
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="badge bg-success">OK</span>
+                        )}
+                      </td>
+                      <td className="d-flex gap-1">
+                        <button className="btn btn-sm btn-outline-success py-0" onClick={() => handleAdjustStock(m.id, 10)}>+10</button>
+                        <button className="btn btn-sm btn-outline-danger py-0" onClick={() => handleAdjustStock(m.id, -5)}>-5</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="row g-4">
+            <div className="col-lg-5">
+              <form onSubmit={handleCreatePO} className="kpc-card p-3">
+                <h6 className="fw-bold text-kpc-slate">Issue Supplier Purchase Order</h6>
+                <div className="mb-2">
+                  <label className="form-label small">Supplier</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={newPO.supplier_id}
+                    onChange={(e) => setNewPO({ ...newPO, supplier_id: e.target.value })}
+                  >
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="mb-2">
+                  <label className="form-label small">Raw Material</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={newPO.raw_material_id}
+                    onChange={(e) => setNewPO({ ...newPO, raw_material_id: e.target.value })}
+                  >
+                    {materials.map((m) => (
+                      <option key={m.id} value={m.id}>{m.name} ({m.unit})</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="row g-2 mb-3">
+                  <div className="col-6">
+                    <label className="form-label small">Quantity</label>
+                    <input
+                      type="number"
+                      className="form-control form-control-sm font-mono"
+                      value={newPO.quantity}
+                      onChange={(e) => setNewPO({ ...newPO, quantity: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small">Unit Rate (INR)</label>
+                    <input
+                      type="number"
+                      className="form-control form-control-sm font-mono"
+                      value={newPO.unit_price_inr}
+                      onChange={(e) => setNewPO({ ...newPO, unit_price_inr: e.target.value })}
+                      required
+                    />
+                  </div>
+                </div>
+                <button type="submit" className="btn btn-sm btn-kpc-slate w-100">Create Purchase Order</button>
+              </form>
+            </div>
+            <div className="col-lg-7">
+              <div className="kpc-card p-3">
+                <h6 className="fw-bold text-kpc-slate">Purchase Orders &amp; Supplier Invoices</h6>
+                <table className="table table-sm small mb-0">
+                  <thead className="table-light">
+                    <tr>
+                      <th>PO #</th>
+                      <th>Supplier</th>
+                      <th>Amount</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pos.map((p) => (
+                      <tr key={p.id}>
+                        <td className="fw-bold font-mono">{p.po_number}</td>
+                        <td>{p.supplier_name}</td>
+                        <td className="font-mono">{formatINR(p.total_amount_inr)}</td>
+                        <td><span className="badge bg-kpc-slate font-mono">{p.status}</span></td>
+                        <td>
+                          {p.status !== 'RECEIVED' ? (
+                            <button className="btn btn-sm btn-success py-0" onClick={() => handleReceivePO(p.id)}>
+                              Receive Goods
+                            </button>
+                          ) : (
+                            <span className="text-success">Stocked</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 6. Billing & Support */}
+      {tab === 'billing' && (
+        <div className="d-grid gap-4">
+          <div className="kpc-card p-3">
+            <h6 className="fw-bold text-kpc-slate">Customer GST Invoices &amp; Payments</h6>
+            <table className="table table-sm small mb-0">
+              <thead className="table-light">
+                <tr>
+                  <th>Invoice #</th>
+                  <th>Buyer</th>
+                  <th>Total</th>
+                  <th>Paid</th>
+                  <th>Status</th>
+                  <th>Print</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invoices.map((inv) => (
+                  <tr key={inv.id}>
+                    <td className="fw-bold font-mono">{inv.invoice_number}</td>
+                    <td>{inv.buyer.company_name}</td>
+                    <td className="font-mono">{formatINR(inv.total_amount_inr)}</td>
+                    <td className="font-mono">{formatINR(inv.paid_amount_inr)}</td>
+                    <td><span className="badge bg-kpc-slate font-mono">{inv.status}</span></td>
+                    <td>
+                      <button className="btn btn-sm btn-outline-kpc-slate py-0" onClick={() => setSelectedInvoice(inv)}>
+                        View GST Invoice
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="row g-4">
+            <div className="col-md-6">
+              <div className="kpc-card p-3">
+                <h6 className="fw-bold text-kpc-slate">Customer Inquiries</h6>
+                {inquiries.map((i) => (
+                  <div key={i.id} className="border-bottom py-2 small d-flex justify-content-between align-items-start">
+                    <div>
+                      <strong>{i.subject}</strong> — {i.name} ({i.email})
+                      <div className="text-muted">{i.message}</div>
+                      {i.admin_reply && <div className="text-success">Replied: {i.admin_reply}</div>}
+                    </div>
+                    {i.status === 'OPEN' && (
+                      <button className="btn btn-sm btn-kpc-cobalt py-0" onClick={() => handleReplyInquiry(i.id)}>
+                        Reply
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="col-md-6">
+              <div className="kpc-card p-3">
+                <h6 className="fw-bold text-kpc-slate">Recent Payments Ledger</h6>
+                {payments.map((p) => (
+                  <div key={p.id} className="border-bottom py-2 small d-flex justify-content-between">
+                    <div>
+                      <strong className="font-mono">{p.payment_ref}</strong> ({p.order_number}) — {p.method}
+                    </div>
+                    <div className="fw-bold text-success font-mono">{formatINR(p.amount_inr)}</div>
+                  </div>
+                ))}
+                {complaints.length > 0 && (
+                  <div className="mt-3">
+                    <h6 className="fw-bold text-kpc-slate">QA Complaints ({complaints.length})</h6>
+                    {complaints.map((c) => (
+                      <div key={c.id} className="small border-bottom py-1">
+                        <strong>{c.subject}</strong> <span className="badge bg-secondary">{c.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7. Audit Logs & Backup */}
+      {tab === 'audit' && (
+        <div className="row g-4">
+          <div className="col-lg-8">
+            <div className="kpc-card p-3">
+              <h6 className="fw-bold text-kpc-slate">System Audit Logs (Immutable Trail)</h6>
+              <div style={{ maxHeight: '420px', overflowY: 'auto' }}>
+                <table className="table table-sm small mb-0">
+                  <thead className="table-light">
+                    <tr>
+                      <th>Action</th>
+                      <th>Actor</th>
+                      <th>Entity</th>
+                      <th>Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditLogs.map((l) => (
+                      <tr key={l.id}>
+                        <td><span className="badge bg-kpc-slate font-mono">{l.action}</span></td>
+                        <td>{l.actor_email} ({l.actor_role})</td>
+                        <td className="font-mono">{l.entity_type} #{l.entity_id}</td>
+                        <td className="text-muted font-mono">{new Date(l.created_at).toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <div className="col-lg-4">
+            <div className="kpc-card p-3">
+              <div className="d-flex justify-content-between align-items-center mb-2">
+                <h6 className="fw-bold text-kpc-slate mb-0">Settings &amp; Backups</h6>
+                <button className="btn btn-sm btn-kpc-amber" onClick={handleTriggerBackup}>
+                  Create Backup
+                </button>
+              </div>
+              <div className="small mb-3">
+                Active Database: <span className="badge bg-success font-mono">{sysInfo.database_backend}</span>
+              </div>
+              {sysInfo.settings.map((s) => (
+                <div key={s.key} className="small border-bottom py-1">
+                  <strong>{s.key}:</strong> <span className="font-mono">{s.value}</span>
+                </div>
+              ))}
+              <h6 className="fw-bold text-kpc-slate mt-3 small">Recent Snapshots</h6>
+              {sysInfo.backups.map((b) => (
+                <div key={b.id} className="small text-muted border-bottom py-1 font-mono">
+                  {b.backup_name} ({b.size_bytes} B)
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'ai' && <AIChatWidget />}
+
+      {/* Generate OR Revise Quotation Modal */}
+      {(quoteModalRfq || reviseQuote) && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)' }}>
+          <div className="modal-dialog modal-lg modal-dialog-centered">
+            <form onSubmit={handleSendOrReviseQuotation} className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h5 className="modal-title fw-bold">
+                  {reviseQuote
+                    ? `Revise & Resend Quotation — ${reviseQuote.quote_number}`
+                    : `Send Itemised Quotation — ${quoteModalRfq.rfq_number}`}
+                </h5>
+                <button
+                  type="button"
+                  className="btn-close btn-close-white"
+                  onClick={() => {
+                    setQuoteModalRfq(null);
+                    setReviseQuote(null);
+                  }}
+                ></button>
+              </div>
+              <div className="modal-body">
+                {reviseQuote?.customer_feedback && (
+                  <div className="alert alert-warning py-2 small">
+                    <strong>Customer Negotiation Request:</strong> {reviseQuote.customer_feedback}{' '}
+                    {reviseQuote.target_price_inr && (
+                      <span className="font-mono fw-bold">(Target: {formatINR(reviseQuote.target_price_inr)})</span>
+                    )}
+                  </div>
+                )}
+                {quoteItems.map((it, idx) => (
+                  <div key={idx} className="row g-2 mb-2">
+                    <div className="col-md-6">
+                      <label className="form-label small">Item Description</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        value={it.description}
+                        onChange={(e) => {
+                          const copy = [...quoteItems];
+                          copy[idx].description = e.target.value;
+                          setQuoteItems(copy);
+                        }}
+                        required
+                      />
+                    </div>
+                    <div className="col-md-2">
+                      <label className="form-label small">Qty</label>
+                      <input
+                        type="number"
+                        className="form-control form-control-sm font-mono"
+                        value={it.quantity}
+                        onChange={(e) => {
+                          const copy = [...quoteItems];
+                          copy[idx].quantity = e.target.value;
+                          setQuoteItems(copy);
+                        }}
+                        required
+                      />
+                    </div>
+                    <div className="col-md-4">
+                      <label className="form-label small">Unit Price (INR excl. GST)</label>
+                      <input
+                        type="number"
+                        className="form-control form-control-sm font-mono"
+                        value={it.unit_price_inr}
+                        onChange={(e) => {
+                          const copy = [...quoteItems];
+                          copy[idx].unit_price_inr = e.target.value;
+                          setQuoteItems(copy);
+                        }}
+                        required
+                      />
+                    </div>
+                  </div>
+                ))}
+                <div className="row g-2 mt-2">
+                  <div className="col-md-4">
+                    <label className="form-label small">Lead Time (Days)</label>
+                    <input
+                      type="number"
+                      className="form-control form-control-sm font-mono"
+                      value={quoteLeadDays}
+                      onChange={(e) => setQuoteLeadDays(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="col-md-8">
+                    <label className="form-label small">Remarks / Terms</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={quoteRemarks}
+                      onChange={(e) => setQuoteRemarks(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  onClick={() => {
+                    setQuoteModalRfq(null);
+                    setReviseQuote(null);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt">
+                  {reviseQuote ? 'Send Revised Quotation (+18% GST)' : 'Send Quotation Live (+18% GST)'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Product Photo Upload / Delete / Set Primary Manager Modal */}
+      {activePhotoProd && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
+          <div className="modal-dialog modal-lg modal-dialog-centered">
+            <div className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <div>
+                  <h5 className="modal-title fw-bold mb-0">
+                    <i className="bi bi-images text-info me-2"></i>Product Photo Manager
+                  </h5>
+                  <small className="font-mono text-white-50">
+                    {activePhotoProd.sku} — {activePhotoProd.name}
+                  </small>
+                </div>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setPhotoModalProdId(null)}></button>
+              </div>
+              <div className="modal-body">
+                <div
+                  className={`kpc-dropzone p-4 text-center mb-3 ${draggingOver ? 'dragging' : ''}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDraggingOver(true);
+                  }}
+                  onDragLeave={() => setDraggingOver(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDraggingOver(false);
+                    handleUploadProductPhotos(activePhotoProd.id, e.dataTransfer.files, true);
+                  }}
+                >
+                  <i className="bi bi-cloud-arrow-up display-6 text-kpc-cobalt"></i>
+                  <div className="fw-semibold mt-2">Drag &amp; Drop Real Product Photos Here</div>
+                  <div className="small text-muted mb-2 font-mono">
+                    Supported: .jpg, .jpeg, .png, .webp, .svg (Saved directly in PostgreSQL / SQLite DB)
+                  </div>
+                  <label className="btn btn-sm btn-kpc-cobalt mb-0">
+                    {photoUploading ? 'Uploading...' : 'Select Photos from Computer'}
+                    <input
+                      type="file"
+                      multiple
+                      accept=".jpg,.jpeg,.png,.webp,.svg"
+                      hidden
+                      disabled={photoUploading}
+                      onChange={(e) => handleUploadProductPhotos(activePhotoProd.id, e.target.files, false)}
+                    />
+                  </label>
+                </div>
+
+                <h6 className="fw-bold text-kpc-slate small mb-2">
+                  Current Product Images ({(activePhotoProd.images || []).length})
+                </h6>
+                <div className="row g-3">
+                  {(activePhotoProd.images || []).map((img) => (
+                    <div key={img.id} className="col-md-4">
+                      <div className={`border rounded p-2 h-100 d-flex flex-column ${img.is_primary ? 'border-primary border-2 bg-light' : 'bg-white'}`}>
+                        <img
+                          src={img.image_url}
+                          alt={img.alt_text || activePhotoProd.name}
+                          className="w-100 rounded mb-2 border"
+                          style={{ height: '130px', objectFit: 'cover' }}
+                        />
+                        <div className="d-flex justify-content-between align-items-center mb-2">
+                          {img.is_primary ? (
+                            <span className="badge bg-kpc-cobalt font-mono">PRIMARY THUMBNAIL</span>
+                          ) : (
+                            <span className="badge bg-secondary font-mono">GALLERY</span>
+                          )}
+                          <span className="small font-mono text-muted">#{img.id}</span>
+                        </div>
+                        <div className="d-flex gap-1 mt-auto">
+                          {!img.is_primary && (
+                            <button
+                              className="btn btn-sm btn-outline-kpc-cobalt flex-grow-1 py-0"
+                              onClick={() => handleSetPrimaryPhoto(activePhotoProd.id, img.id)}
+                            >
+                              Set Primary
+                            </button>
+                          )}
+                          <button
+                            className="btn btn-sm btn-outline-danger py-0"
+                            onClick={() => handleDeleteProductPhoto(activePhotoProd.id, img.id)}
+                          >
+                            <i className="bi bi-trash me-1"></i>Delete
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button className="btn btn-sm btn-secondary" onClick={() => setPhotoModalProdId(null)}>
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Product Modal */}
+      {editingProd && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)' }}>
+          <div className="modal-dialog modal-lg modal-dialog-centered">
+            <form onSubmit={handleSaveEditedProduct} className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h5 className="modal-title fw-bold">
+                  Edit Pattern — <span className="font-mono">{editingProd.sku}</span>
+                </h5>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setEditingProd(null)}></button>
+              </div>
+              <div className="modal-body">
+                <div className="row g-2 mb-2">
+                  <div className="col-md-6">
+                    <label className="form-label small fw-semibold">Pattern Name</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={editingProd.name}
+                      onChange={(e) => setEditingProd({ ...editingProd, name: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-md-6">
+                    <label className="form-label small fw-semibold">Category</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={editingProd.category_id}
+                      onChange={(e) => setEditingProd({ ...editingProd, category_id: e.target.value })}
+                    >
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="row g-2 mb-2">
+                  <div className="col-md-4">
+                    <label className="form-label small">Material</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={editingProd.material}
+                      onChange={(e) => setEditingProd({ ...editingProd, material: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small">Dimensions</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={editingProd.dimensions_mm}
+                      onChange={(e) => setEditingProd({ ...editingProd, dimensions_mm: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small">Tolerance</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={editingProd.tolerance_grade}
+                      onChange={(e) => setEditingProd({ ...editingProd, tolerance_grade: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="row g-2 mb-2">
+                  <div className="col-md-4">
+                    <label className="form-label small">Base Price (INR)</label>
+                    <input
+                      type="number"
+                      className="form-control form-control-sm font-mono"
+                      value={editingProd.base_price_inr}
+                      onChange={(e) => setEditingProd({ ...editingProd, base_price_inr: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small">Lead Time (Days)</label>
+                    <input
+                      type="number"
+                      className="form-control form-control-sm font-mono"
+                      value={editingProd.lead_time_days}
+                      onChange={(e) => setEditingProd({ ...editingProd, lead_time_days: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small">Visibility Status</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={editingProd.status}
+                      onChange={(e) => setEditingProd({ ...editingProd, status: e.target.value })}
+                    >
+                      <option value="ACTIVE">ACTIVE</option>
+                      <option value="HIDDEN">HIDDEN</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="form-label small">Description</label>
+                  <textarea
+                    rows="2"
+                    className="form-control form-control-sm"
+                    value={editingProd.description}
+                    onChange={(e) => setEditingProd({ ...editingProd, description: e.target.value })}
+                  ></textarea>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setEditingProd(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt">
+                  Save Product Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Assign Production Job Modal */}
+      {assignModalOrder && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)' }}>
+          <div className="modal-dialog modal-dialog-centered">
+            <form onSubmit={handleAssignJob} className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h5 className="modal-title fw-bold">
+                  Assign Production Job — <span className="font-mono">{assignModalOrder.order_number}</span>
+                </h5>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setAssignModalOrder(null)}></button>
+              </div>
+              <div className="modal-body">
+                <div className="mb-2">
+                  <label className="form-label small fw-semibold">Assign To Engineer</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={assignForm.assigned_employee_id}
+                    onChange={(e) => setAssignForm({ ...assignForm, assigned_employee_id: e.target.value })}
+                    required
+                  >
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.full_name} — {emp.department}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="row g-2 mb-2">
+                  <div className="col-6">
+                    <label className="form-label small">Workstation</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={assignForm.workstation}
+                      onChange={(e) => setAssignForm({ ...assignForm, workstation: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small">Priority</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={assignForm.priority}
+                      onChange={(e) => setAssignForm({ ...assignForm, priority: e.target.value })}
+                    >
+                      <option value="NORMAL">NORMAL</option>
+                      <option value="HIGH">HIGH</option>
+                      <option value="URGENT">URGENT</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="mb-2">
+                  <label className="form-label small">Shop Fabrication Instructions</label>
+                  <textarea
+                    rows="2"
+                    className="form-control form-control-sm"
+                    value={assignForm.instructions}
+                    onChange={(e) => setAssignForm({ ...assignForm, instructions: e.target.value })}
+                    placeholder="Specify shrinkage allowance, dowel pins, CMM check points..."
+                  ></textarea>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setAssignModalOrder(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt">
+                  Assign &amp; Notify Employee Live
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <InvoiceModal
+        invoice={selectedInvoice}
+        canPay={false}
+        onClose={() => setSelectedInvoice(null)}
+      />
+
+      {previewDoc && (
+        <CADPreviewModal
+          doc={previewDoc.doc}
+          rfqTitle={previewDoc.title}
+          onClose={() => setPreviewDoc(null)}
+        />
+      )}
+    </div>
+  );
+}

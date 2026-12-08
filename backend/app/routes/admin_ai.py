@@ -1,0 +1,232 @@
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session, joinedload
+from app.ai_estimator import generate_ai_chat_response
+from app.auth import get_current_user, require_roles
+from app.config import settings
+from app.database import ACTIVE_DB_BACKEND, get_db_session
+from app.models import (
+    AIInteraction,
+    AuditLog,
+    BackupLog,
+    CustomerOrder,
+    InventoryStock,
+    Payment,
+    Product,
+    ProductionIssue,
+    ProductionJob,
+    Quotation,
+    RawMaterial,
+    RFQ,
+    Role,
+    SystemSetting,
+    User,
+)
+from app.schemas import AIChatRequest
+
+router = APIRouter(prefix="/api/admin", tags=["Admin Analytics, AI Chat & Logs"])
+
+
+@router.get("/kpis")
+def get_admin_kpis(
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    total_rfqs = db.query(RFQ).count()
+    pending_rfqs = db.query(RFQ).filter(RFQ.status.in_(["SUBMITTED", "AI_ESTIMATED"])).count()
+    total_quotes = db.query(Quotation).count()
+    total_orders = db.query(CustomerOrder).count()
+    active_jobs = db.query(ProductionJob).filter(ProductionJob.status == "ACTIVE").count()
+    completed_jobs = db.query(ProductionJob).filter(ProductionJob.status == "COMPLETED").count()
+    open_issues = db.query(ProductionIssue).filter(ProductionIssue.status == "OPEN").count()
+
+    total_revenue = sum(float(p.amount_inr) for p in db.query(Payment).filter(Payment.status == "SUCCESS").all())
+    order_book_value = sum(float(o.total_amount_inr) for o in db.query(CustomerOrder).all())
+
+    low_stock_items = []
+    mats = db.query(RawMaterial).options(joinedload(RawMaterial.stock)).all()
+    for m in mats:
+        qty = m.stock.quantity_on_hand if m.stock else 0.0
+        if qty <= m.reorder_level:
+            low_stock_items.append({"code": m.code, "name": m.name, "qty": qty, "reorder_level": m.reorder_level, "unit": m.unit})
+
+    return {
+        "total_rfqs": total_rfqs,
+        "pending_rfqs": pending_rfqs,
+        "total_quotes": total_quotes,
+        "total_orders": total_orders,
+        "active_jobs": active_jobs,
+        "completed_jobs": completed_jobs,
+        "open_issues": open_issues,
+        "total_collected_inr": round(total_revenue, 2),
+        "order_book_value_inr": round(order_book_value, 2),
+        "low_stock_count": len(low_stock_items),
+        "low_stock_items": low_stock_items,
+        "total_products": db.query(Product).count(),
+        "database_backend": ACTIVE_DB_BACKEND,
+    }
+
+
+@router.get("/employees")
+def list_employees(
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    emp_role = db.query(Role).filter(Role.name == "EMPLOYEE").first()
+    if not emp_role:
+        return []
+    emps = db.query(User).filter(User.role_id == emp_role.id, User.status == "ACTIVE").all()
+    return [
+        {
+            "id": e.id,
+            "full_name": e.full_name,
+            "email": e.email,
+            "department": e.department,
+            "phone": e.phone,
+        }
+        for e in emps
+    ]
+
+
+@router.get("/audit-logs")
+def list_audit_logs(
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    logs = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(60).all()
+    return [
+        {
+            "id": l.id,
+            "actor_email": l.actor_email,
+            "actor_role": l.actor_role,
+            "action": l.action,
+            "entity_type": l.entity_type,
+            "entity_id": l.entity_id,
+            "details": l.details_json,
+            "created_at": l.created_at.isoformat(),
+        }
+        for l in logs
+    ]
+
+
+@router.get("/settings")
+def get_system_settings(
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    rows = db.query(SystemSetting).all()
+    backups = db.query(BackupLog).order_by(BackupLog.id.desc()).limit(10).all()
+    return {
+        "database_backend": ACTIVE_DB_BACKEND,
+        "settings": [{"key": r.key, "value": r.value, "description": r.description} for r in rows],
+        "backups": [
+            {
+                "id": b.id,
+                "backup_name": b.backup_name,
+                "size_bytes": b.size_bytes,
+                "status": b.status,
+                "created_by": b.created_by,
+                "created_at": b.created_at.isoformat(),
+            }
+            for b in backups
+        ],
+    }
+
+
+@router.post("/backup")
+def create_backup_snapshot(
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    backup_name = f"kpc_erp_snapshot_{ts}.json"
+
+    payload = {
+        "generated_at": ts,
+        "database_backend": ACTIVE_DB_BACKEND,
+        "counts": {
+            "products": db.query(Product).count(),
+            "rfqs": db.query(RFQ).count(),
+            "quotations": db.query(Quotation).count(),
+            "orders": db.query(CustomerOrder).count(),
+            "jobs": db.query(ProductionJob).count(),
+        },
+    }
+    raw = json.dumps(payload, indent=2)
+
+    b_log = BackupLog(
+        backup_name=backup_name,
+        file_path=f"db://backups/{backup_name}",
+        size_bytes=len(raw.encode("utf-8")),
+        status="COMPLETED",
+        created_by=current_user.email,
+        snapshot_json=payload,
+    )
+    db.add(b_log)
+    db.commit()
+    db.refresh(b_log)
+    return {"id": b_log.id, "backup_name": backup_name, "size_bytes": b_log.size_bytes, "status": "COMPLETED"}
+
+
+@router.post("/ai-chat")
+async def ai_assistant_chat(
+    payload: AIChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    role_name = current_user.role.name if current_user.role else "CUSTOMER"
+    if role_name == "CUSTOMER":
+        rfq_count = db.query(RFQ).filter(RFQ.customer_id == current_user.id).count()
+        orders = db.query(CustomerOrder).filter(CustomerOrder.customer_id == current_user.id).all()
+        order_summary = ", ".join(f"{o.order_number}:{o.status}" for o in orders[:4]) or "No active orders yet"
+        context = f"Customer {current_user.full_name} has {rfq_count} RFQs; Orders: [{order_summary}]."
+    else:
+        open_rfqs = db.query(RFQ).filter(RFQ.status.in_(["SUBMITTED", "AI_ESTIMATED"])).count()
+        active_jobs = db.query(ProductionJob).filter(ProductionJob.status == "ACTIVE").count()
+        context = f"Plant has {open_rfqs} pending RFQs and {active_jobs} active production jobs."
+
+    reply, provider, latency_ms = await generate_ai_chat_response(payload.prompt, context)
+
+    rec = AIInteraction(
+        user_id=current_user.id,
+        session_id=payload.session_id or "kpc-session",
+        prompt=payload.prompt,
+        response=reply,
+        provider=provider,
+        latency_ms=latency_ms,
+    )
+    db.add(rec)
+    db.commit()
+
+    return {
+        "id": rec.id,
+        "reply": reply,
+        "provider": provider,
+        "latency_ms": latency_ms,
+    }
+
+
+@router.get("/ai-chat/history")
+def ai_chat_history(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    rows = (
+        db.query(AIInteraction)
+        .filter(AIInteraction.user_id == current_user.id)
+        .order_by(AIInteraction.id.asc())
+        .limit(30)
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "prompt": r.prompt,
+            "response": r.response,
+            "provider": r.provider,
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in rows
+    ]

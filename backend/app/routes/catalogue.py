@@ -1,0 +1,566 @@
+from pathlib import Path
+from typing import List, Optional
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from sqlalchemy.orm import Session, joinedload
+from app.auth import get_current_user, require_roles
+from app.database import get_db_session
+from app.models import (
+    Category,
+    OrderItem,
+    Product,
+    ProductImage,
+    RFQ,
+    Review,
+    SubCategory,
+    User,
+)
+from app.schemas import (
+    CategoryCreate,
+    CategoryUpdate,
+    ProductCreate,
+    ProductUpdate,
+    ReviewCreate,
+    SubCategoryCreate,
+)
+from app.seed import PRODUCT_SVG_SPECS, render_product_svg_markup
+from app.ws_manager import record_audit_and_notification, ws_manager
+
+router = APIRouter(prefix="/api/catalogue", tags=["Catalogue & Reviews"])
+
+ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".svg"}
+MIME_BY_EXT = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
+
+
+def _serialize_product(p: Product) -> dict:
+    avg_rating = (
+        round(sum(r.rating for r in p.reviews) / len(p.reviews), 1)
+        if p.reviews
+        else 5.0
+    )
+    sorted_imgs = sorted(p.images, key=lambda img: (not img.is_primary, img.id))
+    primary_url = sorted_imgs[0].image_url if sorted_imgs else "/api/catalogue/images/crankcase.svg"
+    return {
+        "id": p.id,
+        "sku": p.sku,
+        "name": p.name,
+        "category_id": p.category_id,
+        "category_name": p.category.name if p.category else None,
+        "sub_category_id": p.sub_category_id,
+        "sub_category_name": p.sub_category.name if p.sub_category else None,
+        "pattern_type": p.pattern_type,
+        "material": p.material,
+        "dimensions_mm": p.dimensions_mm,
+        "tolerance_grade": p.tolerance_grade,
+        "surface_finish": p.surface_finish,
+        "application": p.application,
+        "base_price_inr": float(p.base_price_inr),
+        "lead_time_days": p.lead_time_days,
+        "min_order_qty": p.min_order_qty,
+        "hsn_code": p.hsn_code,
+        "description": p.description,
+        "status": p.status,
+        "image_url": primary_url,
+        "images": [
+            {
+                "id": img.id,
+                "image_url": img.image_url,
+                "alt_text": img.alt_text,
+                "is_primary": img.is_primary,
+                "is_uploaded": img.image_data is not None,
+            }
+            for img in sorted_imgs
+        ],
+        "avg_rating": avg_rating,
+        "review_count": len(p.reviews),
+        "reviews": [
+            {
+                "id": r.id,
+                "rating": r.rating,
+                "title": r.title,
+                "comment": r.comment,
+                "author": r.user.full_name if r.user else "Verified Buyer",
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in p.reviews
+        ],
+    }
+
+
+@router.get("/images/db/{image_id}")
+def get_db_product_image(image_id: int, db: Session = Depends(get_db_session)):
+    """Serve DB-stored uploaded product photo (compatible locally and on Vercel)."""
+    img = db.query(ProductImage).filter(ProductImage.id == image_id).first()
+    if not img or img.image_data is None:
+        raise HTTPException(status_code=404, detail="Product image not found")
+    return Response(
+        content=img.image_data,
+        media_type=img.mime_type or "image/png",
+        headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
+@router.get("/images/{filename}")
+def get_product_svg_image(filename: str):
+    """Serve crisp KPC CAD SVG previews directly from memory (100% serverless-safe)."""
+    spec = PRODUCT_SVG_SPECS.get(filename) or PRODUCT_SVG_SPECS["crankcase.svg"]
+    svg = render_product_svg_markup(*spec)
+    return Response(content=svg, media_type="image/svg+xml")
+
+
+@router.get("/categories")
+def list_categories(
+    include_hidden: bool = Query(False),
+    db: Session = Depends(get_db_session),
+):
+    query = db.query(Category).options(joinedload(Category.sub_categories))
+    if not include_hidden:
+        query = query.filter(Category.status == "ACTIVE")
+    cats = query.order_by(Category.id.asc()).all()
+    return [
+        {
+            "id": c.id,
+            "name": c.name,
+            "slug": c.slug,
+            "description": c.description,
+            "status": c.status,
+            "sub_categories": [
+                {"id": sc.id, "category_id": sc.category_id, "name": sc.name, "slug": sc.slug, "description": sc.description}
+                for sc in c.sub_categories
+            ],
+        }
+        for c in cats
+    ]
+
+
+@router.post("/categories", status_code=status.HTTP_201_CREATED)
+async def create_category(
+    payload: CategoryCreate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    slug = payload.name.lower().replace("&", "and").replace(" ", "-")
+    if db.query(Category).filter(Category.name == payload.name).first():
+        raise HTTPException(status_code=400, detail="Category already exists")
+    cat = Category(
+        name=payload.name,
+        slug=slug,
+        description=payload.description,
+        status=payload.status,
+    )
+    db.add(cat)
+    db.commit()
+    db.refresh(cat)
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"category_id": cat.id})
+    return {"id": cat.id, "name": cat.name, "slug": cat.slug, "description": cat.description, "status": cat.status}
+
+
+@router.put("/categories/{category_id}")
+async def update_category(
+    category_id: int,
+    payload: CategoryUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    cat = db.query(Category).filter(Category.id == category_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Category not found")
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data and data["name"]:
+        cat.name = data["name"]
+        cat.slug = data["name"].lower().replace("&", "and").replace(" ", "-")
+    if "description" in data:
+        cat.description = data["description"]
+    if "status" in data and data["status"]:
+        cat.status = data["status"]
+    db.commit()
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"category_id": cat.id})
+    return {"id": cat.id, "name": cat.name, "slug": cat.slug, "description": cat.description, "status": cat.status}
+
+
+@router.delete("/categories/{category_id}")
+async def delete_category(
+    category_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    cat = db.query(Category).filter(Category.id == category_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if db.query(Product).filter(Product.category_id == category_id).count() > 0:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete category that still contains products. Delete or reassign products first.",
+        )
+    db.delete(cat)
+    db.commit()
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"deleted_category_id": category_id})
+    return {"message": "Category deleted", "category_id": category_id}
+
+
+@router.post("/subcategories", status_code=status.HTTP_201_CREATED)
+async def create_subcategory(
+    payload: SubCategoryCreate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    cat = db.query(Category).filter(Category.id == payload.category_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Parent category not found")
+    slug = payload.name.lower().replace("&", "and").replace(" ", "-")
+    sub = SubCategory(
+        category_id=payload.category_id,
+        name=payload.name,
+        slug=slug,
+        description=payload.description,
+    )
+    db.add(sub)
+    db.commit()
+    db.refresh(sub)
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"sub_category_id": sub.id})
+    return {"id": sub.id, "category_id": sub.category_id, "name": sub.name, "slug": sub.slug}
+
+
+@router.delete("/subcategories/{sub_id}")
+async def delete_subcategory(
+    sub_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    sub = db.query(SubCategory).filter(SubCategory.id == sub_id).first()
+    if not sub:
+        raise HTTPException(status_code=404, detail="Sub-category not found")
+    db.query(Product).filter(Product.sub_category_id == sub_id).update({"sub_category_id": None})
+    db.delete(sub)
+    db.commit()
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"deleted_sub_category_id": sub_id})
+    return {"message": "Sub-category deleted", "sub_category_id": sub_id}
+
+
+@router.get("/products")
+def list_products(
+    search: Optional[str] = Query(None),
+    category_id: Optional[int] = Query(None),
+    material: Optional[str] = Query(None),
+    include_hidden: bool = Query(False),
+    db: Session = Depends(get_db_session),
+):
+    query = db.query(Product).options(
+        joinedload(Product.category),
+        joinedload(Product.sub_category),
+        joinedload(Product.images),
+        joinedload(Product.reviews).joinedload(Review.user),
+    )
+    if not include_hidden:
+        query = query.filter(Product.status == "ACTIVE")
+    if category_id:
+        query = query.filter(Product.category_id == category_id)
+    if material:
+        query = query.filter(Product.material.ilike(f"%{material}%"))
+    products = query.order_by(Product.id.asc()).all()
+    if search:
+        s = search.lower()
+        products = [
+            p
+            for p in products
+            if s in p.name.lower()
+            or s in p.material.lower()
+            or s in p.pattern_type.lower()
+            or s in p.application.lower()
+            or s in p.sku.lower()
+        ]
+    return [_serialize_product(p) for p in products]
+
+
+@router.get("/products/{product_id}")
+def get_product(product_id: int, db: Session = Depends(get_db_session)):
+    product = (
+        db.query(Product)
+        .options(
+            joinedload(Product.category),
+            joinedload(Product.sub_category),
+            joinedload(Product.images),
+            joinedload(Product.reviews).joinedload(Review.user),
+        )
+        .filter(Product.id == product_id)
+        .first()
+    )
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return _serialize_product(product)
+
+
+@router.post("/products", status_code=status.HTTP_201_CREATED)
+async def create_product(
+    payload: ProductCreate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    if db.query(Product).filter(Product.sku == payload.sku).first():
+        raise HTTPException(status_code=400, detail="SKU already exists")
+    data = payload.model_dump(exclude={"image_url"})
+    prod = Product(**data)
+    db.add(prod)
+    db.flush()
+    db.add(
+        ProductImage(
+            product_id=prod.id,
+            image_url=payload.image_url or "/api/catalogue/images/crankcase.svg",
+            alt_text=prod.name,
+            is_primary=True,
+        )
+    )
+    db.commit()
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="PRODUCT_CREATED",
+        entity_type="PRODUCT",
+        entity_id=str(prod.id),
+        details={"sku": prod.sku, "name": prod.name},
+    )
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"product_id": prod.id})
+    return get_product(prod.id, db)
+
+
+@router.put("/products/{product_id}")
+async def update_product(
+    product_id: int,
+    payload: ProductUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    prod = db.query(Product).filter(Product.id == product_id).first()
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(prod, k, v)
+    db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="PRODUCT_UPDATED",
+        entity_type="PRODUCT",
+        entity_id=str(prod.id),
+        details={"name": prod.name, "status": prod.status},
+    )
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"product_id": prod.id})
+    return get_product(prod.id, db)
+
+
+@router.patch("/products/{product_id}/visibility")
+async def toggle_product_visibility(
+    product_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    prod = db.query(Product).filter(Product.id == product_id).first()
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found")
+    prod.status = "HIDDEN" if prod.status == "ACTIVE" else "ACTIVE"
+    db.commit()
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"product_id": prod.id, "status": prod.status})
+    return get_product(prod.id, db)
+
+
+@router.delete("/products/{product_id}")
+async def delete_product(
+    product_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    prod = db.query(Product).filter(Product.id == product_id).first()
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found")
+    sku = prod.sku
+    name = prod.name
+    # Detach optional FK links on historical RFQs / OrderItems before removing product
+    db.query(RFQ).filter(RFQ.product_id == product_id).update({"product_id": None})
+    db.query(OrderItem).filter(OrderItem.product_id == product_id).update({"product_id": None})
+    db.query(Review).filter(Review.product_id == product_id).delete()
+    db.delete(prod)
+    db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="PRODUCT_DELETED",
+        entity_type="PRODUCT",
+        entity_id=str(product_id),
+        details={"sku": sku, "name": name},
+    )
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"deleted_product_id": product_id})
+    return {"message": f"Product {sku} deleted", "product_id": product_id}
+
+
+@router.post("/products/{product_id}/images", status_code=status.HTTP_201_CREATED)
+async def upload_product_images(
+    product_id: int,
+    files: List[UploadFile] = File(...),
+    make_primary: bool = Form(False),
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    prod = db.query(Product).filter(Product.id == product_id).first()
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    if not files:
+        raise HTTPException(status_code=400, detail="At least one image file is required")
+
+    has_existing = db.query(ProductImage).filter(ProductImage.product_id == product_id).count() > 0
+    uploaded_ids = []
+
+    for idx, upload in enumerate(files):
+        if not upload.filename:
+            continue
+        ext = Path(upload.filename).suffix.lower()
+        if ext not in ALLOWED_IMAGE_EXTS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported image format '{ext}'. Allowed: .jpg, .jpeg, .png, .webp, .svg",
+            )
+        content = await upload.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="Uploaded image file is empty")
+
+        set_primary = (make_primary and idx == 0) or (not has_existing and idx == 0)
+        if set_primary:
+            db.query(ProductImage).filter(ProductImage.product_id == product_id).update(
+                {"is_primary": False}
+            )
+
+        mime = upload.content_type or MIME_BY_EXT.get(ext, "image/png")
+        if ext == ".svg":
+            mime = "image/svg+xml"
+
+        img = ProductImage(
+            product_id=product_id,
+            image_url="db://pending",
+            alt_text=f"{prod.name} - {Path(upload.filename).name}",
+            is_primary=set_primary,
+            image_data=content,
+            mime_type=mime,
+        )
+        db.add(img)
+        db.flush()
+        img.image_url = f"/api/catalogue/images/db/{img.id}"
+        uploaded_ids.append(img.id)
+
+    db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="PRODUCT_IMAGES_UPLOADED",
+        entity_type="PRODUCT",
+        entity_id=str(product_id),
+        details={"image_ids": uploaded_ids},
+    )
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"product_id": product_id})
+    return get_product(product_id, db)
+
+
+@router.patch("/products/{product_id}/images/{image_id}/primary")
+async def set_primary_product_image(
+    product_id: int,
+    image_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    img = (
+        db.query(ProductImage)
+        .filter(ProductImage.id == image_id, ProductImage.product_id == product_id)
+        .first()
+    )
+    if not img:
+        raise HTTPException(status_code=404, detail="Product image not found")
+
+    db.query(ProductImage).filter(ProductImage.product_id == product_id).update(
+        {"is_primary": False}
+    )
+    img.is_primary = True
+    db.commit()
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"product_id": product_id, "primary_image_id": image_id})
+    return get_product(product_id, db)
+
+
+@router.delete("/products/{product_id}/images/{image_id}")
+async def delete_product_image(
+    product_id: int,
+    image_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    img = (
+        db.query(ProductImage)
+        .filter(ProductImage.id == image_id, ProductImage.product_id == product_id)
+        .first()
+    )
+    if not img:
+        raise HTTPException(status_code=404, detail="Product image not found")
+
+    was_primary = img.is_primary
+    db.delete(img)
+    db.flush()
+
+    if was_primary:
+        next_img = (
+            db.query(ProductImage)
+            .filter(ProductImage.product_id == product_id)
+            .order_by(ProductImage.id.asc())
+            .first()
+        )
+        if next_img:
+            next_img.is_primary = True
+
+    db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="PRODUCT_IMAGE_DELETED",
+        entity_type="PRODUCT",
+        entity_id=str(product_id),
+        details={"deleted_image_id": image_id},
+    )
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"product_id": product_id})
+    return get_product(product_id, db)
+
+
+@router.post("/reviews", status_code=status.HTTP_201_CREATED)
+async def create_review(
+    payload: ReviewCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    prod = db.query(Product).filter(Product.id == payload.product_id).first()
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found")
+    review = Review(
+        product_id=payload.product_id,
+        order_id=payload.order_id,
+        user_id=current_user.id,
+        rating=payload.rating,
+        title=payload.title,
+        comment=payload.comment,
+        is_verified=True,
+    )
+    db.add(review)
+    db.commit()
+    db.refresh(review)
+    await ws_manager.broadcast_event("REVIEW_ADDED", {"product_id": payload.product_id})
+    return {"id": review.id, "message": "Review published successfully"}

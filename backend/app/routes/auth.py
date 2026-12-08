@@ -1,0 +1,265 @@
+from pathlib import Path
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from sqlalchemy.orm import Session, joinedload
+from app.auth import (
+    create_access_token,
+    get_current_user,
+    get_password_hash,
+    require_roles,
+    verify_password,
+)
+from app.database import get_db_session
+from app.models import BusinessProfile, Company, Role, User
+from app.schemas import (
+    BusinessProfileBase,
+    TokenResponse,
+    UserLoginRequest,
+    UserOut,
+    UserRegisterRequest,
+)
+from app.ws_manager import record_audit_and_notification, ws_manager
+
+router = APIRouter(prefix="/api/auth", tags=["Authentication & Profiles"])
+
+
+def _serialize_user(user: User) -> UserOut:
+    return UserOut(
+        id=user.id,
+        full_name=user.full_name,
+        email=user.email,
+        phone=user.phone,
+        department=user.department,
+        status=user.status,
+        role_name=user.role.name if user.role else "CUSTOMER",
+        business_profile=(
+            BusinessProfileBase.model_validate(user.business_profile)
+            if user.business_profile
+            else None
+        ),
+    )
+
+
+@router.get("/company")
+def get_company_info(db: Session = Depends(get_db_session)):
+    company = db.query(Company).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Company profile not initialized")
+    return {
+        "id": company.id,
+        "name": company.name,
+        "initials": company.initials,
+        "tagline": company.tagline,
+        "address": company.address,
+        "phone_landline": company.phone_landline,
+        "phone_mobile": company.phone_mobile,
+        "email": company.email,
+        "gstin": company.gstin,
+        "state_code": company.state_code,
+        "bank_name": company.bank_name,
+        "account_number": company.account_number,
+        "ifsc_code": company.ifsc_code,
+        "logo_url": f"/api/auth/company/media/logo?v={len(company.logo_data)}" if company.logo_data else None,
+        "banner_url": f"/api/auth/company/media/banner?v={len(company.banner_data)}" if company.banner_data else None,
+    }
+
+
+@router.get("/company/media/{media_type}")
+def get_company_media(media_type: str, db: Session = Depends(get_db_session)):
+    company = db.query(Company).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Company profile not initialized")
+    if media_type == "logo" and company.logo_data:
+        return Response(content=company.logo_data, media_type=company.logo_mime or "image/png")
+    if media_type == "banner" and company.banner_data:
+        return Response(content=company.banner_data, media_type=company.banner_mime or "image/jpeg")
+    raise HTTPException(status_code=404, detail=f"Company {media_type} not uploaded")
+
+
+@router.post("/company/media")
+async def upload_company_media(
+    media_type: str = Form(..., pattern="^(logo|banner)$"),
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    company = db.query(Company).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Company profile not initialized")
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in {".jpg", ".jpeg", ".png", ".webp", ".svg"}:
+        raise HTTPException(status_code=400, detail="Unsupported image format. Allowed: .jpg, .png, .webp, .svg")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    mime = "image/svg+xml" if ext == ".svg" else (file.content_type or "image/png")
+    if media_type == "logo":
+        company.logo_data = data
+        company.logo_mime = mime
+    else:
+        company.banner_data = data
+        company.banner_mime = mime
+    db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="COMPANY_MEDIA_UPDATED",
+        entity_type="COMPANY",
+        entity_id=str(company.id),
+        details={"media_type": media_type, "size_bytes": len(data)},
+    )
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"company_media": media_type})
+    return get_company_info(db)
+
+
+@router.delete("/company/media/{media_type}")
+async def delete_company_media(
+    media_type: str,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    if media_type not in {"logo", "banner"}:
+        raise HTTPException(status_code=400, detail="Invalid media_type; must be logo or banner")
+    company = db.query(Company).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Company profile not initialized")
+    if media_type == "logo":
+        company.logo_data = None
+        company.logo_mime = None
+    else:
+        company.banner_data = None
+        company.banner_mime = None
+    db.commit()
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"company_media": media_type, "removed": True})
+    return get_company_info(db)
+
+
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+def register_customer(payload: UserRegisterRequest, db: Session = Depends(get_db_session)):
+    existing = db.query(User).filter(User.email == payload.email.lower()).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Email is already registered")
+
+    cust_role = db.query(Role).filter(Role.name == "CUSTOMER").first()
+    if not cust_role:
+        raise HTTPException(status_code=500, detail="CUSTOMER role missing in database")
+
+    user = User(
+        role_id=cust_role.id,
+        full_name=payload.full_name,
+        email=payload.email.lower(),
+        phone=payload.phone,
+        password_hash=get_password_hash(payload.password),
+        department="Procurement",
+        status="ACTIVE",
+    )
+    db.add(user)
+    db.flush()
+
+    profile = BusinessProfile(
+        user_id=user.id,
+        company_name=payload.company_name or f"{payload.full_name} Enterprises",
+        gstin=payload.gstin,
+        billing_address=payload.billing_address or "Ahmedabad Industrial Area",
+        shipping_address=payload.billing_address or "Ahmedabad Industrial Area",
+        city=payload.city or "Ahmedabad",
+        state="Gujarat",
+        contact_person=payload.full_name,
+    )
+    db.add(profile)
+    db.commit()
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=user.id,
+        actor_email=user.email,
+        actor_role="CUSTOMER",
+        action="CUSTOMER_REGISTERED",
+        entity_type="USER",
+        entity_id=str(user.id),
+        details={"company_name": profile.company_name},
+        notify_role="ADMIN",
+        notify_title="New B2B Customer Registered",
+        notify_message=f"{profile.company_name} ({user.email}) registered on KPC portal.",
+        link_tab="overview",
+    )
+
+    user = (
+        db.query(User)
+        .options(joinedload(User.role), joinedload(User.business_profile))
+        .filter(User.id == user.id)
+        .first()
+    )
+    token = create_access_token({"sub": str(user.id), "role": "CUSTOMER"})
+    return TokenResponse(access_token=token, user=_serialize_user(user))
+
+
+@router.post("/login", response_model=TokenResponse)
+def login(payload: UserLoginRequest, db: Session = Depends(get_db_session)):
+    user = (
+        db.query(User)
+        .options(joinedload(User.role), joinedload(User.business_profile))
+        .filter(User.email == payload.email.lower())
+        .first()
+    )
+    if not user or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+    if user.status != "ACTIVE":
+        raise HTTPException(status_code=403, detail="Account is disabled")
+
+    role_name = user.role.name if user.role else "CUSTOMER"
+    token = create_access_token({"sub": str(user.id), "role": role_name})
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=user.id,
+        actor_email=user.email,
+        actor_role=role_name,
+        action="USER_LOGIN",
+        entity_type="USER",
+        entity_id=str(user.id),
+    )
+
+    return TokenResponse(access_token=token, user=_serialize_user(user))
+
+
+@router.get("/me", response_model=UserOut)
+def get_me(current_user: User = Depends(get_current_user)):
+    return _serialize_user(current_user)
+
+
+@router.put("/business-profile", response_model=BusinessProfileBase)
+def update_business_profile(
+    payload: BusinessProfileBase,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    profile = (
+        db.query(BusinessProfile)
+        .filter(BusinessProfile.user_id == current_user.id)
+        .first()
+    )
+    if not profile:
+        profile = BusinessProfile(user_id=current_user.id, **payload.model_dump())
+        db.add(profile)
+    else:
+        for k, v in payload.model_dump().items():
+            setattr(profile, k, v)
+    db.commit()
+    db.refresh(profile)
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role=current_user.role.name,
+        action="PROFILE_UPDATED",
+        entity_type="BUSINESS_PROFILE",
+        entity_id=str(profile.id),
+        details={"gstin": profile.gstin, "company": profile.company_name},
+    )
+    return BusinessProfileBase.model_validate(profile)

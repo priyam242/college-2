@@ -1,0 +1,306 @@
+from pathlib import Path
+from typing import List, Optional
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from sqlalchemy.orm import Session, joinedload
+from app.ai_estimator import ai_estimator
+from app.auth import get_current_user, require_roles
+from app.database import get_db_session
+from app.models import AIPriceEstimate, RFQ, RFQDocument, User
+from app.ws_manager import record_audit_and_notification, ws_manager
+
+router = APIRouter(prefix="/api/rfqs", tags=["RFQs & AI Estimation"])
+
+ALLOWED_CAD_EXTS = {".step", ".stp", ".stl", ".dwg", ".dxf", ".pdf", ".png", ".jpg", ".jpeg", ".svg"}
+
+MIME_BY_CAD_EXT = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".svg": "image/svg+xml",
+}
+
+
+def _serialize_rfq(rfq: RFQ) -> dict:
+    latest_est = sorted(rfq.ai_estimates, key=lambda x: x.id, reverse=True)
+    cust_company = (
+        rfq.customer.business_profile.company_name
+        if rfq.customer and rfq.customer.business_profile
+        else (rfq.customer.full_name if rfq.customer else "Customer")
+    )
+    return {
+        "id": rfq.id,
+        "rfq_number": rfq.rfq_number,
+        "customer_id": rfq.customer_id,
+        "customer_name": rfq.customer.full_name if rfq.customer else "",
+        "customer_company": cust_company,
+        "customer_email": rfq.customer.email if rfq.customer else "",
+        "product_id": rfq.product_id,
+        "title": rfq.title,
+        "pattern_type": rfq.pattern_type,
+        "material_preference": rfq.material_preference,
+        "length_mm": rfq.length_mm,
+        "width_mm": rfq.width_mm,
+        "height_mm": rfq.height_mm,
+        "complexity": rfq.complexity,
+        "core_boxes_count": rfq.core_boxes_count,
+        "quantity": rfq.quantity,
+        "tolerance_spec": rfq.tolerance_spec,
+        "casting_alloy": rfq.casting_alloy,
+        "shrinkage_allowance": rfq.shrinkage_allowance,
+        "draft_angle": rfq.draft_angle,
+        "core_box_required": rfq.core_box_required,
+        "application_industry": rfq.application_industry,
+        "notes": rfq.notes,
+        "target_delivery_date": rfq.target_delivery_date,
+        "status": rfq.status,
+        "created_at": rfq.created_at.isoformat(),
+        "documents": [
+            {
+                "id": d.id,
+                "file_name": d.file_name,
+                "file_path": d.file_path,
+                "file_ext": d.file_ext,
+                "file_size_bytes": d.file_size_bytes,
+            }
+            for d in rfq.documents
+        ],
+        "ai_estimate": (
+            {
+                "id": latest_est[0].id,
+                "estimated_price_inr": float(latest_est[0].estimated_price_inr),
+                "min_price_inr": float(latest_est[0].min_price_inr),
+                "max_price_inr": float(latest_est[0].max_price_inr),
+                "estimated_lead_days": latest_est[0].estimated_lead_days,
+                "confidence_score": latest_est[0].confidence_score,
+                "model_version": latest_est[0].model_version,
+                "breakdown": latest_est[0].breakdown_json,
+            }
+            if latest_est
+            else None
+        ),
+    }
+
+
+@router.get("")
+def list_rfqs(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    query = db.query(RFQ).options(
+        joinedload(RFQ.customer).joinedload(User.business_profile),
+        joinedload(RFQ.documents),
+        joinedload(RFQ.ai_estimates),
+    )
+    role_name = current_user.role.name if current_user.role else "CUSTOMER"
+    if role_name == "CUSTOMER":
+        query = query.filter(RFQ.customer_id == current_user.id)
+    rfqs = query.order_by(RFQ.id.desc()).all()
+    return [_serialize_rfq(r) for r in rfqs]
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def submit_rfq(
+    title: str = Form(...),
+    pattern_type: str = Form("Split Pattern"),
+    material_preference: str = Form("Aluminium 6061"),
+    length_mm: float = Form(450.0),
+    width_mm: float = Form(350.0),
+    height_mm: float = Form(220.0),
+    complexity: str = Form("MEDIUM"),
+    core_boxes_count: int = Form(1),
+    quantity: int = Form(1),
+    tolerance_spec: str = Form("±0.10 mm"),
+    casting_alloy: str = Form("Grey Cast Iron"),
+    shrinkage_allowance: str = Form("1.0%"),
+    draft_angle: str = Form("1.5°"),
+    core_box_required: bool = Form(True),
+    application_industry: Optional[str] = Form("Foundry Casting"),
+    notes: Optional[str] = Form(""),
+    target_delivery_date: Optional[str] = Form(None),
+    product_id: Optional[int] = Form(None),
+    files: List[UploadFile] = File(default=[]),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    rfq_num = f"RFQ-KPC-{2600 + db.query(RFQ).count() + 1}"
+    rfq = RFQ(
+        rfq_number=rfq_num,
+        customer_id=current_user.id,
+        product_id=product_id,
+        title=title,
+        pattern_type=pattern_type,
+        material_preference=material_preference,
+        length_mm=length_mm,
+        width_mm=width_mm,
+        height_mm=height_mm,
+        complexity=complexity.upper(),
+        core_boxes_count=core_boxes_count,
+        quantity=quantity,
+        tolerance_spec=tolerance_spec,
+        casting_alloy=casting_alloy,
+        shrinkage_allowance=shrinkage_allowance,
+        draft_angle=draft_angle,
+        core_box_required=core_box_required,
+        application_industry=application_industry,
+        notes=notes,
+        target_delivery_date=target_delivery_date,
+        status="SUBMITTED",
+    )
+    db.add(rfq)
+    db.flush()
+
+    for upload in files:
+        if not upload.filename:
+            continue
+        ext = Path(upload.filename).suffix.lower()
+        if ext and ext not in ALLOWED_CAD_EXTS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported file format '{ext}'. Allowed: .step, .stl, .dwg, .pdf, .png, .jpg",
+            )
+        clean_name = Path(upload.filename).name
+        content = await upload.read()
+        doc = RFQDocument(
+            rfq_id=rfq.id,
+            file_name=clean_name,
+            file_path="db://rfq_docs",
+            file_ext=ext or ".bin",
+            mime_type=upload.content_type or "application/octet-stream",
+            file_size_bytes=len(content),
+            file_data=content,
+        )
+        db.add(doc)
+        db.flush()
+        doc.file_path = f"/api/rfqs/documents/{doc.id}/download"
+
+    db.commit()
+
+    cust_company = (
+        current_user.business_profile.company_name
+        if current_user.business_profile
+        else current_user.full_name
+    )
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role=current_user.role.name,
+        action="RFQ_SUBMITTED",
+        entity_type="RFQ",
+        entity_id=str(rfq.id),
+        details={"rfq_number": rfq.rfq_number, "title": rfq.title},
+        notify_role="ADMIN",
+        notify_title=f"New RFQ {rfq.rfq_number}",
+        notify_message=f"{cust_company} submitted '{rfq.title}' ({rfq.material_preference}).",
+        link_tab="rfqs",
+    )
+
+    refreshed = (
+        db.query(RFQ)
+        .options(
+            joinedload(RFQ.customer).joinedload(User.business_profile),
+            joinedload(RFQ.documents),
+            joinedload(RFQ.ai_estimates),
+        )
+        .filter(RFQ.id == rfq.id)
+        .first()
+    )
+    serialized = _serialize_rfq(refreshed)
+    await ws_manager.broadcast_event(
+        "RFQ_SUBMITTED",
+        {"rfq": serialized},
+        target_roles=["ADMIN", "CUSTOMER"],
+    )
+    return serialized
+
+
+@router.post("/{rfq_id}/ai-estimate")
+async def run_ai_price_estimate(
+    rfq_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    rfq = (
+        db.query(RFQ)
+        .options(joinedload(RFQ.documents))
+        .filter(RFQ.id == rfq_id)
+        .first()
+    )
+    if not rfq:
+        raise HTTPException(status_code=404, detail="RFQ not found")
+
+    result = ai_estimator.estimate(
+        material=rfq.material_preference,
+        pattern_type=rfq.pattern_type,
+        length_mm=rfq.length_mm,
+        width_mm=rfq.width_mm,
+        height_mm=rfq.height_mm,
+        complexity=rfq.complexity,
+        core_boxes_count=rfq.core_boxes_count,
+        quantity=rfq.quantity,
+        tolerance_spec=rfq.tolerance_spec,
+        has_cad_file=len(rfq.documents) > 0,
+    )
+
+    estimate = AIPriceEstimate(rfq_id=rfq.id, **result)
+    db.add(estimate)
+    if rfq.status == "SUBMITTED":
+        rfq.status = "AI_ESTIMATED"
+    db.commit()
+    db.refresh(estimate)
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="AI_ESTIMATE_RUN",
+        entity_type="RFQ",
+        entity_id=str(rfq.id),
+        details={
+            "estimated_price_inr": float(estimate.estimated_price_inr),
+            "estimated_lead_days": estimate.estimated_lead_days,
+            "confidence_score": estimate.confidence_score,
+        },
+    )
+
+    await ws_manager.broadcast_event(
+        "RFQ_AI_ESTIMATED",
+        {"rfq_id": rfq.id, "estimated_price_inr": float(estimate.estimated_price_inr)},
+        target_roles=["ADMIN"],
+    )
+
+    return {
+        "id": estimate.id,
+        "rfq_id": rfq.id,
+        "rfq_number": rfq.rfq_number,
+        "estimated_price_inr": float(estimate.estimated_price_inr),
+        "min_price_inr": float(estimate.min_price_inr),
+        "max_price_inr": float(estimate.max_price_inr),
+        "estimated_lead_days": estimate.estimated_lead_days,
+        "confidence_score": estimate.confidence_score,
+        "model_version": estimate.model_version,
+        "breakdown": estimate.breakdown_json,
+    }
+
+
+@router.get("/documents/{doc_id}/download")
+def download_rfq_document(
+    doc_id: int,
+    preview: bool = Query(False),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    doc = db.query(RFQDocument).filter(RFQDocument.id == doc_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="CAD document not found")
+    if doc.file_data is not None:
+        media_type = MIME_BY_CAD_EXT.get(doc.file_ext.lower(), doc.mime_type or "application/octet-stream")
+        disposition = "inline" if preview else "attachment"
+        return Response(
+            content=doc.file_data,
+            media_type=media_type,
+            headers={"Content-Disposition": f'{disposition}; filename="{doc.file_name}"'},
+        )
+    raise HTTPException(status_code=404, detail="Document payload missing in database")

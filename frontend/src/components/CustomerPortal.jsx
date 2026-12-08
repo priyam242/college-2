@@ -1,0 +1,991 @@
+import React, { useEffect, useState } from 'react';
+import { formatINR } from '../constants';
+import { apiFetch } from '../services/api';
+import { realtimeBus } from '../services/realtime';
+import ProductionTracker from './ProductionTracker';
+import InvoiceModal from './InvoiceModal';
+import AIChatWidget from './AIChatWidget';
+import CADPreviewModal from './CADPreviewModal';
+
+export default function CustomerPortal({ user, refreshTrigger, prefilledProduct, onClearPrefill }) {
+  const [tab, setTab] = useState(prefilledProduct ? 'rfq' : 'orders');
+  const [rfqs, setRfqs] = useState([]);
+  const [quotes, setQuotes] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [invoices, setInvoices] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [inquiries, setInquiries] = useState([]);
+  const [complaints, setComplaints] = useState([]);
+  const [selectedInvoice, setSelectedInvoice] = useState(null);
+  const [previewDoc, setPreviewDoc] = useState(null);
+  const [negModal, setNegModal] = useState(null);
+  const [negForm, setNegForm] = useState({ target_price_inr: '', feedback: '' });
+  const [feedback, setFeedback] = useState('');
+
+  const [rfqForm, setRfqForm] = useState({
+    title: prefilledProduct ? `Custom ${prefilledProduct.name}` : '',
+    pattern_type: prefilledProduct?.pattern_type || 'Split Pattern',
+    material_preference: prefilledProduct?.material || 'Aluminium 6061',
+    casting_alloy: 'Grey Cast Iron',
+    shrinkage_allowance: '1.0%',
+    custom_shrinkage: '',
+    draft_angle: '1.5°',
+    tolerance_spec: prefilledProduct?.tolerance_grade || '±0.05 mm CNC',
+    core_box_required: true,
+    length_mm: 500,
+    width_mm: 380,
+    height_mm: 240,
+    complexity: 'MEDIUM',
+    core_boxes_count: 1,
+    quantity: 1,
+    application_industry: 'Industrial Foundry Casting',
+    target_delivery_date: '2026-12-30',
+    notes: '',
+    product_id: prefilledProduct?.id || '',
+  });
+  const [cadFiles, setCadFiles] = useState([]);
+
+  const [profileForm, setProfileForm] = useState({
+    company_name: user.business_profile?.company_name || '',
+    gstin: user.business_profile?.gstin || '',
+    pan: user.business_profile?.pan || '',
+    industry_type: user.business_profile?.industry_type || '',
+    billing_address: user.business_profile?.billing_address || '',
+    shipping_address: user.business_profile?.shipping_address || '',
+    city: user.business_profile?.city || 'Ahmedabad',
+    state: user.business_profile?.state || 'Gujarat',
+    pincode: user.business_profile?.pincode || '',
+    contact_person: user.business_profile?.contact_person || user.full_name,
+  });
+
+  const [reviewForm, setReviewForm] = useState({ product_id: '', rating: 5, title: '', comment: '' });
+  const [compForm, setCompForm] = useState({ order_id: '', subject: '', description: '', priority: 'MEDIUM' });
+
+  useEffect(() => {
+    if (prefilledProduct) {
+      setTab('rfq');
+      setRfqForm((prev) => ({
+        ...prev,
+        title: `Custom ${prefilledProduct.name}`,
+        pattern_type: prefilledProduct.pattern_type,
+        material_preference: prefilledProduct.material,
+        tolerance_spec: prefilledProduct.tolerance_grade || '±0.05 mm CNC',
+        product_id: prefilledProduct.id,
+      }));
+    }
+  }, [prefilledProduct]);
+
+  const loadAll = async () => {
+    try {
+      const [rfqD, qD, ordD, invD, prodD, inqD, compD] = await Promise.all([
+        apiFetch('/api/rfqs'),
+        apiFetch('/api/quotations'),
+        apiFetch('/api/orders'),
+        apiFetch('/api/billing/invoices'),
+        apiFetch('/api/catalogue/products'),
+        apiFetch('/api/billing/inquiries'),
+        apiFetch('/api/billing/complaints'),
+      ]);
+      setRfqs(rfqD);
+      setQuotes(qD);
+      setOrders(ordD);
+      setInvoices(invD);
+      setProducts(prodD);
+      setInquiries(inqD);
+      setComplaints(compD);
+      if (prodD.length > 0 && !reviewForm.product_id) {
+        setReviewForm((r) => ({ ...r, product_id: prodD[0].id }));
+      }
+    } catch (err) {
+      setFeedback(`Error syncing customer portal: ${err.message}`);
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, [refreshTrigger]);
+
+  const handleSubmitRFQ = async (e) => {
+    e.preventDefault();
+    setFeedback('');
+    const fd = new FormData();
+    const effShrinkage =
+      rfqForm.shrinkage_allowance === 'Custom'
+        ? (rfqForm.custom_shrinkage || 'Custom 1.2%')
+        : rfqForm.shrinkage_allowance;
+
+    Object.entries(rfqForm).forEach(([k, v]) => {
+      if (k === 'custom_shrinkage') return;
+      if (k === 'shrinkage_allowance') {
+        fd.append(k, effShrinkage);
+        return;
+      }
+      if (k === 'core_box_required') {
+        fd.append(k, v ? 'true' : 'false');
+        return;
+      }
+      if (v !== '' && v !== null && v !== undefined) {
+        fd.append(k, String(v));
+      }
+    });
+    for (const f of cadFiles) {
+      fd.append('files', f);
+    }
+
+    try {
+      const created = await apiFetch('/api/rfqs', { method: 'POST', body: fd });
+      realtimeBus.publishLocal('RFQ_SUBMITTED', created);
+      setFeedback(`RFQ ${created.rfq_number} submitted with Foundry Engineering specs — Admin notified in real time!`);
+      setCadFiles([]);
+      setRfqForm((p) => ({ ...p, title: '', notes: '' }));
+      if (onClearPrefill) onClearPrefill();
+      await loadAll();
+      setTab('rfq');
+    } catch (err) {
+      setFeedback(`RFQ Error: ${err.message}`);
+    }
+  };
+
+  const handleQuoteDecision = async (quoteId, action, customFeedback = null, targetPrice = null) => {
+    const note =
+      customFeedback ||
+      (action === 'ACCEPT' ? 'Approved for immediate pattern fabrication' : action);
+    try {
+      const payload = { action, feedback: note };
+      if (targetPrice) payload.target_price_inr = Number(targetPrice);
+      const res = await apiFetch(`/api/quotations/${quoteId}/decision`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      realtimeBus.publishLocal('QUOTATION_DECISION', res);
+      setNegModal(null);
+      setFeedback(
+        action === 'ACCEPT'
+          ? `Quotation Accepted! Order ${res.created_order?.order_number} & Production Job ${res.created_order?.job_code} created.`
+          : `Quotation response recorded: ${res.status}`
+      );
+      await loadAll();
+      if (action === 'ACCEPT') setTab('orders');
+    } catch (err) {
+      setFeedback(`Error: ${err.message}`);
+    }
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/auth/business-profile', {
+        method: 'PUT',
+        body: JSON.stringify(profileForm),
+      });
+      setFeedback('Business GSTIN & Billing Profile saved.');
+    } catch (err) {
+      setFeedback(`Error: ${err.message}`);
+    }
+  };
+
+  const handleReviewSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/catalogue/reviews', {
+        method: 'POST',
+        body: JSON.stringify({ ...reviewForm, product_id: Number(reviewForm.product_id), rating: Number(reviewForm.rating) }),
+      });
+      setReviewForm((r) => ({ ...r, title: '', comment: '' }));
+      setFeedback('Verified product review published.');
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  const handleComplaintSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/billing/complaints', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...compForm,
+          order_id: compForm.order_id ? Number(compForm.order_id) : null,
+        }),
+      });
+      setCompForm({ order_id: '', subject: '', description: '', priority: 'MEDIUM' });
+      setFeedback('Support ticket submitted to KPC QA Desk.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  };
+
+  return (
+    <div className="container-fluid px-3 px-lg-4 py-4">
+      <div className="kpc-card p-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+          <span className="badge bg-kpc-cobalt font-mono">CUSTOMER B2B PORTAL</span>
+          <h3 className="fw-bold text-kpc-slate mb-0 mt-1">
+            {user.business_profile?.company_name || user.full_name}
+            <small className="text-muted fs-6 ms-2 font-mono">
+              GSTIN: {user.business_profile?.gstin || 'Not Set'}
+            </small>
+          </h3>
+        </div>
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          <ul className="nav nav-pills kpc-nav-pills flex-wrap gap-1">
+            {[
+              ['orders', `Live Orders (${orders.length})`],
+              ['rfq', `Engineering RFQ (${rfqs.length})`],
+              ['quotes', `Quotations (${quotes.length})`],
+              ['invoices', `GST Invoices (${invoices.length})`],
+              ['profile', 'Business Profile'],
+              ['support', 'Support & Reviews'],
+              ['ai', 'AI Assistant'],
+            ].map(([key, label]) => (
+              <li key={key} className="nav-item">
+                <button className={`nav-link ${tab === key ? 'active' : ''}`} onClick={() => setTab(key)}>
+                  {label}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <a
+            href="https://wa.me/919979231737?text=Hello%20KPC,%20I%20am%20following%20up%20on%20my%20B2B%20portal%20order/RFQ."
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-sm btn-success"
+            title="Direct WhatsApp Quote Desk (+91 9979231737)"
+          >
+            <i className="bi bi-whatsapp me-1"></i>WhatsApp
+          </a>
+        </div>
+      </div>
+
+      {feedback && (
+        <div className="alert alert-info py-2 small d-flex justify-content-between align-items-center">
+          <span>{feedback}</span>
+          <button className="btn-close btn-sm" onClick={() => setFeedback('')}></button>
+        </div>
+      )}
+
+      {/* Orders & Live Production Tracker */}
+      {tab === 'orders' && (
+        <div className="d-grid gap-3">
+          {orders.length === 0 ? (
+            <div className="kpc-card p-5 text-center text-muted">
+              No active orders yet. Submit an Engineering RFQ or accept a Quotation to start fabrication.
+            </div>
+          ) : (
+            orders.map((ord) => (
+              <div key={ord.id} className="kpc-card p-3">
+                <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                  <div>
+                    <span className="badge bg-kpc-slate me-2 fs-6 font-mono">{ord.order_number}</span>
+                    <span className="badge bg-kpc-cobalt me-2 font-mono">{ord.status}</span>
+                    <span className={`badge ${ord.payment_status === 'PAID' ? 'bg-success' : 'bg-warning text-dark'}`}>
+                      Payment: {ord.payment_status}
+                    </span>
+                  </div>
+                  <div className="text-end small font-mono">
+                    <strong>Total (incl. GST):</strong> {formatINR(ord.total_amount_inr)} |{' '}
+                    <strong>ETA:</strong> {ord.expected_delivery_date}
+                  </div>
+                </div>
+                {ord.jobs && ord.jobs.length > 0 ? (
+                  ord.jobs.map((job) => <ProductionTracker key={job.id} job={job} />)
+                ) : (
+                  <div className="small text-muted">Production job queued for scheduling.</div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* Engineering-Grade Custom RFQ Form + List */}
+      {tab === 'rfq' && (
+        <div className="row g-4">
+          <div className="col-lg-5">
+            <form onSubmit={handleSubmitRFQ} className="kpc-card p-3">
+              <h5 className="fw-bold text-kpc-slate mb-3">
+                <i className="bi bi-file-earmark-plus text-kpc-cobalt me-2"></i>Engineering-Grade Pattern RFQ
+              </h5>
+              <div className="mb-2">
+                <label className="form-label small fw-semibold">Pattern / Component Title</label>
+                <input
+                  type="text"
+                  className="form-control form-control-sm"
+                  placeholder="e.g. Heavy Duty Submersible Pump Bowl Pattern"
+                  value={rfqForm.title}
+                  onChange={(e) => setRfqForm({ ...rfqForm, title: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div className="row g-2 mb-2">
+                <div className="col-6">
+                  <label className="form-label small fw-semibold">Pattern Type</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={rfqForm.pattern_type}
+                    onChange={(e) => setRfqForm({ ...rfqForm, pattern_type: e.target.value })}
+                  >
+                    <option>Single Piece Pattern</option>
+                    <option>Split Pattern</option>
+                    <option>Match Plate Pattern</option>
+                    <option>Cope &amp; Drag Pattern</option>
+                    <option>Core Box Assembly</option>
+                    <option>CNC Metallic Pattern</option>
+                  </select>
+                </div>
+                <div className="col-6">
+                  <label className="form-label small fw-semibold">Pattern Material</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={rfqForm.material_preference}
+                    onChange={(e) => setRfqForm({ ...rfqForm, material_preference: e.target.value })}
+                  >
+                    <option>Aluminium 6061</option>
+                    <option>Seasoned Burma Teak</option>
+                    <option>Cast Iron</option>
+                    <option>Pine Wood</option>
+                    <option>SG Iron / Tool Steel</option>
+                    <option>Epoxy / Polyurethane Board</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="row g-2 mb-2">
+                <div className="col-6">
+                  <label className="form-label small fw-semibold">Casting Alloy Target</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={rfqForm.casting_alloy}
+                    onChange={(e) => setRfqForm({ ...rfqForm, casting_alloy: e.target.value })}
+                  >
+                    <option>Grey Cast Iron</option>
+                    <option>SG/Ductile Iron</option>
+                    <option>Aluminium Alloy</option>
+                    <option>Cast Steel</option>
+                  </select>
+                </div>
+                <div className="col-6">
+                  <label className="form-label small fw-semibold">Shrinkage Allowance</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={rfqForm.shrinkage_allowance}
+                    onChange={(e) => setRfqForm({ ...rfqForm, shrinkage_allowance: e.target.value })}
+                  >
+                    <option value="1.0%">1.0% (Grey CI / Al)</option>
+                    <option value="1.5%">1.5% (SG Iron / Brass)</option>
+                    <option value="2.0%">2.0% (Cast Steel)</option>
+                    <option value="Custom">Custom Allowance</option>
+                  </select>
+                </div>
+              </div>
+
+              {rfqForm.shrinkage_allowance === 'Custom' && (
+                <div className="mb-2">
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    placeholder="Specify custom shrinkage % (e.g. 1.25%)"
+                    value={rfqForm.custom_shrinkage}
+                    onChange={(e) => setRfqForm({ ...rfqForm, custom_shrinkage: e.target.value })}
+                    required
+                  />
+                </div>
+              )}
+
+              <div className="row g-2 mb-2">
+                <div className="col-4">
+                  <label className="form-label small fw-semibold">Draft Angle</label>
+                  <select
+                    className="form-select form-select-sm font-mono"
+                    value={rfqForm.draft_angle}
+                    onChange={(e) => setRfqForm({ ...rfqForm, draft_angle: e.target.value })}
+                  >
+                    <option value="1°">1°</option>
+                    <option value="1.5°">1.5°</option>
+                    <option value="2°">2°</option>
+                    <option value="3°">3°</option>
+                  </select>
+                </div>
+                <div className="col-4">
+                  <label className="form-label small fw-semibold">Tolerance</label>
+                  <select
+                    className="form-select form-select-sm font-mono"
+                    value={rfqForm.tolerance_spec}
+                    onChange={(e) => setRfqForm({ ...rfqForm, tolerance_spec: e.target.value })}
+                  >
+                    <option value="±0.05 mm CNC">±0.05 mm CNC</option>
+                    <option value="±0.10 mm">±0.10 mm</option>
+                    <option value="±0.50 mm Wood">±0.50 mm Wood</option>
+                  </select>
+                </div>
+                <div className="col-4">
+                  <label className="form-label small fw-semibold">Core Box?</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={rfqForm.core_box_required ? 'yes' : 'no'}
+                    onChange={(e) =>
+                      setRfqForm({
+                        ...rfqForm,
+                        core_box_required: e.target.value === 'yes',
+                        core_boxes_count: e.target.value === 'yes' ? Math.max(1, rfqForm.core_boxes_count) : 0,
+                      })
+                    }
+                  >
+                    <option value="yes">Yes (Required)</option>
+                    <option value="no">No</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="row g-2 mb-2">
+                <div className="col-4">
+                  <label className="form-label small">Length (mm)</label>
+                  <input
+                    type="number"
+                    className="form-control form-control-sm font-mono"
+                    value={rfqForm.length_mm}
+                    onChange={(e) => setRfqForm({ ...rfqForm, length_mm: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="col-4">
+                  <label className="form-label small">Width (mm)</label>
+                  <input
+                    type="number"
+                    className="form-control form-control-sm font-mono"
+                    value={rfqForm.width_mm}
+                    onChange={(e) => setRfqForm({ ...rfqForm, width_mm: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="col-4">
+                  <label className="form-label small">Height (mm)</label>
+                  <input
+                    type="number"
+                    className="form-control form-control-sm font-mono"
+                    value={rfqForm.height_mm}
+                    onChange={(e) => setRfqForm({ ...rfqForm, height_mm: e.target.value })}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="row g-2 mb-2">
+                <div className="col-4">
+                  <label className="form-label small">Complexity</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={rfqForm.complexity}
+                    onChange={(e) => setRfqForm({ ...rfqForm, complexity: e.target.value })}
+                  >
+                    <option value="LOW">LOW</option>
+                    <option value="MEDIUM">MEDIUM</option>
+                    <option value="HIGH">HIGH</option>
+                    <option value="CRITICAL">CRITICAL</option>
+                  </select>
+                </div>
+                <div className="col-4">
+                  <label className="form-label small">Core Boxes</label>
+                  <input
+                    type="number"
+                    min="0"
+                    className="form-control form-control-sm font-mono"
+                    value={rfqForm.core_boxes_count}
+                    onChange={(e) => setRfqForm({ ...rfqForm, core_boxes_count: e.target.value })}
+                  />
+                </div>
+                <div className="col-4">
+                  <label className="form-label small">Quantity</label>
+                  <input
+                    type="number"
+                    min="1"
+                    className="form-control form-control-sm font-mono"
+                    value={rfqForm.quantity}
+                    onChange={(e) => setRfqForm({ ...rfqForm, quantity: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="mb-2">
+                <label className="form-label small fw-semibold">
+                  Upload CAD / Blueprint (.step, .stl, .dwg, .pdf, .png, .svg)
+                </label>
+                <input
+                  type="file"
+                  multiple
+                  accept=".step,.stp,.stl,.dwg,.dxf,.pdf,.png,.jpg,.jpeg,.svg"
+                  className="form-control form-control-sm"
+                  onChange={(e) => setCadFiles(Array.from(e.target.files || []))}
+                />
+              </div>
+
+              <div className="mb-3">
+                <label className="form-label small">Gating / Riser / Parting Line Notes</label>
+                <textarea
+                  rows="2"
+                  className="form-control form-control-sm"
+                  value={rfqForm.notes}
+                  onChange={(e) => setRfqForm({ ...rfqForm, notes: e.target.value })}
+                  placeholder="Specify parting line plane, runner/riser layout, or moulding machine bolster..."
+                ></textarea>
+              </div>
+              <button type="submit" className="btn btn-kpc-cobalt w-100 fw-semibold">
+                <i className="bi bi-send-check me-1"></i>Submit Engineering RFQ &amp; Notify Admin
+              </button>
+            </form>
+          </div>
+
+          <div className="col-lg-7">
+            <div className="kpc-card p-3">
+              <h6 className="fw-bold text-kpc-slate border-bottom pb-2">My Submitted RFQs</h6>
+              <div className="table-responsive">
+                <table className="table table-sm table-hover align-middle small">
+                  <thead className="table-light">
+                    <tr>
+                      <th>RFQ #</th>
+                      <th>Component &amp; Foundry Specs</th>
+                      <th>Dimensions</th>
+                      <th>CAD / Drawing</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rfqs.map((r) => (
+                      <tr key={r.id}>
+                        <td className="fw-bold text-kpc-slate font-mono">{r.rfq_number}</td>
+                        <td>
+                          <div className="fw-semibold">{r.title}</div>
+                          <div className="text-muted">
+                            {r.material_preference} | {r.casting_alloy || 'Grey Cast Iron'}
+                          </div>
+                          <div className="font-mono text-muted" style={{ fontSize: '0.72rem' }}>
+                            Shrinkage: {r.shrinkage_allowance || '1.0%'} | Draft: {r.draft_angle || '1.5°'} | Tol: {r.tolerance_spec} | Core Box: {r.core_box_required ? 'Yes' : 'No'}
+                          </div>
+                        </td>
+                        <td className="font-mono">{r.length_mm}x{r.width_mm}x{r.height_mm} mm</td>
+                        <td>
+                          {r.documents.length > 0
+                            ? r.documents.map((d) => (
+                                <button
+                                  key={d.id}
+                                  className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2 me-1 mb-1 font-mono"
+                                  onClick={() => setPreviewDoc({ doc: d, title: r.title })}
+                                >
+                                  <i className="bi bi-eye me-1"></i>{d.file_name}
+                                </button>
+                              ))
+                            : 'None'}
+                        </td>
+                        <td><span className="badge bg-kpc-slate font-mono">{r.status}</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quotations with Negotiation / Revision Loop */}
+      {tab === 'quotes' && (
+        <div className="d-grid gap-3">
+          {quotes.length === 0 ? (
+            <div className="kpc-card p-4 text-center text-muted">No quotations received yet.</div>
+          ) : (
+            quotes.map((q) => (
+              <div key={q.id} className="kpc-card p-3">
+                <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-2">
+                  <div>
+                    <span className="badge bg-kpc-slate me-2 font-mono">{q.quote_number}</span>
+                    {q.revision_number > 1 && (
+                      <span className="badge bg-info text-dark me-2 font-mono">REV {q.revision_number}</span>
+                    )}
+                    <strong>{q.rfq_title || q.rfq_number}</strong>
+                    <span className="badge bg-kpc-cobalt ms-2 font-mono">{q.status}</span>
+                  </div>
+                  <div className="small text-muted font-mono">
+                    Lead Time: <strong>{q.lead_time_days} days</strong> | Valid: {q.validity_days} days
+                  </div>
+                </div>
+                <table className="table table-sm table-bordered small mb-2">
+                  <thead className="table-light">
+                    <tr>
+                      <th>Description (HSN)</th>
+                      <th>Qty</th>
+                      <th className="text-end">Unit Price</th>
+                      <th className="text-end">Line Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {q.items.map((it) => (
+                      <tr key={it.id}>
+                        <td>{it.description} (HSN {it.hsn_code})</td>
+                        <td className="font-mono">{it.quantity} {it.unit}</td>
+                        <td className="text-end font-mono">{formatINR(it.unit_price_inr)}</td>
+                        <td className="text-end font-mono">{formatINR(it.line_total_inr)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                  <div className="small">
+                    Subtotal: <strong className="font-mono">{formatINR(q.subtotal_inr)}</strong> + CGST/SGST (18%):{' '}
+                    <strong className="font-mono">{formatINR(q.cgst_inr + q.sgst_inr)}</strong> ={' '}
+                    <span className="fw-bold text-kpc-slate font-mono fs-6">{formatINR(q.total_inr)}</span>
+                    <div className="text-muted">{q.remarks}</div>
+                    {q.customer_feedback && (
+                      <div className="text-kpc-amber mt-1">
+                        <strong>Negotiation Note:</strong> {q.customer_feedback}
+                        {q.target_price_inr ? ` (Target Subtotal: ${formatINR(q.target_price_inr)})` : ''}
+                      </div>
+                    )}
+                  </div>
+                  {q.status === 'SENT' && (
+                    <div className="d-flex flex-wrap gap-2">
+                      <button
+                        className="btn btn-sm btn-success"
+                        onClick={() => handleQuoteDecision(q.id, 'ACCEPT')}
+                      >
+                        <i className="bi bi-check2-circle me-1"></i>Accept &amp; Confirm Order
+                      </button>
+                      <button
+                        className="btn btn-sm btn-kpc-amber"
+                        onClick={() => {
+                          setNegModal(q);
+                          setNegForm({ target_price_inr: Math.round(q.subtotal_inr * 0.92), feedback: '' });
+                        }}
+                      >
+                        <i className="bi bi-chat-square-text me-1"></i>Request Modification / Negotiate
+                      </button>
+                      <button
+                        className="btn btn-sm btn-outline-danger"
+                        onClick={() => handleQuoteDecision(q.id, 'REJECT', 'Declined by buyer')}
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* GST Invoices */}
+      {tab === 'invoices' && (
+        <div className="kpc-card p-3">
+          <h6 className="fw-bold text-kpc-slate border-bottom pb-2">GST Tax Invoices &amp; Payments</h6>
+          <div className="table-responsive">
+            <table className="table table-sm table-hover align-middle small">
+              <thead className="table-light">
+                <tr>
+                  <th>Invoice #</th>
+                  <th>Order #</th>
+                  <th>Subtotal</th>
+                  <th>Total (incl. 18% GST)</th>
+                  <th>Balance Due</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invoices.map((inv) => (
+                  <tr key={inv.id}>
+                    <td className="fw-bold text-kpc-slate font-mono">{inv.invoice_number}</td>
+                    <td className="font-mono">{inv.order_number}</td>
+                    <td className="font-mono">{formatINR(inv.subtotal_inr)}</td>
+                    <td className="fw-semibold font-mono">{formatINR(inv.total_amount_inr)}</td>
+                    <td className="text-kpc-amber fw-bold font-mono">{formatINR(inv.balance_due_inr)}</td>
+                    <td>
+                      <span className={`badge ${inv.status === 'PAID' ? 'bg-success' : 'bg-warning text-dark'}`}>
+                        {inv.status}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        className="btn btn-sm btn-kpc-slate"
+                        onClick={() => setSelectedInvoice(inv)}
+                      >
+                        <i className="bi bi-printer me-1"></i>View / Pay / Print
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Business Profile */}
+      {tab === 'profile' && (
+        <form onSubmit={handleSaveProfile} className="kpc-card p-4" style={{ maxWidth: '720px' }}>
+          <h5 className="fw-bold text-kpc-slate mb-3">Company &amp; GSTIN Billing Profile</h5>
+          <div className="row g-2">
+            <div className="col-md-6">
+              <label className="form-label small fw-semibold">Company Name</label>
+              <input
+                type="text"
+                className="form-control form-control-sm"
+                value={profileForm.company_name}
+                onChange={(e) => setProfileForm({ ...profileForm, company_name: e.target.value })}
+                required
+              />
+            </div>
+            <div className="col-md-6">
+              <label className="form-label small fw-semibold">GSTIN</label>
+              <input
+                type="text"
+                className="form-control form-control-sm font-mono"
+                value={profileForm.gstin}
+                onChange={(e) => setProfileForm({ ...profileForm, gstin: e.target.value })}
+              />
+            </div>
+            <div className="col-md-6">
+              <label className="form-label small fw-semibold">Industry Type</label>
+              <input
+                type="text"
+                className="form-control form-control-sm"
+                value={profileForm.industry_type}
+                onChange={(e) => setProfileForm({ ...profileForm, industry_type: e.target.value })}
+              />
+            </div>
+            <div className="col-md-6">
+              <label className="form-label small fw-semibold">Contact Person</label>
+              <input
+                type="text"
+                className="form-control form-control-sm"
+                value={profileForm.contact_person}
+                onChange={(e) => setProfileForm({ ...profileForm, contact_person: e.target.value })}
+              />
+            </div>
+            <div className="col-12">
+              <label className="form-label small fw-semibold">Billing Address</label>
+              <input
+                type="text"
+                className="form-control form-control-sm"
+                value={profileForm.billing_address}
+                onChange={(e) => setProfileForm({ ...profileForm, billing_address: e.target.value })}
+              />
+            </div>
+            <div className="col-12">
+              <label className="form-label small fw-semibold">Shipping / Foundry Gate Address</label>
+              <input
+                type="text"
+                className="form-control form-control-sm"
+                value={profileForm.shipping_address}
+                onChange={(e) => setProfileForm({ ...profileForm, shipping_address: e.target.value })}
+              />
+            </div>
+          </div>
+          <button type="submit" className="btn btn-sm btn-kpc-slate mt-3">
+            Save Business Profile
+          </button>
+        </form>
+      )}
+
+      {/* Support & Reviews */}
+      {tab === 'support' && (
+        <div className="row g-4">
+          <div className="col-md-6">
+            <form onSubmit={handleComplaintSubmit} className="kpc-card p-3 mb-3">
+              <h6 className="fw-bold text-kpc-slate">Raise Order Complaint / QA Ticket</h6>
+              <div className="mb-2">
+                <select
+                  className="form-select form-select-sm"
+                  value={compForm.order_id}
+                  onChange={(e) => setCompForm({ ...compForm, order_id: e.target.value })}
+                >
+                  <option value="">General / No Specific Order</option>
+                  {orders.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.order_number}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="mb-2">
+                <input
+                  type="text"
+                  className="form-control form-control-sm"
+                  placeholder="Subject"
+                  value={compForm.subject}
+                  onChange={(e) => setCompForm({ ...compForm, subject: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="mb-2">
+                <textarea
+                  rows="2"
+                  className="form-control form-control-sm"
+                  placeholder="Describe issue..."
+                  value={compForm.description}
+                  onChange={(e) => setCompForm({ ...compForm, description: e.target.value })}
+                  required
+                ></textarea>
+              </div>
+              <button type="submit" className="btn btn-sm btn-kpc-slate">
+                Submit Ticket
+              </button>
+            </form>
+
+            <div className="kpc-card p-3">
+              <h6 className="fw-bold text-kpc-slate">My Tickets &amp; Inquiries</h6>
+              {complaints.map((c) => (
+                <div key={c.id} className="border-bottom py-1 small">
+                  <strong>{c.subject}</strong> <span className="badge bg-kpc-cobalt font-mono">{c.status}</span>
+                  {c.resolution && <div className="text-success">Resolution: {c.resolution}</div>}
+                </div>
+              ))}
+              {inquiries.map((i) => (
+                <div key={i.id} className="border-bottom py-1 small">
+                  <strong>Inquiry: {i.subject}</strong> <span className="badge bg-secondary">{i.status}</span>
+                  {i.admin_reply && <div className="text-kpc-slate">KPC Reply: {i.admin_reply}</div>}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="col-md-6">
+            <form onSubmit={handleReviewSubmit} className="kpc-card p-3">
+              <h6 className="fw-bold text-kpc-slate">Publish Verified Pattern Review</h6>
+              <div className="mb-2">
+                <label className="form-label small">Product</label>
+                <select
+                  className="form-select form-select-sm"
+                  value={reviewForm.product_id}
+                  onChange={(e) => setReviewForm({ ...reviewForm, product_id: e.target.value })}
+                >
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="mb-2">
+                <label className="form-label small">Rating (1-5)</label>
+                <select
+                  className="form-select form-select-sm"
+                  value={reviewForm.rating}
+                  onChange={(e) => setReviewForm({ ...reviewForm, rating: e.target.value })}
+                >
+                  {[5, 4, 3, 2, 1].map((n) => (
+                    <option key={n} value={n}>
+                      {n} Stars
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="mb-2">
+                <input
+                  type="text"
+                  className="form-control form-control-sm"
+                  placeholder="Review Headline"
+                  value={reviewForm.title}
+                  onChange={(e) => setReviewForm({ ...reviewForm, title: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="mb-2">
+                <textarea
+                  rows="3"
+                  className="form-control form-control-sm"
+                  placeholder="Share casting dimensional performance & finish quality..."
+                  value={reviewForm.comment}
+                  onChange={(e) => setReviewForm({ ...reviewForm, comment: e.target.value })}
+                  required
+                ></textarea>
+              </div>
+              <button type="submit" className="btn btn-sm btn-kpc-cobalt">
+                Submit Verified Review
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {tab === 'ai' && <AIChatWidget />}
+
+      <InvoiceModal
+        invoice={selectedInvoice}
+        canPay={true}
+        onClose={() => setSelectedInvoice(null)}
+        onPaid={() => {
+          setSelectedInvoice(null);
+          loadAll();
+        }}
+      />
+
+      {previewDoc && (
+        <CADPreviewModal
+          doc={previewDoc.doc}
+          rfqTitle={previewDoc.title}
+          onClose={() => setPreviewDoc(null)}
+        />
+      )}
+
+      {/* Quotation Negotiation Modal */}
+      {negModal && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)' }}>
+          <div className="modal-dialog modal-dialog-centered">
+            <div className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h6 className="modal-title fw-bold">
+                  Request Modification — <span className="font-mono">{negModal.quote_number}</span>
+                </h6>
+                <button className="btn-close btn-close-white" onClick={() => setNegModal(null)}></button>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleQuoteDecision(
+                    negModal.id,
+                    'REQUEST_MODIFICATION',
+                    negForm.feedback,
+                    negForm.target_price_inr
+                  );
+                }}
+              >
+                <div className="modal-body">
+                  <div className="mb-2">
+                    <label className="form-label small fw-semibold">Target Taxable Subtotal (INR)</label>
+                    <input
+                      type="number"
+                      className="form-control form-control-sm font-mono"
+                      value={negForm.target_price_inr}
+                      onChange={(e) => setNegForm({ ...negForm, target_price_inr: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label small fw-semibold">Engineering / Price Revision Notes</label>
+                    <textarea
+                      rows="3"
+                      className="form-control form-control-sm"
+                      placeholder="e.g. Request faster 14-day lead time or revised tooling cost..."
+                      value={negForm.feedback}
+                      onChange={(e) => setNegForm({ ...negForm, feedback: e.target.value })}
+                      required
+                    ></textarea>
+                  </div>
+                </div>
+                <div className="modal-footer">
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => setNegModal(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-sm btn-kpc-amber">
+                    Send Modification Request
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

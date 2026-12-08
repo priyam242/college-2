@@ -1,0 +1,259 @@
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+class BusinessProfileBase(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    company_name: str = Field(..., min_length=2, max_length=150)
+    gstin: Optional[str] = Field(None, max_length=50)
+    pan: Optional[str] = Field(None, max_length=50)
+    industry_type: Optional[str] = Field(None, max_length=100)
+    billing_address: Optional[str] = None
+    shipping_address: Optional[str] = None
+    city: Optional[str] = Field(None, max_length=100)
+    state: Optional[str] = Field(None, max_length=100)
+    pincode: Optional[str] = Field(None, max_length=20)
+    contact_person: Optional[str] = Field(None, max_length=150)
+
+
+class UserRegisterRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=150)
+    email: EmailStr
+    phone: Optional[str] = Field(None, max_length=50)
+    password: str = Field(..., min_length=6, max_length=128)
+    company_name: Optional[str] = Field(None, max_length=150)
+    gstin: Optional[str] = Field(None, max_length=50)
+    billing_address: Optional[str] = None
+    city: Optional[str] = None
+
+
+class UserLoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    full_name: str
+    email: str
+    phone: Optional[str] = None
+    department: Optional[str] = None
+    status: str
+    role_name: str
+    business_profile: Optional[BusinessProfileBase] = None
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
+class CategoryCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=150)
+    description: Optional[str] = None
+    status: str = "ACTIVE"
+
+
+class CategoryUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=2, max_length=150)
+    description: Optional[str] = None
+    status: Optional[str] = None
+
+
+class SubCategoryCreate(BaseModel):
+    category_id: int
+    name: str = Field(..., min_length=2, max_length=150)
+    description: Optional[str] = None
+
+
+class SubCategoryUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=2, max_length=150)
+    description: Optional[str] = None
+
+
+class ProductCreate(BaseModel):
+    category_id: int
+    sub_category_id: Optional[int] = None
+    sku: str = Field(..., min_length=2, max_length=50)
+    name: str = Field(..., min_length=2, max_length=150)
+    pattern_type: str
+    material: str
+    dimensions_mm: str
+    tolerance_grade: str
+    surface_finish: str
+    application: str
+    base_price_inr: float = Field(..., gt=0)
+    lead_time_days: int = Field(..., ge=1)
+    min_order_qty: int = Field(1, ge=1)
+    hsn_code: str = "8480"
+    description: str
+    image_url: Optional[str] = None
+
+
+class ProductUpdate(BaseModel):
+    category_id: Optional[int] = None
+    sub_category_id: Optional[int] = None
+    name: Optional[str] = None
+    pattern_type: Optional[str] = None
+    material: Optional[str] = None
+    dimensions_mm: Optional[str] = None
+    tolerance_grade: Optional[str] = None
+    surface_finish: Optional[str] = None
+    application: Optional[str] = None
+    base_price_inr: Optional[float] = None
+    lead_time_days: Optional[int] = None
+    min_order_qty: Optional[int] = None
+    hsn_code: Optional[str] = None
+    status: Optional[str] = None
+    description: Optional[str] = None
+
+
+class ReviewCreate(BaseModel):
+    product_id: int
+    order_id: Optional[int] = None
+    rating: int = Field(..., ge=1, le=5)
+    title: str = Field(..., min_length=2, max_length=150)
+    comment: str = Field(..., min_length=3)
+
+
+class QuotationItemIn(BaseModel):
+    description: str
+    hsn_code: str = "8480"
+    quantity: int = Field(..., ge=1)
+    unit: str = "Set"
+    unit_price_inr: float = Field(..., gt=0)
+
+
+class QuotationCreate(BaseModel):
+    rfq_id: int
+    lead_time_days: int = Field(..., ge=1)
+    validity_days: int = Field(30, ge=1)
+    payment_terms: str = "50% Advance, 50% Against Inspection Before Dispatch"
+    remarks: Optional[str] = None
+    items: List[QuotationItemIn]
+
+
+class QuotationDecision(BaseModel):
+    action: str = Field(..., pattern="^(ACCEPT|REJECT|REQUEST_MODIFICATION)$")
+    feedback: Optional[str] = None
+    target_price_inr: Optional[float] = Field(None, gt=0)
+
+
+class QuotationRevise(BaseModel):
+    lead_time_days: int = Field(..., ge=1)
+    validity_days: int = Field(30, ge=1)
+    payment_terms: str = "50% Advance, 50% Against Inspection Before Dispatch"
+    remarks: Optional[str] = None
+    items: List[QuotationItemIn]
+
+
+class JobAssignRequest(BaseModel):
+    order_id: int
+    assigned_employee_id: int
+    title: Optional[str] = None
+    priority: str = "NORMAL"
+    workstation: str = "CNC-VMC Bay 1"
+    instructions: Optional[str] = None
+    target_end_date: Optional[str] = None
+
+
+class ProductionIssueCreate(BaseModel):
+    title: str = Field(..., min_length=2, max_length=150)
+    severity: str = "MEDIUM"
+    description: str
+    delay_days: int = Field(0, ge=0)
+
+
+class ProductionIssueResolve(BaseModel):
+    status: str = "RESOLVED"
+    resolution_notes: str
+
+
+class DeliveryCreate(BaseModel):
+    order_id: int
+    transporter_name: str
+    lr_number: Optional[str] = None
+    vehicle_number: Optional[str] = None
+    dispatch_date: Optional[str] = None
+    receiver_name: Optional[str] = None
+
+
+class RawMaterialCreate(BaseModel):
+    code: str
+    name: str
+    category: str
+    unit: str
+    unit_cost_inr: float = Field(..., gt=0)
+    reorder_level: float = Field(..., ge=0)
+    initial_quantity: float = Field(0.0, ge=0)
+    warehouse_location: str = "Odhav Unit-1 Rack A"
+    supplier_id: Optional[int] = None
+
+
+class StockAdjustRequest(BaseModel):
+    quantity_delta: float
+    warehouse_location: Optional[str] = None
+
+
+class SupplierCreate(BaseModel):
+    name: str
+    gstin: Optional[str] = None
+    contact_person: Optional[str] = None
+    phone: str
+    email: Optional[str] = None
+    address: Optional[str] = None
+    city: str = "Ahmedabad"
+
+
+class POItemIn(BaseModel):
+    raw_material_id: int
+    quantity: float = Field(..., gt=0)
+    unit_price_inr: float = Field(..., gt=0)
+
+
+class PurchaseOrderCreate(BaseModel):
+    supplier_id: int
+    expected_date: Optional[str] = None
+    items: List[POItemIn]
+
+
+class PaymentCreate(BaseModel):
+    order_id: int
+    amount_inr: float = Field(..., gt=0)
+    method: str = "NEFT_RTGS"
+    notes: Optional[str] = None
+
+
+class InquiryCreate(BaseModel):
+    name: str
+    email: EmailStr
+    phone: Optional[str] = None
+    subject: str
+    message: str
+
+
+class InquiryReply(BaseModel):
+    admin_reply: str
+    status: str = "RESPONDED"
+
+
+class ComplaintCreate(BaseModel):
+    order_id: Optional[int] = None
+    subject: str
+    description: str
+    priority: str = "MEDIUM"
+
+
+class ComplaintResolve(BaseModel):
+    status: str = "RESOLVED"
+    resolution: str
+
+
+class AIChatRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    session_id: Optional[str] = "kpc-session"

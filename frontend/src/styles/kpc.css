@@ -1,0 +1,322 @@
+:root {
+  --kpc-slate-dark: #0B132B;
+  --kpc-slate-mid: #1E293B;
+  --kpc-cobalt: #0284C7;
+  --kpc-cobalt-hover: #0369A1;
+  --kpc-cobalt-brand: #0077C8;
+  --kpc-amber: #D97706;
+  --kpc-amber-bright: #F59E0B;
+  --kpc-amber-hover: #B45309;
+  --kpc-blueprint: #F1F5F9;
+  --kpc-surface: #FFFFFF;
+  --kpc-border: #E2E8F0;
+  --kpc-text: #1E293B;
+  --kpc-muted: #475569;
+}
+
+body {
+  background-color: var(--kpc-blueprint);
+  color: var(--kpc-text);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, h5, h6,
+.kpc-heading,
+.navbar-brand {
+  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  letter-spacing: -0.015em;
+}
+
+.font-mono,
+.kpc-mono,
+code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Primary Brand Utilities */
+.bg-kpc-navy,
+.bg-kpc-slate {
+  background-color: var(--kpc-slate-dark) !important;
+}
+
+.bg-kpc-slate-mid {
+  background-color: var(--kpc-slate-mid) !important;
+}
+
+.text-kpc-navy,
+.text-kpc-slate {
+  color: var(--kpc-slate-dark) !important;
+}
+
+.bg-kpc-cobalt {
+  background-color: var(--kpc-cobalt) !important;
+  color: #FFFFFF !important;
+}
+
+.text-kpc-cobalt {
+  color: var(--kpc-cobalt) !important;
+}
+
+.bg-kpc-amber {
+  background-color: var(--kpc-amber) !important;
+  color: #FFFFFF !important;
+}
+
+.text-kpc-amber {
+  color: var(--kpc-amber) !important;
+}
+
+/* Buttons */
+.btn-kpc-navy,
+.btn-kpc-slate {
+  background-color: var(--kpc-slate-dark);
+  border-color: var(--kpc-slate-dark);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.btn-kpc-navy:hover,
+.btn-kpc-navy:focus,
+.btn-kpc-slate:hover,
+.btn-kpc-slate:focus {
+  background-color: var(--kpc-slate-mid);
+  border-color: var(--kpc-slate-mid);
+  color: #FFFFFF;
+}
+
+.btn-kpc-cobalt {
+  background-color: var(--kpc-cobalt);
+  border-color: var(--kpc-cobalt);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.btn-kpc-cobalt:hover,
+.btn-kpc-cobalt:focus {
+  background-color: var(--kpc-cobalt-hover);
+  border-color: var(--kpc-cobalt-hover);
+  color: #FFFFFF;
+}
+
+.btn-kpc-amber {
+  background-color: var(--kpc-amber);
+  border-color: var(--kpc-amber);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.btn-kpc-amber:hover,
+.btn-kpc-amber:focus {
+  background-color: var(--kpc-amber-hover);
+  border-color: var(--kpc-amber-hover);
+  color: #FFFFFF;
+}
+
+.btn-outline-kpc-navy,
+.btn-outline-kpc-slate {
+  border-color: var(--kpc-slate-mid);
+  color: var(--kpc-slate-dark);
+  font-weight: 600;
+}
+
+.btn-outline-kpc-navy:hover,
+.btn-outline-kpc-slate:hover {
+  background-color: var(--kpc-slate-dark);
+  border-color: var(--kpc-slate-dark);
+  color: #FFFFFF;
+}
+
+.btn-outline-kpc-cobalt {
+  border-color: var(--kpc-cobalt);
+  color: var(--kpc-cobalt);
+  font-weight: 600;
+}
+
+.btn-outline-kpc-cobalt:hover {
+  background-color: var(--kpc-cobalt);
+  border-color: var(--kpc-cobalt);
+  color: #FFFFFF;
+}
+
+/* Hero Section with CAD Blueprint Grid & Deep Machined Slate */
+.kpc-hero {
+  background-color: var(--kpc-slate-dark);
+  background-image:
+    linear-gradient(to right, rgba(2, 132, 199, 0.12) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(2, 132, 199, 0.12) 1px, transparent 1px),
+    linear-gradient(135deg, #0B132B 0%, #1E293B 68%, #0F294A 100%);
+  background-size: 36px 36px, 36px 36px, 100% 100%;
+  color: #FFFFFF;
+  border-bottom: 4px solid var(--kpc-cobalt);
+}
+
+.kpc-card {
+  background: var(--kpc-surface);
+  border: 1px solid var(--kpc-border);
+  border-radius: 12px;
+  box-shadow: 0 2px 10px rgba(11, 19, 43, 0.045);
+}
+
+.kpc-product-card {
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.kpc-product-card:hover {
+  transform: translateY(-3px);
+  border-color: #93C5FD;
+  box-shadow: 0 10px 24px rgba(11, 19, 43, 0.09);
+}
+
+.kpc-kpi-card {
+  border-left: 4px solid var(--kpc-cobalt);
+  transition: transform 0.15s ease;
+}
+
+.kpc-kpi-card.accent-amber {
+  border-left-color: var(--kpc-amber);
+}
+
+.kpc-kpi-card.accent-slate {
+  border-left-color: var(--kpc-slate-dark);
+}
+
+.kpc-kpi-card:hover {
+  transform: translateY(-2px);
+}
+
+/* Portal Navigation Tabs */
+.kpc-nav-pills .nav-link {
+  color: var(--kpc-slate-mid);
+  font-weight: 600;
+  border-radius: 8px;
+  padding: 0.55rem 0.95rem;
+  border: 1px solid transparent;
+  font-size: 0.9rem;
+}
+
+.kpc-nav-pills .nav-link.active {
+  background-color: var(--kpc-slate-dark);
+  color: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(11, 19, 43, 0.22);
+}
+
+.kpc-nav-pills .nav-link:not(.active):hover {
+  background-color: #E2E8F0;
+  color: var(--kpc-slate-dark);
+}
+
+/* 11-Stage Visual Production State-Chart Tracker */
+.stage-tracker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 8px;
+}
+
+.stage-node {
+  border: 1px solid #CBD5E1;
+  border-radius: 8px;
+  padding: 8px 6px;
+  text-align: center;
+  background: #F8FAFC;
+  font-size: 0.72rem;
+  transition: all 0.25s ease;
+}
+
+.stage-node.done {
+  background: #ECFDF5;
+  border-color: #10B981;
+  color: #065F46;
+}
+
+.stage-node.current {
+  background: #E0F2FE;
+  border: 2px solid var(--kpc-cobalt);
+  color: var(--kpc-slate-dark);
+  font-weight: 700;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.2);
+  animation: pulseStage 2s infinite;
+}
+
+@keyframes pulseStage {
+  0% { box-shadow: 0 0 0 0 rgba(2, 132, 199, 0.35); }
+  70% { box-shadow: 0 0 0 7px rgba(2, 132, 199, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(2, 132, 199, 0); }
+}
+
+.live-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #22C55E;
+  box-shadow: 0 0 6px #22C55E;
+}
+
+/* Industrial Dropzone */
+.kpc-dropzone {
+  border: 2px dashed #94A3B8;
+  border-radius: 10px;
+  background-color: #F8FAFC;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+  cursor: pointer;
+}
+
+.kpc-dropzone:hover,
+.kpc-dropzone.dragging {
+  border-color: var(--kpc-cobalt);
+  background-color: #E0F2FE;
+}
+
+/* Clean A4 Invoice-Only Print Media Query */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  body {
+    background: #FFFFFF !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .no-print,
+  nav,
+  header,
+  footer,
+  .kpc-hero,
+  .modal-backdrop {
+    display: none !important;
+  }
+
+  /* Hide everything in #root except active print modal container */
+  body.printing-invoice #root > div > *:not(.print-modal-root) {
+    display: none !important;
+  }
+
+  .print-modal-root {
+    position: static !important;
+    display: block !important;
+    background: #FFFFFF !important;
+    overflow: visible !important;
+  }
+
+  .print-modal-root .modal-dialog {
+    max-width: 100% !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+
+  .print-modal-root .modal-content {
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  .print-area {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+}

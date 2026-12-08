@@ -1,0 +1,29 @@
+# Dependencies & Virtual Environments
+node_modules/
+frontend/node_modules/
+.venv/
+backend/.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Builds & Dist
+dist/
+frontend/dist/
+build/
+
+# Databases & Environment
+*.db
+*.sqlite
+*.sqlite3
+.env
+backend/.env
+frontend/.env
+
+# Local Uploads & Logs
+backend/uploads/
+*.log
+.DS_Store
+Thumbs.db

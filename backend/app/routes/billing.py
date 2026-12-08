@@ -1,0 +1,361 @@
+import uuid
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session, joinedload
+from app.auth import get_current_user, get_optional_user, require_roles
+from app.database import get_db_session
+from app.models import (
+    Company,
+    Complaint,
+    CustomerInvoice,
+    CustomerOrder,
+    Inquiry,
+    Notification,
+    Payment,
+    User,
+)
+from app.schemas import (
+    ComplaintCreate,
+    ComplaintResolve,
+    InquiryCreate,
+    InquiryReply,
+    PaymentCreate,
+)
+from app.ws_manager import record_audit_and_notification, ws_manager
+
+router = APIRouter(prefix="/api/billing", tags=["Invoices, Payments & Support"])
+
+
+@router.get("/invoices")
+def list_invoices(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    query = db.query(CustomerInvoice).options(
+        joinedload(CustomerInvoice.order).joinedload(CustomerOrder.items),
+        joinedload(CustomerInvoice.order).joinedload(CustomerOrder.payments),
+        joinedload(CustomerInvoice.customer).joinedload(User.business_profile),
+    )
+    if current_user.role.name == "CUSTOMER":
+        query = query.filter(CustomerInvoice.customer_id == current_user.id)
+    invoices = query.order_by(CustomerInvoice.id.desc()).all()
+    company = db.query(Company).first()
+
+    results = []
+    for inv in invoices:
+        paid_total = (
+            sum(float(p.amount_inr) for p in inv.order.payments if p.status == "SUCCESS")
+            if inv.order
+            else 0.0
+        )
+        cust_bp = inv.customer.business_profile if inv.customer else None
+        results.append(
+            {
+                "id": inv.id,
+                "invoice_number": inv.invoice_number,
+                "order_id": inv.order_id,
+                "order_number": inv.order.order_number if inv.order else "",
+                "subtotal_inr": float(inv.subtotal_inr),
+                "cgst_inr": float(inv.cgst_inr),
+                "sgst_inr": float(inv.sgst_inr),
+                "igst_inr": float(inv.igst_inr),
+                "total_amount_inr": float(inv.total_amount_inr),
+                "paid_amount_inr": round(paid_total, 2),
+                "balance_due_inr": max(0.0, round(float(inv.total_amount_inr) - paid_total, 2)),
+                "hsn_sac_code": inv.hsn_sac_code,
+                "status": inv.status,
+                "issued_at": inv.issued_at.isoformat(),
+                "seller": {
+                    "name": company.name if company else "Khodel Pattern Craft",
+                    "address": company.address if company else "L/564, G.I.D.C. Estate, Odhav, Ahmedabad - 382415",
+                    "gstin": company.gstin if company else "24AAEFK7650C1ZM",
+                    "phone": f"{company.phone_landline} | {company.phone_mobile}" if company else "079-22971570 | +91 9979231737",
+                    "bank_name": company.bank_name if company else "",
+                    "account_number": company.account_number if company else "",
+                    "ifsc_code": company.ifsc_code if company else "",
+                },
+                "buyer": {
+                    "company_name": cust_bp.company_name if cust_bp else (inv.customer.full_name if inv.customer else ""),
+                    "gstin": cust_bp.gstin if cust_bp else "UNREGISTERED",
+                    "address": cust_bp.billing_address if cust_bp else "",
+                    "contact": inv.customer.full_name if inv.customer else "",
+                    "email": inv.customer.email if inv.customer else "",
+                },
+                "items": [
+                    {
+                        "item_name": it.item_name,
+                        "material": it.material,
+                        "quantity": it.quantity,
+                        "unit_price_inr": float(it.unit_price_inr),
+                        "line_total_inr": float(it.line_total_inr),
+                    }
+                    for it in (inv.order.items if inv.order else [])
+                ],
+            }
+        )
+    return results
+
+
+@router.get("/payments")
+def list_payments(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    query = db.query(Payment).options(joinedload(Payment.order))
+    if current_user.role.name == "CUSTOMER":
+        query = query.join(CustomerOrder).filter(CustomerOrder.customer_id == current_user.id)
+    payments = query.order_by(Payment.id.desc()).all()
+    return [
+        {
+            "id": p.id,
+            "payment_ref": p.payment_ref,
+            "order_id": p.order_id,
+            "order_number": p.order.order_number if p.order else "",
+            "invoice_id": p.invoice_id,
+            "amount_inr": float(p.amount_inr),
+            "method": p.method,
+            "status": p.status,
+            "notes": p.notes,
+            "paid_at": p.paid_at.isoformat(),
+        }
+        for p in payments
+    ]
+
+
+@router.post("/payments", status_code=status.HTTP_201_CREATED)
+async def make_payment(
+    payload: PaymentCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    order = (
+        db.query(CustomerOrder)
+        .options(joinedload(CustomerOrder.payments), joinedload(CustomerOrder.invoices))
+        .filter(CustomerOrder.id == payload.order_id)
+        .first()
+    )
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if current_user.role.name == "CUSTOMER" and order.customer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Unauthorized for this order")
+
+    inv = order.invoices[0] if order.invoices else None
+    ref = f"KPC-PAY-{uuid.uuid4().hex[:8].upper()}"
+    pay = Payment(
+        payment_ref=ref,
+        order_id=order.id,
+        invoice_id=inv.id if inv else None,
+        amount_inr=payload.amount_inr,
+        method=payload.method,
+        status="SUCCESS",
+        notes=payload.notes or "Online B2B Settlement",
+    )
+    db.add(pay)
+    db.flush()
+
+    total_paid = sum(float(p.amount_inr) for p in order.payments) + payload.amount_inr
+    if total_paid >= float(order.total_amount_inr) - 1.0:
+        order.payment_status = "PAID"
+        if inv:
+            inv.status = "PAID"
+    else:
+        order.payment_status = "PARTIAL"
+        if inv:
+            inv.status = "PARTIALLY_PAID"
+
+    db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role=current_user.role.name,
+        action="PAYMENT_RECORDED",
+        entity_type="PAYMENT",
+        entity_id=str(pay.id),
+        details={"payment_ref": ref, "amount_inr": payload.amount_inr, "order_number": order.order_number},
+        notify_role="ADMIN",
+        notify_title=f"Payment Received: {order.order_number}",
+        notify_message=f"₹{payload.amount_inr:,.2f} via {payload.method} (Ref: {ref}).",
+        link_tab="billing",
+    )
+    await ws_manager.broadcast_event(
+        "PAYMENT_RECORDED",
+        {"order_id": order.id, "payment_status": order.payment_status, "amount_inr": payload.amount_inr},
+        target_roles=["ADMIN", "CUSTOMER"],
+    )
+    return {"id": pay.id, "payment_ref": ref, "payment_status": order.payment_status}
+
+
+@router.get("/inquiries")
+def list_inquiries(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    query = db.query(Inquiry)
+    if current_user.role.name == "CUSTOMER":
+        query = query.filter(Inquiry.user_id == current_user.id)
+    rows = query.order_by(Inquiry.id.desc()).all()
+    return [
+        {
+            "id": r.id,
+            "name": r.name,
+            "email": r.email,
+            "phone": r.phone,
+            "subject": r.subject,
+            "message": r.message,
+            "status": r.status,
+            "admin_reply": r.admin_reply,
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in rows
+    ]
+
+
+@router.post("/inquiries", status_code=status.HTTP_201_CREATED)
+async def create_inquiry(
+    payload: InquiryCreate,
+    current_user: User = Depends(get_optional_user),
+    db: Session = Depends(get_db_session),
+):
+    inq = Inquiry(
+        user_id=current_user.id if current_user else None,
+        name=payload.name,
+        email=payload.email,
+        phone=payload.phone,
+        subject=payload.subject,
+        message=payload.message,
+        status="OPEN",
+    )
+    db.add(inq)
+    db.commit()
+    db.refresh(inq)
+    await ws_manager.broadcast_event("INQUIRY_CREATED", {"id": inq.id, "subject": inq.subject}, target_roles=["ADMIN"])
+    return {"id": inq.id, "status": inq.status}
+
+
+@router.put("/inquiries/{inquiry_id}/reply")
+async def reply_inquiry(
+    inquiry_id: int,
+    payload: InquiryReply,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    inq = db.query(Inquiry).filter(Inquiry.id == inquiry_id).first()
+    if not inq:
+        raise HTTPException(status_code=404, detail="Inquiry not found")
+    inq.admin_reply = payload.admin_reply
+    inq.status = payload.status
+    db.commit()
+    await ws_manager.broadcast_event("INQUIRY_UPDATED", {"id": inq.id}, target_roles=["ADMIN", "CUSTOMER"])
+    return {"id": inq.id, "status": inq.status}
+
+
+@router.get("/complaints")
+def list_complaints(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    query = db.query(Complaint)
+    if current_user.role.name == "CUSTOMER":
+        query = query.filter(Complaint.user_id == current_user.id)
+    rows = query.order_by(Complaint.id.desc()).all()
+    return [
+        {
+            "id": r.id,
+            "order_id": r.order_id,
+            "subject": r.subject,
+            "description": r.description,
+            "priority": r.priority,
+            "status": r.status,
+            "resolution": r.resolution,
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in rows
+    ]
+
+
+@router.post("/complaints", status_code=status.HTTP_201_CREATED)
+async def create_complaint(
+    payload: ComplaintCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    comp = Complaint(
+        order_id=payload.order_id,
+        user_id=current_user.id,
+        subject=payload.subject,
+        description=payload.description,
+        priority=payload.priority,
+        status="OPEN",
+    )
+    db.add(comp)
+    db.commit()
+    db.refresh(comp)
+    await ws_manager.broadcast_event("COMPLAINT_CREATED", {"id": comp.id}, target_roles=["ADMIN"])
+    return {"id": comp.id, "status": comp.status}
+
+
+@router.put("/complaints/{complaint_id}/resolve")
+async def resolve_complaint(
+    complaint_id: int,
+    payload: ComplaintResolve,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    comp = db.query(Complaint).filter(Complaint.id == complaint_id).first()
+    if not comp:
+        raise HTTPException(status_code=404, detail="Complaint not found")
+    comp.status = payload.status
+    comp.resolution = payload.resolution
+    db.commit()
+    await ws_manager.broadcast_event("COMPLAINT_UPDATED", {"id": comp.id}, target_roles=["ADMIN", "CUSTOMER"])
+    return {"id": comp.id, "status": comp.status}
+
+
+@router.get("/notifications")
+def list_notifications(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    role_name = current_user.role.name if current_user.role else "CUSTOMER"
+    rows = (
+        db.query(Notification)
+        .filter(
+            (Notification.user_id == current_user.id)
+            | ((Notification.user_id.is_(None)) & (Notification.role_target == role_name))
+        )
+        .order_by(Notification.id.desc())
+        .limit(30)
+        .all()
+    )
+    return [
+        {
+            "id": n.id,
+            "title": n.title,
+            "message": n.message,
+            "event_type": n.event_type,
+            "link_tab": n.link_tab,
+            "is_read": n.is_read,
+            "created_at": n.created_at.isoformat(),
+        }
+        for n in rows
+    ]
+
+
+@router.post("/notifications/read-all")
+def mark_notifications_read(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    role_name = current_user.role.name if current_user.role else "CUSTOMER"
+    rows = (
+        db.query(Notification)
+        .filter(
+            (Notification.user_id == current_user.id)
+            | ((Notification.user_id.is_(None)) & (Notification.role_target == role_name))
+        )
+        .all()
+    )
+    for n in rows:
+        n.is_read = True
+    db.commit()
+    return {"updated": len(rows)}
