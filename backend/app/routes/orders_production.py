@@ -1,18 +1,23 @@
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
-from app.auth import get_current_user, require_roles
+from app.auth import get_current_user, get_password_hash, require_roles
 from app.database import get_db_session
+from app.gst_utils import calculate_gst_breakdown, validate_gstin
 from app.storage import upload_asset_to_supabase
 from app.models import (
+    BusinessProfile,
     CustomerInvoice,
     CustomerOrder,
     Delivery,
     InventoryStock,
     Notification,
+    OrderItem,
+    Payment,
     PRODUCTION_STAGES,
     ProductionIssue,
     ProductionJob,
@@ -20,9 +25,11 @@ from app.models import (
     Quotation,
     RawMaterial,
     RFQ,
+    Role,
     User,
 )
 from app.schemas import (
+    AdminDirectOrderCreate,
     DeliveryCreate,
     JobAssignRequest,
     OrderCancelRequest,
@@ -233,6 +240,276 @@ def list_orders(
         query = query.filter(CustomerOrder.customer_id == current_user.id)
     orders = query.order_by(CustomerOrder.id.desc()).all()
     return [_serialize_order(o) for o in orders]
+
+
+@router.post("/admin-direct", status_code=status.HTTP_201_CREATED)
+async def create_admin_direct_order(
+    payload: AdminDirectOrderCreate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    """Create a walk-in or telephone factory order directly from the Admin Portal."""
+    emp = None
+    if payload.assigned_employee_id:
+        emp = (
+            db.query(User)
+            .options(joinedload(User.role))
+            .filter(User.id == payload.assigned_employee_id)
+            .first()
+        )
+        if not emp or not emp.role or emp.role.name != "EMPLOYEE":
+            raise HTTPException(status_code=404, detail="Assigned workshop employee not found")
+
+    eff_gstin = validate_gstin(payload.buyer_gstin)
+    gst = calculate_gst_breakdown(
+        float(payload.taxable_amount_inr),
+        place_of_supply_code=payload.place_of_supply_code,
+        place_of_supply_state=payload.place_of_supply_state,
+        gstin=eff_gstin,
+    )
+
+    customer = None
+    clean_email = (payload.buyer_email or "").strip().lower()
+    if clean_email:
+        customer = (
+            db.query(User)
+            .options(joinedload(User.role))
+            .filter(User.email == clean_email)
+            .first()
+        )
+    if not customer and payload.buyer_phone:
+        customer = (
+            db.query(User)
+            .options(joinedload(User.role))
+            .filter(User.phone == payload.buyer_phone)
+            .first()
+        )
+
+    if not customer:
+        cust_role = db.query(Role).filter(Role.name == "CUSTOMER").first()
+        if not cust_role:
+            raise HTTPException(status_code=500, detail="CUSTOMER role missing in database")
+        gen_email = clean_email or f"walkin.{uuid.uuid4().hex[:8]}@walkin.khodelpattern.local"
+        customer = User(
+            email=gen_email,
+            password_hash=get_password_hash(uuid.uuid4().hex),
+            full_name=payload.buyer_name.strip(),
+            phone=payload.buyer_phone,
+            role_id=cust_role.id,
+            department="Customer",
+            status="ACTIVE",
+        )
+        db.add(customer)
+        db.flush()
+        db.add(
+            BusinessProfile(
+                user_id=customer.id,
+                company_name=(payload.company_name or payload.buyer_name).strip(),
+                gstin=eff_gstin,
+                state=gst["place_of_supply_state"],
+                place_of_supply_code=gst["place_of_supply_code"],
+                place_of_supply_state=gst["place_of_supply_state"],
+                billing_address=(payload.shipping_address or "").strip() or None,
+                shipping_address=(payload.shipping_address or "").strip() or None,
+            )
+        )
+        db.flush()
+
+    max_ord_id = db.query(func.max(CustomerOrder.id)).scalar() or 0
+    ord_num = f"ORD-KPC-{2600 + max_ord_id + 1}"
+    while db.query(CustomerOrder).filter(CustomerOrder.order_number == ord_num).first():
+        ord_num = f"ORD-KPC-{uuid.uuid4().hex[:5].upper()}"
+
+    expected_date = (payload.expected_delivery_date or "").strip() or (
+        datetime.now(timezone.utc) + timedelta(days=14)
+    ).strftime("%Y-%m-%d")
+
+    order_notes_parts = ["Direct Walk-In / Phone Factory Order"]
+    if payload.company_name and payload.company_name.strip():
+        order_notes_parts.append(f"Buyer: {payload.company_name.strip()}")
+    else:
+        order_notes_parts.append(f"Buyer: {payload.buyer_name.strip()}")
+    if payload.buyer_phone:
+        order_notes_parts.append(f"Ph: {payload.buyer_phone}")
+    order_notes_parts.append(f"Place of Supply: {gst['place_of_supply_state']} ({gst['place_of_supply_code']})")
+    if eff_gstin:
+        order_notes_parts.append(f"GSTIN: {eff_gstin}")
+    if payload.shipping_address and payload.shipping_address.strip():
+        order_notes_parts.append(f"Dispatch To: {payload.shipping_address.strip()}")
+    if payload.notes and payload.notes.strip():
+        order_notes_parts.append(payload.notes.strip())
+
+    order_status = "CAD_CAM_LAYOUT" if emp else "ORDER_CONFIRMED"
+    order = CustomerOrder(
+        order_number=ord_num,
+        customer_id=customer.id,
+        quotation_id=None,
+        status=order_status,
+        subtotal_inr=round(float(payload.taxable_amount_inr), 2),
+        gst_inr=gst["gst_total_inr"],
+        cgst_inr=gst["cgst_inr"],
+        sgst_inr=gst["sgst_inr"],
+        igst_inr=gst["igst_inr"],
+        total_amount_inr=gst["total_inr"],
+        tax_type=gst["tax_type"],
+        place_of_supply_code=gst["place_of_supply_code"],
+        place_of_supply_state=gst["place_of_supply_state"],
+        buyer_gstin=eff_gstin,
+        payment_status="PENDING",
+        expected_delivery_date=expected_date,
+        notes=" | ".join(order_notes_parts),
+    )
+    db.add(order)
+    db.flush()
+
+    clean_title = payload.pattern_title.strip()
+    clean_dims = (payload.dimensions_mm or "").strip()
+    item_label = f"{clean_title} ({clean_dims})" if clean_dims else clean_title
+    db.add(
+        OrderItem(
+            order_id=order.id,
+            product_id=payload.product_id,
+            item_name=item_label,
+            material=payload.material.strip(),
+            quantity=payload.quantity,
+            unit_price_inr=round(float(payload.taxable_amount_inr) / payload.quantity, 2),
+            line_total_inr=round(float(payload.taxable_amount_inr), 2),
+        )
+    )
+
+    max_job_id = db.query(func.max(ProductionJob.id)).scalar() or 0
+    job_num = f"JOB-KPC-{100 + max_job_id + 1}"
+    while db.query(ProductionJob).filter(ProductionJob.job_code == job_num).first():
+        job_num = f"JOB-KPC-{uuid.uuid4().hex[:5].upper()}"
+
+    instr_parts = []
+    if clean_dims:
+        instr_parts.append(f"Size: {clean_dims}")
+    instr_parts.append(f"Material: {payload.material.strip()} (Qty {payload.quantity})")
+    if payload.instructions and payload.instructions.strip():
+        instr_parts.append(payload.instructions.strip())
+
+    job = ProductionJob(
+        job_code=job_num,
+        order_id=order.id,
+        assigned_employee_id=emp.id if emp else None,
+        title=clean_title,
+        current_stage="CAD_CAM_LAYOUT" if emp else "ORDER_CONFIRMED",
+        progress_percent=15 if emp else 10,
+        priority=(payload.priority or "NORMAL").upper(),
+        workstation=(payload.workstation or "").strip() or ("Workshop Floor" if emp else "Unassigned (Pending Shop Allocation)"),
+        instructions=" | ".join(instr_parts),
+        status="ACTIVE",
+        target_end_date=expected_date,
+    )
+    db.add(job)
+    db.flush()
+    db.add(
+        ProductionUpdate(
+            job_id=job.id,
+            updated_by_id=current_user.id,
+            stage=job.current_stage,
+            progress_percent=job.progress_percent,
+            remarks=(
+                f"Direct order created by Admin and assigned to {emp.full_name} at {job.workstation}."
+                if emp
+                else f"Direct walk-in/phone order {ord_num} created by Admin."
+            ),
+        )
+    )
+
+    max_inv_id = db.query(func.max(CustomerInvoice.id)).scalar() or 0
+    inv_num = f"INV-KPC-26-{max_inv_id + 1:03d}"
+    while db.query(CustomerInvoice).filter(CustomerInvoice.invoice_number == inv_num).first():
+        inv_num = f"INV-KPC-26-{uuid.uuid4().hex[:4].upper()}"
+
+    invoice = CustomerInvoice(
+        invoice_number=inv_num,
+        order_id=order.id,
+        customer_id=customer.id,
+        subtotal_inr=round(float(payload.taxable_amount_inr), 2),
+        cgst_inr=gst["cgst_inr"],
+        sgst_inr=gst["sgst_inr"],
+        igst_inr=gst["igst_inr"],
+        total_amount_inr=gst["total_inr"],
+        hsn_sac_code="8480",
+        tax_type=gst["tax_type"],
+        place_of_supply_code=gst["place_of_supply_code"],
+        place_of_supply_state=gst["place_of_supply_state"],
+        buyer_gstin=eff_gstin,
+        status="ISSUED",
+    )
+    db.add(invoice)
+    db.flush()
+
+    adv_amt = float(payload.advance_amount_inr or 0)
+    if adv_amt > 0:
+        pay_ref = (payload.advance_utr_ref or "").strip() or f"KPC-WLK-{uuid.uuid4().hex[:6].upper()}"
+        db.add(
+            Payment(
+                payment_ref=pay_ref,
+                order_id=order.id,
+                invoice_id=invoice.id,
+                amount_inr=round(adv_amt, 2),
+                method=(payload.advance_mode or "Cash / Direct").strip(),
+                status="SUCCESS",
+                notes=f"Direct order advance against {ord_num}",
+            )
+        )
+        if adv_amt >= float(gst["total_inr"]) - 1.0:
+            order.payment_status = "PAID"
+            invoice.status = "PAID"
+        else:
+            order.payment_status = "PARTIAL"
+            invoice.status = "PARTIALLY_PAID"
+
+    db.commit()
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="ADMIN_DIRECT_ORDER_CREATED",
+        entity_type="ORDER",
+        entity_id=str(order.id),
+        details={
+            "order_number": ord_num,
+            "job_code": job_num,
+            "buyer_name": payload.buyer_name,
+            "total_inr": gst["total_inr"],
+            "assigned_employee_id": emp.id if emp else None,
+        },
+        notify_role="EMPLOYEE" if emp else None,
+        notify_user_id=emp.id if emp else None,
+        notify_title=f"New Walk-In Job Assigned: {job_num}" if emp else None,
+        notify_message=f"{clean_title} assigned to you for {payload.company_name or payload.buyer_name}." if emp else None,
+        link_tab="jobs",
+    )
+    await ws_manager.broadcast_event(
+        "ORDER_DIRECT_CREATED",
+        {"order_id": order.id, "order_number": ord_num, "job_code": job_num},
+        target_roles=["ADMIN", "EMPLOYEE", "CUSTOMER"],
+    )
+
+    fresh_order = (
+        db.query(CustomerOrder)
+        .options(
+            joinedload(CustomerOrder.customer).joinedload(User.business_profile),
+            joinedload(CustomerOrder.items),
+            joinedload(CustomerOrder.deliveries),
+            joinedload(CustomerOrder.quotation).joinedload(Quotation.rfq).joinedload(RFQ.documents),
+            joinedload(CustomerOrder.production_jobs).joinedload(ProductionJob.assigned_employee),
+            joinedload(CustomerOrder.production_jobs).joinedload(ProductionJob.updates).joinedload(ProductionUpdate.updated_by),
+            joinedload(CustomerOrder.production_jobs).joinedload(ProductionJob.issues).joinedload(ProductionIssue.reported_by),
+        )
+        .filter(CustomerOrder.id == order.id)
+        .first()
+    )
+    res = _serialize_order(fresh_order)
+    res["invoice_number"] = inv_num
+    res["job_code"] = job_num
+    return res
 
 
 @router.get("/jobs")

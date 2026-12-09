@@ -277,7 +277,7 @@ export default function App() {
     return () => unsub();
   }, [user, loadCustomerSummary]);
 
-  const submitPatternRfqNow = async (payload, files = []) => {
+  const submitPatternRfqNow = async (payload, files = [], explicitUser = null) => {
     const fd = new FormData();
     Object.entries(payload).forEach(([k, v]) => {
       if (k === 'core_box_required') {
@@ -294,9 +294,13 @@ export default function App() {
     const created = await apiFetch('/api/rfqs', { method: 'POST', body: fd });
     realtimeBus.publishLocal('RFQ_SUBMITTED', created);
     notifyToast(`Pattern Order Inquiry ${created.rfq_number} submitted! Admin notified for Official GST Quote.`, 'success');
-    setRequestedPortalTab({ tab: 'rfq', ts: Date.now() });
+    setSelectedProduct(null);
+    setPendingRouteProductId(null);
+    setRequestedPortalTab({ tab: 'quotes', ts: Date.now() });
     setViewMode('portal');
+    pushRouteState('portal', null, 'quotes', false, explicitUser);
     setRefreshTrigger((n) => n + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     return created;
   };
 
@@ -348,7 +352,7 @@ export default function App() {
       const pending = pendingPatternInquiry;
       setPendingPatternInquiry(null);
       try {
-        await submitPatternRfqNow(pending.payload, pending.files);
+        await submitPatternRfqNow(pending.payload, pending.files, loggedInUser);
         return;
       } catch (err) {
         notifyToast(err.message || 'Pattern inquiry submission error', 'danger');

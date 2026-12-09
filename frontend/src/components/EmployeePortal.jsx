@@ -690,6 +690,12 @@ export default function EmployeePortal({
         {tab === 'materials' && (
           <div className="kpc-card p-3">
             <h6 className="fw-bold text-kpc-slate mb-3">Odhav Unit-1 Raw Material Availability</h6>
+            {materials.length === 0 ? (
+              <div className="p-4 text-center border rounded bg-light text-muted small">
+                <i className="bi bi-boxes fs-4 d-block mb-2 text-kpc-slate"></i>
+                No raw materials configured in Odhav Store yet. Ask Admin to add workshop timber, alloy, or resin stock.
+              </div>
+            ) : (
             <div className="table-responsive">
               <table className="table table-hover table-sm align-middle">
                 <thead className="table-light">
@@ -731,6 +737,7 @@ export default function EmployeePortal({
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         )}
 

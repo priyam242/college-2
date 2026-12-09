@@ -226,6 +226,42 @@ class QuotationRevise(BaseModel):
         return validate_gstin(v)
 
 
+class AdminDirectOrderCreate(BaseModel):
+    buyer_name: str = Field(..., min_length=2, max_length=150)
+    buyer_phone: Optional[str] = Field(None, max_length=50)
+    buyer_email: Optional[str] = Field(None, max_length=150)
+    company_name: Optional[str] = Field(None, max_length=200)
+    buyer_gstin: Optional[str] = Field(None, max_length=50)
+    place_of_supply_code: Optional[str] = Field("24", max_length=10)
+    place_of_supply_state: Optional[str] = Field("Gujarat", max_length=100)
+    shipping_address: Optional[str] = Field(None, max_length=500)
+    product_id: Optional[int] = None
+    pattern_title: str = Field(..., min_length=2, max_length=200)
+    material: str = Field("Seasoned Burma Teak", min_length=2, max_length=120)
+    dimensions_mm: Optional[str] = Field(None, max_length=120)
+    quantity: int = Field(1, ge=1)
+    taxable_amount_inr: float = Field(..., gt=0)
+    advance_amount_inr: Optional[float] = Field(None, ge=0)
+    advance_mode: Optional[str] = Field("Cash / Direct", max_length=50)
+    advance_utr_ref: Optional[str] = Field(None, max_length=100)
+    expected_delivery_date: Optional[str] = Field(None, max_length=50)
+    assigned_employee_id: Optional[int] = None
+    workstation: Optional[str] = Field("Workshop Floor", max_length=100)
+    priority: str = Field("NORMAL", max_length=30)
+    instructions: Optional[str] = Field(None, max_length=1000)
+    notes: Optional[str] = Field(None, max_length=1000)
+
+    @field_validator("buyer_phone")
+    @classmethod
+    def check_buyer_phone(cls, v: Optional[str]) -> Optional[str]:
+        return validate_indian_phone(v)
+
+    @field_validator("buyer_gstin")
+    @classmethod
+    def check_direct_buyer_gstin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_gstin(v)
+
+
 class JobAssignRequest(BaseModel):
     order_id: int
     assigned_employee_id: int

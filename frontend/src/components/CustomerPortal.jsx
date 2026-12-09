@@ -427,7 +427,7 @@ export default function CustomerPortal({
       realtimeBus.publishLocal('RFQ_SUBMITTED', cloned);
       setFeedback(`Repeat Inquiry ${cloned.rfq_number} created from previous pattern specs!`);
       await loadAll();
-      setTab('rfq');
+      setTab('quotes');
     } catch (err) {
       setFeedback(`Repeat Order Error: ${err.message}`);
     }
@@ -498,7 +498,7 @@ export default function CustomerPortal({
       items: [
         { key: 'overview', label: 'Overview', icon: 'bi-speedometer2' },
         { key: 'rfq', label: 'New Custom CAD Inquiry', icon: 'bi-file-earmark-plus' },
-        { key: 'quotes', label: 'My Inquiries & Quotes', icon: 'bi-file-earmark-check', badge: quotes.length },
+        { key: 'quotes', label: 'My Inquiries & Quotes', icon: 'bi-file-earmark-check', badge: rfqs.length + quotes.length },
         { key: 'orders', label: 'Active Orders & Live Tracking', icon: 'bi-gear-wide-connected', badge: orders.length },
         { key: 'invoices', label: 'GST Invoices & Payments', icon: 'bi-receipt', badge: invoices.length },
         { key: 'support', label: 'Support & Reviews', icon: 'bi-headset' },
@@ -796,13 +796,13 @@ export default function CustomerPortal({
                   <table className="table table-sm table-hover align-middle small mb-0">
                     <thead className="table-light">
                       <tr>
-                        <th style={{ minWidth: '125px' }}>Order #</th>
-                        <th style={{ minWidth: '210px' }}>Pattern Name</th>
-                        <th style={{ minWidth: '180px' }}>Specs</th>
-                        <th style={{ minWidth: '120px' }}>Total Paid</th>
-                        <th style={{ minWidth: '115px' }}>Completed Date</th>
+                        <th>Order #</th>
+                        <th>Pattern Name</th>
+                        <th>Specs</th>
+                        <th>Total Paid</th>
+                        <th>Completed</th>
                         <th>Status</th>
-                        <th style={{ minWidth: '270px' }}>Actions</th>
+                        <th>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -813,13 +813,13 @@ export default function CustomerPortal({
                         const doneDate = ord.jobs?.[0]?.completed_at || ord.deliveries?.[0]?.delivered_date || ord.created_at;
                         return (
                           <tr key={ord.id}>
-                            <td className="fw-bold text-kpc-slate font-mono">{ord.order_number}</td>
+                            <td className="fw-bold text-kpc-slate font-mono text-nowrap">{ord.order_number}</td>
                             <td className="fw-semibold text-kpc-slate">{patternTitle}</td>
                             <td className="text-muted">
                               {materialSpec} &bull; Qty {ord.items?.[0]?.quantity || 1}
                             </td>
-                            <td className="fw-bold font-mono text-kpc-slate">{formatINR(ord.total_amount_inr)}</td>
-                            <td className="font-mono">{formatShortDate(doneDate)}</td>
+                            <td className="fw-bold font-mono text-kpc-slate text-nowrap">{formatINR(ord.total_amount_inr)}</td>
+                            <td className="font-mono text-nowrap">{formatShortDate(doneDate)}</td>
                             <td>
                               <span className="badge bg-success font-mono">COMPLETED</span>
                             </td>
@@ -828,23 +828,23 @@ export default function CustomerPortal({
                                 {matchingInv && (
                                   <button
                                     type="button"
-                                    className="btn btn-sm btn-outline-kpc-slate py-0 px-2"
+                                    className="btn btn-sm btn-outline-kpc-slate py-0 px-2 text-nowrap"
                                     onClick={() => setSelectedInvoice(matchingInv)}
                                   >
-                                    <i className="bi bi-printer me-1"></i>Download GST Bill
+                                    <i className="bi bi-printer me-1"></i>GST Bill
                                   </button>
                                 )}
                                 <button
                                   type="button"
-                                  className="btn btn-sm btn-kpc-amber py-0 px-2"
+                                  className="btn btn-sm btn-kpc-amber py-0 px-2 text-nowrap"
                                   onClick={() => setTab('support')}
                                 >
-                                  <i className="bi bi-star-fill me-1"></i>Write Review
+                                  <i className="bi bi-star-fill me-1"></i>Review
                                 </button>
                                 {ord.rfq_id && (
                                   <button
                                     type="button"
-                                    className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2"
+                                    className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2 text-nowrap"
                                     onClick={() => handleRepeatOrder(ord.rfq_id)}
                                   >
                                     <i className="bi bi-arrow-repeat me-1"></i>Repeat Order
@@ -1127,6 +1127,11 @@ export default function CustomerPortal({
           <div>
             <div className="kpc-card p-3 p-md-4">
               <h6 className="fw-bold text-kpc-slate border-bottom pb-2">My Submitted RFQs ({rfqs.length})</h6>
+              {rfqs.length === 0 ? (
+                <div className="p-4 text-center text-muted small bg-light border rounded mt-2">
+                  No pattern inquiries submitted yet. Submit this CAD inquiry form or select a pattern from the catalogue.
+                </div>
+              ) : (
               <div className="table-responsive">
                 <table className="table table-sm table-hover align-middle small">
                   <thead className="table-light">
@@ -1207,16 +1212,125 @@ export default function CustomerPortal({
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Quotations with Negotiation / Revision Loop */}
+      {/* My Submitted Pattern Inquiries & Official Quotations */}
       {tab === 'quotes' && (
-        <div className="d-grid gap-3">
+        <div className="d-grid gap-4">
+          <div className="kpc-card p-3 p-md-4">
+            <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+              <h6 className="fw-bold text-kpc-slate mb-0">
+                <i className="bi bi-send-check text-kpc-cobalt me-2"></i>
+                My Submitted Pattern Inquiries ({rfqs.length})
+              </h6>
+              <button
+                type="button"
+                className="btn btn-sm btn-kpc-amber fw-semibold"
+                onClick={() => setTab('rfq')}
+              >
+                <i className="bi bi-plus-circle me-1"></i>New Custom CAD Inquiry
+              </button>
+            </div>
+            {rfqs.length === 0 ? (
+              <div className="p-4 text-center text-muted small bg-light border rounded">
+                No pattern inquiries submitted yet. Browse the Pattern Catalogue or submit a Custom CAD Inquiry to request a quote.
+              </div>
+            ) : (
+              <div className="table-responsive">
+                <table className="table table-sm table-hover align-middle small mb-0">
+                  <thead className="table-light">
+                    <tr>
+                      <th>Inquiry #</th>
+                      <th>Pattern &amp; Material</th>
+                      <th>Size / Qty</th>
+                      <th>CAD / Drawing</th>
+                      <th>Status &amp; Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rfqs.map((r) => (
+                      <tr key={r.id}>
+                        <td className="fw-bold text-kpc-slate font-mono text-nowrap">{r.rfq_number}</td>
+                        <td>
+                          <div className="fw-semibold">{r.title}</div>
+                          <div className="text-muted">
+                            {r.material_preference} &bull; {r.pattern_type}
+                          </div>
+                        </td>
+                        <td className="font-mono text-nowrap">
+                          {r.length_mm}x{r.width_mm}x{r.height_mm} mm &bull; Qty {r.quantity}
+                        </td>
+                        <td>
+                          {r.documents.length > 0 &&
+                            r.documents.map((d) => (
+                              <button
+                                key={d.id}
+                                type="button"
+                                className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2 me-1 mb-1 font-mono text-nowrap"
+                                onClick={() => setPreviewDoc({ doc: d, title: r.title })}
+                              >
+                                <i className="bi bi-eye me-1"></i>{d.file_name}
+                              </button>
+                            ))}
+                          {r.external_cad_url && (
+                            <a
+                              href={r.external_cad_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="btn btn-sm btn-outline-primary py-0 px-2 me-1 mb-1 font-mono text-nowrap"
+                            >
+                              <i className="bi bi-cloud-arrow-down me-1"></i>Cloud CAD
+                            </a>
+                          )}
+                          {r.documents.length === 0 && !r.external_cad_url && <span className="text-muted">Standard Spec</span>}
+                        </td>
+                        <td>
+                          <div className="d-flex align-items-center gap-1 flex-wrap">
+                            <span className="badge bg-kpc-slate font-mono">{r.status}</span>
+                            {r.order_type && (
+                              <span className="badge bg-light text-dark border font-mono">
+                                {r.order_type === 'STANDARD' ? 'Standard' : 'Custom CAD'}
+                              </span>
+                            )}
+                            {!['ACCEPTED', 'IN_PRODUCTION', 'CANCELLED', 'CLOSED', 'CONVERTED_TO_ORDER'].includes(r.status) && (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-danger py-0 px-2 text-nowrap"
+                                onClick={() => handleCancelRfq(r.id)}
+                              >
+                                Cancel
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2 text-nowrap"
+                              onClick={() => handleRepeatOrder(r.id)}
+                            >
+                              <i className="bi bi-arrow-repeat me-1"></i>Repeat
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="d-grid gap-3">
+            <h6 className="fw-bold text-kpc-slate mb-0">
+              <i className="bi bi-file-earmark-check text-kpc-amber me-2"></i>
+              Official Quotations Received ({quotes.length})
+            </h6>
           {quotes.length === 0 ? (
-            <div className="kpc-card p-4 text-center text-muted">No quotations received yet.</div>
+            <div className="kpc-card p-4 text-center text-muted small">
+              No official quotations issued yet. Once Kaushik Mistry reviews your inquiry above, your GST Quotation will appear here.
+            </div>
           ) : (
             quotes.map((q) => (
               <div key={q.id} className="kpc-card p-3">
@@ -1319,6 +1433,7 @@ export default function CustomerPortal({
               </div>
             ))
           )}
+          </div>
         </div>
       )}
 
@@ -1326,6 +1441,11 @@ export default function CustomerPortal({
       {tab === 'invoices' && (
         <div className="kpc-card p-3">
           <h6 className="fw-bold text-kpc-slate border-bottom pb-2">GST Tax Invoices &amp; Payments</h6>
+          {invoices.length === 0 ? (
+            <div className="p-4 text-center text-muted small bg-light border rounded mt-2">
+              No GST Tax Invoices issued yet. Accepting a quotation generates your official HSN 8480 GST Invoice automatically.
+            </div>
+          ) : (
           <div className="table-responsive">
             <table className="table table-sm table-hover align-middle small">
               <thead className="table-light">
@@ -1365,6 +1485,7 @@ export default function CustomerPortal({
               </tbody>
             </table>
           </div>
+          )}
         </div>
       )}
 
@@ -1560,6 +1681,11 @@ export default function CustomerPortal({
 
             <div className="kpc-card p-3">
               <h6 className="fw-bold text-kpc-slate">My Tickets &amp; Inquiries</h6>
+              {complaints.length === 0 && inquiries.length === 0 && (
+                <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
+                  No support tickets or general inquiries raised yet.
+                </div>
+              )}
               {complaints.map((c) => (
                 <div key={c.id} className="border-bottom py-1 small">
                   <strong>{c.subject}</strong> <span className="badge bg-kpc-cobalt font-mono">{c.status}</span>

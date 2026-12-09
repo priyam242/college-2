@@ -10,7 +10,6 @@ import { apiBootstrapOnce, apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { compressImageFile, compressImageFiles } from '../utils/imageCompressor';
 import { validateEmailFormat, validateIndianPhone } from '../utils/validators';
-import ProductionTracker from './ProductionTracker';
 import InvoiceModal from './InvoiceModal';
 import ChallanModal from './ChallanModal';
 import CADPreviewModal from './CADPreviewModal';
@@ -55,6 +54,95 @@ function inferMaterialProfile(materialName) {
 function parseShrinkPct(val) {
   const m = String(val || '1.0').match(/([0-9]+(?:\.[0-9]+)?)/);
   return m ? parseFloat(m[1]) : 1.0;
+}
+
+function formatAdminShortDate(val) {
+  if (!val) return '—';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return String(val).slice(0, 10);
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function AdminSimpleOrderTracker({ order }) {
+  if (!order) return null;
+  const job = order.jobs?.[0] || null;
+  const jobSimple = job?.simple_status || (job?.status === 'COMPLETED' ? 'COMPLETED' : null);
+  const isDelivered = ['DELIVERED_ACCEPTED', 'ORDER_COMPLETED'].includes(order.status);
+  const isDispatched = order.status === 'SHIPPED_IN_TRANSIT';
+  const isWorkDone = jobSimple === 'COMPLETED' || order.status === 'READY_FOR_DISPATCH';
+  const isCancelled = order.status === 'CANCELLED';
+
+  const activeStep = isCancelled
+    ? 1
+    : isDelivered || isDispatched
+    ? 4
+    : isWorkDone
+    ? 3
+    : job?.assigned_employee_id
+    ? 2
+    : 1;
+
+  const steps = [
+    { num: 1, label: '1. Order Confirmed' },
+    { num: 2, label: '2. Pending with Craftsman' },
+    { num: 3, label: '3. Work Completed (Ready)' },
+    { num: 4, label: '4. Dispatched / Delivered' },
+  ];
+
+  const patternLabel = order.items?.[0]?.item_name || job?.title || order.order_number;
+
+  return (
+    <div className="p-3 border rounded bg-light">
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <div>
+          <div className="fw-bold text-kpc-slate">{patternLabel}</div>
+          <div className="small text-muted">
+            {job?.assigned_employee_id
+              ? `Craftsman: ${job.assigned_employee_name} • ${job.workstation || 'Workshop Floor'}`
+              : 'Waiting for Craftsman Assignment'}
+            {job?.job_code ? ` • ${job.job_code}` : ''}
+          </div>
+        </div>
+        <div className="text-end">
+          <div className="fw-bold font-mono text-kpc-slate small">{formatINR(order.total_amount_inr)}</div>
+          <div className="font-mono text-muted" style={{ fontSize: '0.72rem' }}>
+            Target: {order.expected_delivery_date || 'N/A'}
+          </div>
+        </div>
+      </div>
+
+      <div className="row g-2">
+        {steps.map((st) => {
+          const isDone = activeStep > st.num || (st.num === 4 && (isDelivered || isDispatched));
+          const isCurrent = activeStep === st.num && !isDone && !isCancelled;
+          return (
+            <div key={st.num} className="col-6 col-md-3">
+              <div
+                className={`p-2 rounded border h-100 small d-flex align-items-center gap-2 ${
+                  isDone
+                    ? 'bg-success bg-opacity-10 border-success text-success fw-semibold'
+                    : isCurrent
+                    ? 'bg-warning bg-opacity-25 border-warning text-dark fw-bold'
+                    : 'bg-white text-muted'
+                }`}
+              >
+                <i
+                  className={`bi ${
+                    isDone
+                      ? 'bi-check-circle-fill text-success'
+                      : isCurrent
+                      ? 'bi-hourglass-split text-dark'
+                      : 'bi-circle text-muted'
+                  }`}
+                ></i>
+                <span>{st.label}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 export default function AdminPortal({
@@ -187,6 +275,33 @@ export default function AdminPortal({
     dispatch_date: '',
     receiver_name: '',
     dispatch_notes: '',
+  });
+  const [directOrderModalOpen, setDirectOrderModalOpen] = useState(false);
+  const [savingDirectOrder, setSavingDirectOrder] = useState(false);
+  const [directOrderForm, setDirectOrderForm] = useState({
+    buyer_name: '',
+    buyer_phone: '',
+    buyer_email: '',
+    company_name: '',
+    buyer_gstin: '',
+    place_of_supply_code: '24',
+    place_of_supply_state: 'Gujarat',
+    shipping_address: '',
+    product_id: '',
+    pattern_title: '',
+    material: 'Seasoned Burma Teak',
+    dimensions_mm: '',
+    quantity: 1,
+    taxable_amount_inr: '',
+    advance_amount_inr: '',
+    advance_mode: 'Cash / Direct',
+    advance_utr_ref: '',
+    expected_delivery_date: '',
+    assigned_employee_id: '',
+    workstation: 'Workshop Floor',
+    priority: 'HIGH',
+    instructions: '',
+    notes: '',
   });
   const [previewDoc, setPreviewDoc] = useState(null);
 
@@ -570,6 +685,89 @@ export default function AdminPortal({
       await loadAll();
     } catch (err) {
       setFeedback(`Reopen Error: ${err.message}`);
+    }
+  };
+
+  const openDirectOrderModal = () => {
+    const defaultDate = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+    setDirectOrderForm({
+      buyer_name: '',
+      buyer_phone: '',
+      buyer_email: '',
+      company_name: '',
+      buyer_gstin: '',
+      place_of_supply_code: '24',
+      place_of_supply_state: 'Gujarat',
+      shipping_address: '',
+      product_id: '',
+      pattern_title: '',
+      material: 'Seasoned Burma Teak',
+      dimensions_mm: '',
+      quantity: 1,
+      taxable_amount_inr: '',
+      advance_amount_inr: '',
+      advance_mode: 'Cash / Direct',
+      advance_utr_ref: '',
+      expected_delivery_date: defaultDate,
+      assigned_employee_id: employees[0]?.id ? String(employees[0].id) : '',
+      workstation: 'Workshop Floor',
+      priority: 'HIGH',
+      instructions: '',
+      notes: '',
+    });
+    setDirectOrderModalOpen(true);
+  };
+
+  const handleCreateDirectOrder = async (e) => {
+    e.preventDefault();
+    if (!isValidGSTIN(directOrderForm.buyer_gstin)) {
+      setFeedback('Direct Order Error: Invalid Buyer GSTIN format (Expected 15-char Indian GSTIN).');
+      return;
+    }
+    const phoneErr = validateIndianPhone(directOrderForm.buyer_phone, false);
+    if (phoneErr) {
+      setFeedback(`Direct Order Error: ${phoneErr}`);
+      return;
+    }
+    setSavingDirectOrder(true);
+    try {
+      const payload = {
+        buyer_name: directOrderForm.buyer_name.trim(),
+        buyer_phone: directOrderForm.buyer_phone.trim() || null,
+        buyer_email: directOrderForm.buyer_email.trim() || null,
+        company_name: directOrderForm.company_name.trim() || null,
+        buyer_gstin: directOrderForm.buyer_gstin.trim() || null,
+        place_of_supply_code: directOrderForm.place_of_supply_code,
+        place_of_supply_state: directOrderForm.place_of_supply_state,
+        shipping_address: directOrderForm.shipping_address.trim() || null,
+        product_id: directOrderForm.product_id ? Number(directOrderForm.product_id) : null,
+        pattern_title: directOrderForm.pattern_title.trim(),
+        material: directOrderForm.material.trim() || 'Seasoned Burma Teak',
+        dimensions_mm: directOrderForm.dimensions_mm.trim() || null,
+        quantity: Number(directOrderForm.quantity || 1),
+        taxable_amount_inr: Number(directOrderForm.taxable_amount_inr),
+        advance_amount_inr: directOrderForm.advance_amount_inr ? Number(directOrderForm.advance_amount_inr) : null,
+        advance_mode: directOrderForm.advance_mode || 'Cash / Direct',
+        advance_utr_ref: directOrderForm.advance_utr_ref.trim() || null,
+        expected_delivery_date: directOrderForm.expected_delivery_date || null,
+        assigned_employee_id: directOrderForm.assigned_employee_id ? Number(directOrderForm.assigned_employee_id) : null,
+        workstation: directOrderForm.workstation.trim() || 'Workshop Floor',
+        priority: directOrderForm.priority || 'HIGH',
+        instructions: directOrderForm.instructions.trim() || null,
+        notes: directOrderForm.notes.trim() || null,
+      };
+      const created = await apiFetch('/api/orders/admin-direct', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      realtimeBus.publishLocal('ORDER_DIRECT_CREATED', created);
+      setDirectOrderModalOpen(false);
+      setFeedback(`Direct Factory Order ${created.order_number} & Job ${created.job_code} created cleanly!`);
+      await loadAll(true);
+    } catch (err) {
+      setFeedback(`Direct Order Error: ${err.message}`);
+    } finally {
+      setSavingDirectOrder(false);
     }
   };
 
@@ -1228,7 +1426,13 @@ export default function AdminPortal({
       )}
 
       {/* 1. KPI Dashboard */}
-      {tab === 'dashboard' && kpis && (
+      {tab === 'dashboard' && (
+        !kpis ? (
+          <div className="kpc-card p-5 text-center text-muted small">
+            <i className="bi bi-speedometer2 fs-3 d-block mb-2 text-kpc-cobalt"></i>
+            Loading executive plant KPIs &amp; active shop-floor summary...
+          </div>
+        ) : (
         <div>
           <div className="row g-3 mb-4">
             <div className="col-md-3">
@@ -1279,21 +1483,38 @@ export default function AdminPortal({
             </div>
           )}
 
-          <div className="kpc-card p-3">
-            <h6 className="fw-bold text-kpc-slate border-bottom pb-2">Live Production Floor Overview</h6>
+          <div className="kpc-card p-3 p-md-4">
+            <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+              <h6 className="fw-bold text-kpc-slate mb-0">Live Production Floor Overview</h6>
+              <div className="d-flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-kpc-amber fw-semibold"
+                  onClick={openDirectOrderModal}
+                >
+                  <i className="bi bi-plus-circle me-1"></i>Create Direct Factory Order
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-kpc-slate"
+                  onClick={() => handleSelectTab('production')}
+                >
+                  Manage Orders &amp; Jobs ({orders.length})
+                </button>
+              </div>
+            </div>
             <div className="d-grid gap-3">
               {orders.length === 0 ? (
-                <div className="p-4 text-center text-muted small">
-                  No production orders active yet. New RFQs &amp; customer quotations will appear here automatically.
+                <div className="p-4 text-center text-muted small bg-light border rounded">
+                  No production orders active yet. Accept a customer RFQ or click <strong>Create Direct Factory Order</strong> above to start shop-floor tracking.
                 </div>
               ) : (
-                orders.map((ord) =>
-                  ord.jobs.map((job) => <ProductionTracker key={job.id} job={job} />)
-                )
+                orders.slice(0, 6).map((ord) => <AdminSimpleOrderTracker key={ord.id} order={ord} />)
               )}
             </div>
           </div>
         </div>
+        )
       )}
 
       {/* 2. Customer RFQs & Itemised Engineering Quotations */}
@@ -1443,10 +1664,65 @@ export default function AdminPortal({
         </div>
       )}
 
-      {/* 3. Production & Job Assignment */}
-      {tab === 'production' && (
-        <div className="d-grid gap-3">
-          {orders.map((ord) => (
+      {/* 3. Active & Pending Factory Orders + Completed History Ledger */}
+      {tab === 'production' && (() => {
+        const activeOrders = orders.filter(
+          (o) => !['DELIVERED_ACCEPTED', 'ORDER_COMPLETED', 'CANCELLED'].includes(o.status)
+        );
+        const completedOrders = orders.filter((o) =>
+          ['DELIVERED_ACCEPTED', 'ORDER_COMPLETED'].includes(o.status)
+        );
+        const cancelledOrders = orders.filter((o) => o.status === 'CANCELLED');
+
+        return (
+        <div className="d-grid gap-4">
+          {/* Top Section: Active & Pending Factory Orders */}
+          <div className="d-grid gap-3">
+            <div className="kpc-card p-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <div>
+                <h5 className="fw-bold text-kpc-slate mb-0">
+                  <i className="bi bi-hourglass-split text-kpc-amber me-2"></i>
+                  Active &amp; Pending Factory Orders ({activeOrders.length})
+                </h5>
+                <div className="small text-muted">
+                  Assign workshop craftsmen, track fabrication from Pending to Completed, print Job Cards &amp; dispatch Challans.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-kpc-amber fw-semibold text-nowrap"
+                onClick={openDirectOrderModal}
+              >
+                <i className="bi bi-plus-circle me-1"></i>+ Create Direct Factory Order
+              </button>
+            </div>
+
+            {activeOrders.length === 0 ? (
+              <div className="kpc-card p-4 p-md-5 text-center">
+                <i className="bi bi-gear-wide-connected fs-2 text-kpc-cobalt d-block mb-2"></i>
+                <h6 className="fw-bold text-kpc-slate mb-1">No Active Factory Orders Right Now</h6>
+                <p className="text-muted small mb-3">
+                  Orders appear here automatically when a buyer accepts a GST Quotation, or you can create a direct walk-in / telephone factory order right away.
+                </p>
+                <div className="d-flex flex-wrap justify-content-center gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-kpc-amber fw-semibold"
+                    onClick={openDirectOrderModal}
+                  >
+                    <i className="bi bi-plus-circle me-1"></i>+ Create Direct Factory Order
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-kpc-slate"
+                    onClick={() => handleSelectTab('rfqs')}
+                  >
+                    Review Customer RFQs ({rfqs.length})
+                  </button>
+                </div>
+              </div>
+            ) : (
+              activeOrders.map((ord) => (
             <div key={ord.id} className="kpc-card p-3">
               <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
                 <div>
@@ -1456,8 +1732,6 @@ export default function AdminPortal({
                     <span className="badge bg-secondary ms-2">Pending Assignment</span>
                   ) : ord.status === 'SHIPPED_IN_TRANSIT' ? (
                     <span className="badge bg-info text-dark ms-2">Dispatched</span>
-                  ) : ['DELIVERED_ACCEPTED', 'ORDER_COMPLETED'].includes(ord.status) ? (
-                    <span className="badge bg-success ms-2">Completed &amp; Delivered</span>
                   ) : ord.jobs[0]?.simple_status === 'COMPLETED' ? (
                     <span className="badge bg-success ms-2">
                       Completed by {ord.jobs[0].assigned_employee_name}
@@ -1477,37 +1751,33 @@ export default function AdminPortal({
                   {ord.notes && <div className="small text-muted mt-1">{ord.notes}</div>}
                 </div>
                 <div className="d-flex flex-wrap gap-2">
-                  {ord.status !== 'CANCELLED' && (
-                    <>
-                      <button
-                        className="btn btn-sm btn-kpc-slate"
-                        onClick={() => setAssignModalOrder(ord)}
-                      >
-                        <i className="bi bi-person-gear me-1"></i>Assign / Reassign Job
-                      </button>
-                      <button
-                        className="btn btn-sm btn-outline-kpc-cobalt"
-                        onClick={() => openDispatchModal(ord)}
-                      >
-                        <i className="bi bi-truck me-1"></i>Dispatch &amp; LR Bilty
-                      </button>
-                      {ord.deliveries && ord.deliveries.length > 0 && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-outline-dark"
-                          onClick={() => setSelectedChallanOrder(ord)}
-                        >
-                          <i className="bi bi-printer me-1"></i>Delivery Challan
-                        </button>
-                      )}
-                      <button
-                        className="btn btn-sm btn-outline-danger"
-                        onClick={() => handleAdminCancelOrder(ord.id)}
-                      >
-                        Cancel Order
-                      </button>
-                    </>
+                  <button
+                    className="btn btn-sm btn-kpc-slate"
+                    onClick={() => setAssignModalOrder(ord)}
+                  >
+                    <i className="bi bi-person-gear me-1"></i>Assign / Reassign Job
+                  </button>
+                  <button
+                    className="btn btn-sm btn-outline-kpc-cobalt"
+                    onClick={() => openDispatchModal(ord)}
+                  >
+                    <i className="bi bi-truck me-1"></i>Dispatch &amp; LR Bilty
+                  </button>
+                  {ord.deliveries && ord.deliveries.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-dark"
+                      onClick={() => setSelectedChallanOrder(ord)}
+                    >
+                      <i className="bi bi-printer me-1"></i>Delivery Challan
+                    </button>
                   )}
+                  <button
+                    className="btn btn-sm btn-outline-danger"
+                    onClick={() => handleAdminCancelOrder(ord.id)}
+                  >
+                    Cancel Order
+                  </button>
                 </div>
               </div>
 
@@ -1523,9 +1793,11 @@ export default function AdminPortal({
                 </div>
               )}
 
+              <AdminSimpleOrderTracker order={ord} />
+
               {ord.jobs.map((job) => (
-                <div key={job.id} className="mb-2">
-                  <div className="d-flex flex-wrap justify-content-end gap-2 mb-1">
+                <div key={job.id} className="mt-2">
+                  <div className="d-flex flex-wrap justify-content-end gap-2">
                     {job.simple_status === 'COMPLETED' && (
                       <button
                         type="button"
@@ -1543,7 +1815,6 @@ export default function AdminPortal({
                       <i className="bi bi-printer me-1"></i>Print Shop-Floor Job Card ({job.job_code})
                     </button>
                   </div>
-                  <ProductionTracker job={job} />
                   {job.issues && job.issues.length > 0 && (
                     <div className="mt-2 p-2 border rounded bg-light small">
                       <strong className="text-danger">Shop-Floor Issues:</strong>
@@ -1568,9 +1839,117 @@ export default function AdminPortal({
                 </div>
               ))}
             </div>
-          ))}
+              ))
+            )}
+          </div>
+
+          {/* Bottom Section: Completed & Delivered Orders History */}
+          <div className="kpc-card p-3 p-md-4">
+            <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+              <h5 className="fw-bold text-kpc-slate mb-0">
+                <i className="bi bi-check2-circle text-success me-2"></i>
+                Completed &amp; Delivered Orders History ({completedOrders.length})
+              </h5>
+              <span className="small text-muted">Permanent GST billing, dispatch &amp; job card ledger</span>
+            </div>
+
+            {completedOrders.length === 0 ? (
+              <div className="p-4 text-center text-muted small bg-light border rounded">
+                No completed &amp; delivered orders yet. Dispatched and buyer-accepted pattern orders are stored permanently here.
+              </div>
+            ) : (
+              <div className="table-responsive">
+                <table className="table table-sm table-hover align-middle small mb-0">
+                  <thead className="table-light">
+                    <tr>
+                      <th>Order #</th>
+                      <th>Buyer / Company</th>
+                      <th>Pattern &amp; Material</th>
+                      <th>Craftsman</th>
+                      <th>Total Incl. GST</th>
+                      <th>Payment Status</th>
+                      <th>Completed Date</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {completedOrders.map((ord) => {
+                      const job = ord.jobs?.[0] || null;
+                      const matchingInv = invoices.find((inv) => inv.order_id === ord.id);
+                      const patternTitle = ord.items?.[0]?.item_name || job?.title || ord.order_number;
+                      const materialSpec = ord.items?.[0]?.material || job?.material_preference || 'Custom Tooling';
+                      const doneDate = job?.completed_at || ord.deliveries?.[0]?.delivered_date || ord.created_at;
+                      return (
+                        <tr key={ord.id}>
+                          <td className="fw-bold font-mono text-kpc-slate text-nowrap">{ord.order_number}</td>
+                          <td className="fw-semibold">{ord.customer_company}</td>
+                          <td>
+                            <div className="fw-semibold text-kpc-slate">{patternTitle}</div>
+                            <div className="text-muted">{materialSpec}</div>
+                          </td>
+                          <td>{job?.assigned_employee_name || 'Workshop Team'}</td>
+                          <td className="fw-bold font-mono text-nowrap">{formatINR(ord.total_amount_inr)}</td>
+                          <td>
+                            <span className={`badge font-mono ${ord.payment_status === 'PAID' ? 'bg-success' : 'bg-warning text-dark'}`}>
+                              {ord.payment_status}
+                            </span>
+                          </td>
+                          <td className="font-mono text-nowrap">{formatAdminShortDate(doneDate)}</td>
+                          <td>
+                            <div className="d-flex flex-wrap gap-1">
+                              {matchingInv && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-kpc-slate py-0 px-2 text-nowrap"
+                                  onClick={() => setSelectedInvoice(matchingInv)}
+                                >
+                                  <i className="bi bi-printer me-1"></i>A4 GST Invoice
+                                </button>
+                              )}
+                              {ord.deliveries && ord.deliveries.length > 0 && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-dark py-0 px-2 text-nowrap"
+                                  onClick={() => setSelectedChallanOrder(ord)}
+                                >
+                                  <i className="bi bi-truck me-1"></i>Delivery Challan
+                                </button>
+                              )}
+                              {job && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2 text-nowrap"
+                                  onClick={() => setJobCardModalJob(job)}
+                                >
+                                  <i className="bi bi-card-text me-1"></i>Job Card
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {cancelledOrders.length > 0 && (
+            <div className="kpc-card p-3">
+              <h6 className="fw-bold text-muted small mb-2">Cancelled Orders ({cancelledOrders.length})</h6>
+              <div className="d-flex flex-wrap gap-2 small">
+                {cancelledOrders.map((c) => (
+                  <span key={c.id} className="badge bg-light text-muted border font-mono">
+                    {c.order_number} &middot; {c.customer_company}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
-      )}
+        );
+      })()}
 
       {/* 4. Full Catalogue CRUD (Media Hub handles Logo, Banner, Photos & Gallery) */}
       {tab === 'catalogue' && (
@@ -2364,6 +2743,11 @@ export default function AdminPortal({
             <div className="col-lg-7">
               <div className="kpc-card p-3">
                 <h6 className="fw-bold text-kpc-slate">Purchase Orders &amp; Supplier Invoices</h6>
+                {pos.length === 0 ? (
+                  <div className="text-muted small py-4 text-center bg-light border rounded mt-2">
+                    No purchase orders issued yet. Add a supplier and raw material first to issue POs.
+                  </div>
+                ) : (
                 <div className="table-responsive">
                 <table className="table table-sm small mb-0">
                   <thead className="table-light">
@@ -2396,6 +2780,7 @@ export default function AdminPortal({
                   </tbody>
                 </table>
                 </div>
+                )}
               </div>
             </div>
           </div>
@@ -2407,6 +2792,11 @@ export default function AdminPortal({
         <div className="d-grid gap-4">
           <div className="kpc-card p-3">
             <h6 className="fw-bold text-kpc-slate">Customer GST Invoices &amp; Payments</h6>
+            {invoices.length === 0 ? (
+              <div className="text-muted small py-4 text-center bg-light border rounded mt-2">
+                No GST Tax Invoices generated yet. Invoices are automatically issued on quotation acceptance or direct walk-in order creation.
+              </div>
+            ) : (
             <div className="table-responsive">
             <table className="table table-sm small mb-0">
               <thead className="table-light">
@@ -2448,13 +2838,19 @@ export default function AdminPortal({
               </tbody>
             </table>
             </div>
+            )}
           </div>
 
           <div className="row g-4">
             <div className="col-md-6">
-              <div className="kpc-card p-3">
+              <div className="kpc-card p-3 h-100">
                 <h6 className="fw-bold text-kpc-slate">Customer Inquiries</h6>
-                {inquiries.map((i) => (
+                {inquiries.length === 0 ? (
+                  <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
+                    No customer support inquiries received yet.
+                  </div>
+                ) : (
+                inquiries.map((i) => (
                   <div key={i.id} className="border-bottom py-2 small d-flex justify-content-between align-items-start">
                     <div>
                       <strong>{i.subject}</strong> — {i.name} ({i.email})
@@ -2467,20 +2863,27 @@ export default function AdminPortal({
                       </button>
                     )}
                   </div>
-                ))}
+                ))
+                )}
               </div>
             </div>
             <div className="col-md-6">
-              <div className="kpc-card p-3">
+              <div className="kpc-card p-3 h-100">
                 <h6 className="fw-bold text-kpc-slate">Recent Payments Ledger</h6>
-                {payments.map((p) => (
+                {payments.length === 0 ? (
+                  <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
+                    No advance or final payments recorded yet.
+                  </div>
+                ) : (
+                payments.map((p) => (
                   <div key={p.id} className="border-bottom py-2 small d-flex justify-content-between">
                     <div>
                       <strong className="font-mono">{p.payment_ref}</strong> ({p.order_number}) — {p.method}
                     </div>
                     <div className="fw-bold text-success font-mono">{formatINR(p.amount_inr)}</div>
                   </div>
-                ))}
+                ))
+                )}
                 {complaints.length > 0 && (
                   <div className="mt-3">
                     <h6 className="fw-bold text-kpc-slate">QA Complaints ({complaints.length})</h6>
@@ -2784,14 +3187,22 @@ export default function AdminPortal({
                     </tr>
                   </thead>
                   <tbody>
-                    {auditLogs.map((l) => (
-                      <tr key={l.id}>
-                        <td><span className="badge bg-kpc-slate font-mono">{l.action}</span></td>
-                        <td>{l.actor_email} ({l.actor_role})</td>
-                        <td className="font-mono">{l.entity_type} #{l.entity_id}</td>
-                        <td className="text-muted font-mono">{new Date(l.created_at).toLocaleString()}</td>
+                    {auditLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan="4" className="text-center text-muted py-4">
+                          No audit log events recorded yet.
+                        </td>
                       </tr>
-                    ))}
+                    ) : (
+                      auditLogs.map((l) => (
+                        <tr key={l.id}>
+                          <td><span className="badge bg-kpc-slate font-mono">{l.action}</span></td>
+                          <td>{l.actor_email} ({l.actor_role})</td>
+                          <td className="font-mono">{l.entity_type} #{l.entity_id}</td>
+                          <td className="text-muted font-mono">{new Date(l.created_at).toLocaleString()}</td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -3913,6 +4324,325 @@ export default function AdminPortal({
                 </button>
                 <button type="submit" className="btn btn-sm btn-kpc-cobalt fw-semibold">
                   <i className="bi bi-check2-circle me-1"></i>Generate Challan &amp; Mark Shipped
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Direct Walk-In / Phone Factory Order Modal */}
+      {directOrderModalOpen && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.75)', zIndex: 1080 }}>
+          <div className="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <form onSubmit={handleCreateDirectOrder} className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h5 className="modal-title fw-bold mb-0">
+                  <i className="bi bi-plus-circle text-kpc-amber me-2"></i>
+                  Create Direct Walk-In / Phone Factory Order
+                </h5>
+                <button
+                  type="button"
+                  className="btn-close btn-close-white"
+                  onClick={() => setDirectOrderModalOpen(false)}
+                ></button>
+              </div>
+              <div className="modal-body d-grid gap-3">
+                <div className="row g-2">
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold mb-1">Buyer / Foundry Name *</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="e.g. Patel Foundry Works"
+                      value={directOrderForm.buyer_name}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, buyer_name: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold mb-1">Contact Mobile (10 digits)</label>
+                    <input
+                      type="tel"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="9876543210"
+                      value={directOrderForm.buyer_phone}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, buyer_phone: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold mb-1">Company Name (Optional)</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="Same as buyer if blank"
+                      value={directOrderForm.company_name}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, company_name: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="row g-2">
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold mb-1">Buyer GSTIN (Optional)</label>
+                    <input
+                      type="text"
+                      className={`form-control form-control-sm font-mono ${
+                        directOrderForm.buyer_gstin && !isValidGSTIN(directOrderForm.buyer_gstin) ? 'is-invalid' : ''
+                      }`}
+                      placeholder="e.g. 24ABCDE1234F1Z5"
+                      value={directOrderForm.buyer_gstin}
+                      onChange={(e) => {
+                        const val = e.target.value.toUpperCase();
+                        const pos = resolvePlaceOfSupplyClient(
+                          val,
+                          directOrderForm.place_of_supply_code,
+                          directOrderForm.place_of_supply_state
+                        );
+                        setDirectOrderForm({
+                          ...directOrderForm,
+                          buyer_gstin: val,
+                          place_of_supply_code: pos.code,
+                          place_of_supply_state: pos.name,
+                        });
+                      }}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold mb-1">Place of Supply (State)</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={directOrderForm.place_of_supply_code}
+                      onChange={(e) => {
+                        const chosen = INDIAN_STATES.find((s) => s.code === e.target.value);
+                        setDirectOrderForm({
+                          ...directOrderForm,
+                          place_of_supply_code: e.target.value,
+                          place_of_supply_state: chosen?.name || 'Gujarat',
+                        });
+                      }}
+                    >
+                      {INDIAN_STATES.map((st) => (
+                        <option key={st.code} value={st.code}>
+                          {st.code} - {st.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold mb-1">Buyer Email (Optional)</label>
+                    <input
+                      type="email"
+                      className="form-control form-control-sm"
+                      placeholder="Link existing buyer account"
+                      value={directOrderForm.buyer_email}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, buyer_email: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="row g-2 border-top pt-2">
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold mb-1">Select Catalogue Pattern (Optional)</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={directOrderForm.product_id}
+                      onChange={(e) => {
+                        const prodId = e.target.value;
+                        const prod = products.find((p) => String(p.id) === prodId);
+                        setDirectOrderForm({
+                          ...directOrderForm,
+                          product_id: prodId,
+                          pattern_title: prod ? prod.name : directOrderForm.pattern_title,
+                          material: prod ? prod.material : directOrderForm.material,
+                          dimensions_mm: prod?.dimensions_mm || directOrderForm.dimensions_mm,
+                          taxable_amount_inr: prod?.base_price_inr ? String(prod.base_price_inr) : directOrderForm.taxable_amount_inr,
+                        });
+                      }}
+                    >
+                      <option value="">Custom / Off-Catalogue Pattern</option>
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.sku} — {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="col-md-5">
+                    <label className="form-label small fw-semibold mb-1">Pattern Title *</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="e.g. Cast Iron Pump Casing Split Pattern"
+                      value={directOrderForm.pattern_title}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, pattern_title: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label small fw-semibold mb-1">Material *</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={directOrderForm.material}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, material: e.target.value })}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="row g-2">
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold mb-1">Dimensions (L × W × H mm)</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="e.g. 540 x 380 x 260 mm"
+                      value={directOrderForm.dimensions_mm}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, dimensions_mm: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-2">
+                    <label className="form-label small fw-semibold mb-1">Qty *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      className="form-control form-control-sm font-mono"
+                      value={directOrderForm.quantity}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, quantity: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label small fw-semibold mb-1">Agreed Taxable Amount (₹) *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="45000"
+                      value={directOrderForm.taxable_amount_inr}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, taxable_amount_inr: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label small fw-semibold mb-1">Target Delivery Date</label>
+                    <input
+                      type="date"
+                      className="form-control form-control-sm font-mono"
+                      value={directOrderForm.expected_delivery_date}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, expected_delivery_date: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                {Number(directOrderForm.taxable_amount_inr || 0) > 0 && (() => {
+                  const gstPreview = computeGstSplit(
+                    Number(directOrderForm.taxable_amount_inr || 0),
+                    directOrderForm.place_of_supply_code
+                  );
+                  return (
+                    <div className="p-2 rounded border bg-light small font-mono d-flex flex-wrap justify-content-between align-items-center gap-2">
+                      <span>
+                        Taxable: <strong>{formatINR(gstPreview.subtotal_inr)}</strong> &bull;{' '}
+                        {gstPreview.tax_type === 'INTER_STATE_IGST'
+                          ? `IGST 18%: ${formatINR(gstPreview.igst_inr)}`
+                          : `CGST 9% (${formatINR(gstPreview.cgst_inr)}) + SGST 9% (${formatINR(gstPreview.sgst_inr)})`}
+                      </span>
+                      <span className="fw-bold text-kpc-slate">
+                        Grand Total (Incl. GST): {formatINR(gstPreview.total_inr)}
+                      </span>
+                    </div>
+                  );
+                })()}
+
+                <div className="row g-2 border-top pt-2">
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold mb-1">Advance Paid (₹ Optional)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="0"
+                      value={directOrderForm.advance_amount_inr}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, advance_amount_inr: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold mb-1">Advance Mode</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={directOrderForm.advance_mode}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, advance_mode: e.target.value })}
+                    >
+                      <option value="Cash / Direct">Cash / Direct</option>
+                      <option value="UPI / QR">UPI / QR</option>
+                      <option value="NEFT / RTGS">NEFT / RTGS</option>
+                      <option value="Cheque">Cheque</option>
+                    </select>
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold mb-1">Ref / UTR No. (Optional)</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="UTR / Receipt #"
+                      value={directOrderForm.advance_utr_ref}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, advance_utr_ref: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="row g-2 border-top pt-2">
+                  <div className="col-md-6">
+                    <label className="form-label small fw-semibold mb-1">Direct Assign to Workshop Staff (Optional)</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={directOrderForm.assigned_employee_id}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, assigned_employee_id: e.target.value })}
+                    >
+                      <option value="">Leave Unassigned (Assign Later)</option>
+                      {employees.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.full_name} — {emp.department}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="col-md-6">
+                    <label className="form-label small fw-semibold mb-1">Delivery / Foundry Address</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="Optional dispatch address"
+                      value={directOrderForm.shipping_address}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, shipping_address: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-12">
+                    <label className="form-label small fw-semibold mb-1">Shop Fabrication Instructions for Craftsman</label>
+                    <textarea
+                      rows="2"
+                      className="form-control form-control-sm"
+                      placeholder="Shrinkage allowance, core print clearance, coating, inspection instructions..."
+                      value={directOrderForm.instructions}
+                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, instructions: e.target.value })}
+                    ></textarea>
+                  </div>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  onClick={() => setDirectOrderModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-sm btn-kpc-amber fw-semibold" disabled={savingDirectOrder}>
+                  <i className="bi bi-check2-circle me-1"></i>
+                  {savingDirectOrder ? 'Creating Order...' : 'Create Order, Job & GST Invoice'}
                 </button>
               </div>
             </form>

@@ -2492,6 +2492,96 @@ def test_dynamic_admin_master_control_and_user_privacy_lock(client):
     )
 
 
+def test_admin_direct_walkin_order_and_workflow(client: TestClient):
+    """Admin can create walk-in/phone factory orders directly with GST & direct employee assignment."""
+    admin_hdr = {"Authorization": f"Bearer {_login(client, 'admin@khodelpattern.com', 'Admin@123')}"}
+    emp_hdr = {"Authorization": f"Bearer {_login(client, 'employee@khodelpattern.com', 'Emp@123')}"}
+    cust_hdr = {"Authorization": f"Bearer {_login(client, 'customer@khodelpattern.com', 'Cust@123')}"}
+
+    # 1. Non-admin roles blocked (403)
+    for hdr in (cust_hdr, emp_hdr):
+        r_forbid = client.post(
+            "/api/orders/admin-direct",
+            headers=hdr,
+            json={"buyer_name": "Blocked Buyer", "pattern_title": "Test", "taxable_amount_inr": 10000},
+        )
+        assert r_forbid.status_code == 403
+
+    users = client.get("/api/admin/users", headers=admin_hdr).json()
+    emp_rec = next(u for u in users if u["email"] == "employee@khodelpattern.com")
+
+    # 2. Gujarat Intra-State direct walk-in order with advance & assigned craftsman
+    r_gj = client.post(
+        "/api/orders/admin-direct",
+        headers=admin_hdr,
+        json={
+            "buyer_name": "Patel Casting Walk-In",
+            "buyer_phone": "9825099887",
+            "company_name": "Patel Castings Odhav",
+            "place_of_supply_code": "24",
+            "place_of_supply_state": "Gujarat",
+            "pattern_title": "Heavy Gearbox Housing Pattern",
+            "material": "Seasoned Burma Teak",
+            "dimensions_mm": "620 x 440 x 280 mm",
+            "quantity": 1,
+            "taxable_amount_inr": 50000,
+            "advance_amount_inr": 20000,
+            "advance_mode": "UPI / QR",
+            "advance_utr_ref": "UPI-WLK-9911",
+            "assigned_employee_id": emp_rec["id"],
+            "instructions": "Allow 1.2% grey cast iron shrinkage.",
+        },
+    )
+    assert r_gj.status_code == 201, r_gj.text
+    ord_gj = r_gj.json()
+    assert ord_gj["tax_type"] == "INTRA_STATE_CGST_SGST"
+    assert ord_gj["cgst_inr"] == 4500.0
+    assert ord_gj["sgst_inr"] == 4500.0
+    assert ord_gj["igst_inr"] == 0.0
+    assert ord_gj["total_amount_inr"] == 59000.0
+    assert ord_gj["payment_status"] == "PARTIAL"
+    assert len(ord_gj["jobs"]) == 1
+    job_id = ord_gj["jobs"][0]["id"]
+    assert ord_gj["jobs"][0]["assigned_employee_id"] == emp_rec["id"]
+    assert ord_gj["jobs"][0]["simple_status"] == "NEW_INSTRUCTION"
+
+    # 3. Assigned employee starts and completes the direct walk-in job
+    r_emp_boot = client.get("/api/bootstrap/employee", headers=emp_hdr).json()
+    assert any(j["id"] == job_id for j in r_emp_boot["jobs"])
+
+    r_start = client.post(f"/api/orders/jobs/{job_id}/start", headers=emp_hdr)
+    assert r_start.status_code == 200, r_start.text
+    assert r_start.json()["simple_status"] == "PENDING"
+
+    r_comp = client.post(f"/api/orders/jobs/{job_id}/complete", headers=emp_hdr, data={"remarks": "Completed pattern & inspected."})
+    assert r_comp.status_code == 200, r_comp.text
+    assert r_comp.json()["simple_status"] == "COMPLETED"
+
+    # 4. Inter-State Maharashtra walk-in order (IGST 18%) without initial employee assignment
+    r_mh = client.post(
+        "/api/orders/admin-direct",
+        headers=admin_hdr,
+        json={
+            "buyer_name": "Kolhapur Foundry Client",
+            "buyer_gstin": "27AABCU9603R1ZM",
+            "pattern_title": "Valve Body Core Box",
+            "material": "CNC Aluminium 6061",
+            "quantity": 1,
+            "taxable_amount_inr": 40000,
+        },
+    )
+    assert r_mh.status_code == 201, r_mh.text
+    ord_mh = r_mh.json()
+    assert ord_mh["tax_type"] == "INTER_STATE_IGST"
+    assert ord_mh["place_of_supply_code"] == "27"
+    assert ord_mh["igst_inr"] == 7200.0
+    assert ord_mh["cgst_inr"] == 0.0
+    assert ord_mh["total_amount_inr"] == 47200.0
+    assert ord_mh["payment_status"] == "PENDING"
+    assert ord_mh["jobs"][0]["assigned_employee_id"] is None
+
+
+
 
 
 
