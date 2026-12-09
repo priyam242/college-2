@@ -106,9 +106,9 @@ def _create_resilient_engine():
                 "connect_args": pg_connect_args,
                 "poolclass": QueuePool,
                 "pool_size": 1,
-                "max_overflow": 2,
-                "pool_timeout": 10,
-                "pool_recycle": 180,
+                "max_overflow": 0 if IS_VERCEL else 2,
+                "pool_timeout": 12,
+                "pool_recycle": 120 if IS_VERCEL else 180,
                 "pool_pre_ping": True,
             }
             pg_engine = create_engine(db_url, **engine_kwargs)

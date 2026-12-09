@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
+import { compressImageFile } from '../utils/imageCompressor';
 import KPCLogo from './KPCLogo';
 
 const PORTFOLIO_CATEGORIES = ['Wooden Tooling', 'Metallic CNC', 'Core Boxes', 'Quality Inspection'];
@@ -80,6 +81,7 @@ export default function AdminMediaHub({
     }
     setBusyId(`create-${sectionKey}`);
     try {
+      const compressedFile = await compressImageFile(formState.file);
       const fd = new FormData();
       fd.append('section_key', sectionKey);
       fd.append('title', formState.title);
@@ -87,7 +89,7 @@ export default function AdminMediaHub({
       fd.append('category_tag', formState.category_tag || '');
       fd.append('display_order', String(formState.display_order || 1));
       fd.append('is_active', 'true');
-      fd.append('file', formState.file);
+      fd.append('file', compressedFile);
       await apiFetch('/api/media', { method: 'POST', body: fd });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { section_key: sectionKey });
       resetFn();
@@ -104,8 +106,9 @@ export default function AdminMediaHub({
     if (!file) return;
     setBusyId(`replace-${assetId}`);
     try {
+      const compressedFile = await compressImageFile(file);
       const fd = new FormData();
-      fd.append('file', file);
+      fd.append('file', compressedFile);
       await apiFetch(`/api/media/${assetId}`, { method: 'PUT', body: fd });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { media_id: assetId });
       onFeedback('Replaced media image live.');

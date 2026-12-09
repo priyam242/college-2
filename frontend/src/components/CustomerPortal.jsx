@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   INDIAN_STATES,
   PRE_MACHINING_STAGES,
@@ -8,8 +8,9 @@ import {
   isValidGSTIN,
   resolvePlaceOfSupplyClient,
 } from '../constants';
-import { apiFetch } from '../services/api';
+import { apiBootstrapOnce, apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
+import { validateCadFiles } from '../utils/imageCompressor';
 import ProductionTracker from './ProductionTracker';
 import InvoiceModal from './InvoiceModal';
 import CADPreviewModal from './CADPreviewModal';
@@ -23,6 +24,8 @@ export default function CustomerPortal({
   onClearPrefill,
   requestedTab,
   onTabChange,
+  onNotificationsSync,
+  onBadgeCountSync,
   sidebarCollapsed = false,
   mobileSidebarOpen = false,
   onCloseMobileSidebar,
@@ -60,6 +63,7 @@ export default function CustomerPortal({
   });
   const [feedback, setFeedback] = useState('');
   const [connError, setConnError] = useState(false);
+  const hasLoadedRef = useRef(false);
 
   const [rfqForm, setRfqForm] = useState({
     title: prefilledProduct ? `Custom ${prefilledProduct.name}` : '',
@@ -79,10 +83,12 @@ export default function CustomerPortal({
     quantity: 1,
     application_industry: 'Industrial Foundry Casting',
     target_delivery_date: '2026-12-30',
+    external_cad_url: '',
     notes: '',
     product_id: prefilledProduct?.id || '',
   });
   const [cadFiles, setCadFiles] = useState([]);
+  const [cadError, setCadError] = useState('');
 
   const [profileForm, setProfileForm] = useState({
     company_name: user.business_profile?.company_name || '',
@@ -122,18 +128,25 @@ export default function CustomerPortal({
     }
   }, [prefilledProduct]);
 
-  const loadAll = async () => {
+  const loadAll = async (force = false) => {
+    const fetchOnce = () => apiBootstrapOnce('/api/bootstrap/customer', force);
     try {
+      let boot;
+      try {
+        boot = await fetchOnce();
+      } catch {
+        await new Promise((r) => setTimeout(r, 350));
+        boot = await fetchOnce();
+      }
+      hasLoadedRef.current = true;
       setConnError(false);
-      const [rfqD, qD, ordD, invD, prodD, inqD, compD] = await Promise.all([
-        apiFetch('/api/rfqs'),
-        apiFetch('/api/quotations'),
-        apiFetch('/api/orders'),
-        apiFetch('/api/billing/invoices'),
-        apiFetch('/api/catalogue/products'),
-        apiFetch('/api/billing/inquiries'),
-        apiFetch('/api/billing/complaints'),
-      ]);
+      const rfqD = Array.isArray(boot?.rfqs) ? boot.rfqs : [];
+      const qD = Array.isArray(boot?.quotations) ? boot.quotations : [];
+      const ordD = Array.isArray(boot?.orders) ? boot.orders : [];
+      const invD = Array.isArray(boot?.invoices) ? boot.invoices : [];
+      const prodD = Array.isArray(boot?.products) ? boot.products : [];
+      const inqD = Array.isArray(boot?.inquiries) ? boot.inquiries : [];
+      const compD = Array.isArray(boot?.complaints) ? boot.complaints : [];
       setRfqs(rfqD);
       setQuotes(qD);
       setOrders(ordD);
@@ -141,11 +154,20 @@ export default function CustomerPortal({
       setProducts(prodD);
       setInquiries(inqD);
       setComplaints(compD);
+      if (Array.isArray(boot?.notifications)) {
+        onNotificationsSync?.(boot.notifications);
+      }
+      const openRfqs = rfqD.filter((r) => !['CANCELLED', 'CLOSED', 'ACCEPTED'].includes(r.status)).length;
+      const openQuotes = qD.filter((q) => q.status === 'SENT').length;
+      const openOrders = ordD.filter((o) => !['ORDER_COMPLETED', 'CANCELLED'].includes(o.status)).length;
+      onBadgeCountSync?.(openRfqs + openQuotes + openOrders);
       if (prodD.length > 0 && !reviewForm.product_id) {
         setReviewForm((r) => ({ ...r, product_id: prodD[0].id }));
       }
     } catch {
-      setConnError(true);
+      if (!hasLoadedRef.current) {
+        setConnError(true);
+      }
     }
   };
 
@@ -185,7 +207,8 @@ export default function CustomerPortal({
       realtimeBus.publishLocal('RFQ_SUBMITTED', created);
       setFeedback(`RFQ ${created.rfq_number} submitted with Foundry Engineering specs — Admin notified in real time!`);
       setCadFiles([]);
-      setRfqForm((p) => ({ ...p, title: '', notes: '' }));
+      setCadError('');
+      setRfqForm((p) => ({ ...p, title: '', external_cad_url: '', notes: '' }));
       if (onClearPrefill) onClearPrefill();
       await loadAll();
       setTab('rfq');
@@ -763,15 +786,37 @@ export default function CustomerPortal({
 
               <div className="mb-2">
                 <label className="form-label small fw-semibold">
-                  Upload CAD / Blueprint (.step, .stl, .dwg, .pdf, .png, .svg)
+                  Upload CAD / Blueprint (Max 10 MB/file: .step, .stl, .dwg, .pdf, .png, .svg)
                 </label>
                 <input
                   type="file"
                   multiple
                   accept=".step,.stp,.stl,.dwg,.dxf,.pdf,.png,.jpg,.jpeg,.svg"
                   className="form-control form-control-sm"
-                  onChange={(e) => setCadFiles(Array.from(e.target.files || []))}
+                  onChange={(e) => {
+                    try {
+                      setCadError('');
+                      setCadFiles(validateCadFiles(e.target.files));
+                    } catch (err) {
+                      setCadError(err.message);
+                      setCadFiles([]);
+                      e.target.value = '';
+                    }
+                  }}
                 />
+                {cadError && <div className="alert alert-danger py-1 px-2 mt-1 mb-0 small">{cadError}</div>}
+                <div className="mt-2">
+                  <label className="form-label small text-muted mb-1">
+                    Large 3D Assembly (&gt;10 MB)? Paste Google Drive / OneDrive / WeTransfer CAD Link
+                  </label>
+                  <input
+                    type="url"
+                    className="form-control form-control-sm"
+                    value={rfqForm.external_cad_url}
+                    onChange={(e) => setRfqForm({ ...rfqForm, external_cad_url: e.target.value })}
+                    placeholder="https://drive.google.com/..."
+                  />
+                </div>
               </div>
 
               <div className="mb-3">
@@ -819,17 +864,27 @@ export default function CustomerPortal({
                         </td>
                         <td className="font-mono">{r.length_mm}x{r.width_mm}x{r.height_mm} mm</td>
                         <td>
-                          {r.documents.length > 0
-                            ? r.documents.map((d) => (
-                                <button
-                                  key={d.id}
-                                  className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2 me-1 mb-1 font-mono"
-                                  onClick={() => setPreviewDoc({ doc: d, title: r.title })}
-                                >
-                                  <i className="bi bi-eye me-1"></i>{d.file_name}
-                                </button>
-                              ))
-                            : 'None'}
+                          {r.documents.length > 0 &&
+                            r.documents.map((d) => (
+                              <button
+                                key={d.id}
+                                className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2 me-1 mb-1 font-mono"
+                                onClick={() => setPreviewDoc({ doc: d, title: r.title })}
+                              >
+                                <i className="bi bi-eye me-1"></i>{d.file_name}
+                              </button>
+                            ))}
+                          {r.external_cad_url && (
+                            <a
+                              href={r.external_cad_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="btn btn-sm btn-outline-primary py-0 px-2 me-1 mb-1 font-mono"
+                            >
+                              <i className="bi bi-cloud-arrow-down me-1"></i>Cloud CAD
+                            </a>
+                          )}
+                          {r.documents.length === 0 && !r.external_cad_url && 'None'}
                         </td>
                         <td>
                           <div className="d-flex align-items-center gap-1 flex-wrap">

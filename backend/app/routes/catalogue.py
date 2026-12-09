@@ -493,6 +493,11 @@ async def upload_product_images(
         content = await upload.read()
         if not content:
             raise HTTPException(status_code=400, detail="Uploaded image file is empty")
+        if len(content) > 2 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Image '{upload.filename}' exceeds 2 MB limit. Please compress or pick an image under 2 MB.",
+            )
 
         set_primary = (make_primary and idx == 0) or (not has_existing and idx == 0)
         if set_primary:

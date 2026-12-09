@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   INDIAN_STATES,
   computeGstSplit,
@@ -6,8 +6,9 @@ import {
   isValidGSTIN,
   resolvePlaceOfSupplyClient,
 } from '../constants';
-import { apiFetch, getTabAuth } from '../services/api';
+import { apiBootstrapOnce, apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
+import { compressImageFile, compressImageFiles } from '../utils/imageCompressor';
 import ProductionTracker from './ProductionTracker';
 import InvoiceModal from './InvoiceModal';
 import CADPreviewModal from './CADPreviewModal';
@@ -65,6 +66,7 @@ export default function AdminPortal({
   refreshTrigger,
   requestedTab,
   onTabChange,
+  onNotificationsSync,
   sidebarCollapsed = false,
   mobileSidebarOpen = false,
   onCloseMobileSidebar,
@@ -116,6 +118,7 @@ export default function AdminPortal({
   const [resetPwdModalUser, setResetPwdModalUser] = useState(null);
   const [resetPwdValue, setResetPwdValue] = useState('');
   const [connError, setConnError] = useState(false);
+  const hasLoadedRef = useRef(false);
 
   const [newEmployee, setNewEmployee] = useState({
     full_name: '',
@@ -209,69 +212,46 @@ export default function AdminPortal({
     }
   }, [requestedTab]);
 
-  const loadAll = async () => {
+  const loadAll = async (force = false) => {
+    const fetchBootstrap = () => apiBootstrapOnce('/api/bootstrap/admin', force);
     try {
+      let boot;
+      try {
+        boot = await fetchBootstrap();
+      } catch {
+        await new Promise((r) => setTimeout(r, 350));
+        boot = await fetchBootstrap();
+      }
+      hasLoadedRef.current = true;
       setConnError(false);
-      const [
-        kpiD,
-        rfqD,
-        qD,
-        ordD,
-        empD,
-        usrD,
-        prodD,
-        catD,
-        matD,
-        supD,
-        poD,
-        invD,
-        payD,
-        inqD,
-        compD,
-        audD,
-        setD,
-        compInfo,
-        mediaD,
-      ] = await Promise.all([
-        apiFetch('/api/admin/kpis'),
-        apiFetch('/api/rfqs'),
-        apiFetch('/api/quotations'),
-        apiFetch('/api/orders'),
-        apiFetch('/api/admin/employees'),
-        apiFetch('/api/admin/users'),
-        apiFetch('/api/catalogue/products?include_hidden=true'),
-        apiFetch('/api/catalogue/categories?include_hidden=true'),
-        apiFetch('/api/inventory/materials'),
-        apiFetch('/api/inventory/suppliers'),
-        apiFetch('/api/inventory/purchase-orders'),
-        apiFetch('/api/billing/invoices'),
-        apiFetch('/api/billing/payments'),
-        apiFetch('/api/billing/inquiries'),
-        apiFetch('/api/billing/complaints'),
-        apiFetch('/api/admin/audit-logs'),
-        apiFetch('/api/admin/settings'),
-        apiFetch('/api/auth/company'),
-        apiFetch('/api/media?include_inactive=true'),
-      ]);
-      setKpis(kpiD);
-      setRfqs(rfqD);
-      setQuotes(qD);
-      setOrders(ordD);
+
+      const empD = Array.isArray(boot?.employees) ? boot.employees : [];
+      const catD = Array.isArray(boot?.categories) ? boot.categories : [];
+      const matD = Array.isArray(boot?.materials) ? boot.materials : [];
+      const supD = Array.isArray(boot?.suppliers) ? boot.suppliers : [];
+
+      setKpis(boot?.kpis || null);
+      setRfqs(Array.isArray(boot?.rfqs) ? boot.rfqs : []);
+      setQuotes(Array.isArray(boot?.quotations) ? boot.quotations : []);
+      setOrders(Array.isArray(boot?.orders) ? boot.orders : []);
       setEmployees(empD);
-      setUsersList(usrD);
-      setProducts(prodD);
+      setUsersList(Array.isArray(boot?.users) ? boot.users : []);
+      setProducts(Array.isArray(boot?.products) ? boot.products : []);
       setCategories(catD);
       setMaterials(matD);
       setSuppliers(supD);
-      setPos(poD);
-      setInvoices(invD);
-      setPayments(payD);
-      setInquiries(inqD);
-      setComplaints(compD);
-      setAuditLogs(audD);
-      setSysInfo(setD);
-      setCompanyInfo(compInfo);
-      setMediaAssets(Array.isArray(mediaD) ? mediaD : []);
+      setPos(Array.isArray(boot?.purchase_orders) ? boot.purchase_orders : []);
+      setInvoices(Array.isArray(boot?.invoices) ? boot.invoices : []);
+      setPayments(Array.isArray(boot?.payments) ? boot.payments : []);
+      setInquiries(Array.isArray(boot?.inquiries) ? boot.inquiries : []);
+      setComplaints(Array.isArray(boot?.complaints) ? boot.complaints : []);
+      setAuditLogs(Array.isArray(boot?.audit_logs) ? boot.audit_logs : []);
+      setSysInfo(boot?.settings || { settings: [], backups: [], database_backend: boot?.database_backend || '' });
+      setCompanyInfo(boot?.company || null);
+      setMediaAssets(Array.isArray(boot?.media_assets) ? boot.media_assets : []);
+      if (Array.isArray(boot?.notifications)) {
+        onNotificationsSync?.(boot.notifications);
+      }
 
       if (empD.length > 0 && !assignForm.assigned_employee_id) {
         setAssignForm((a) => ({ ...a, assigned_employee_id: empD[0].id }));
@@ -289,7 +269,9 @@ export default function AdminPortal({
         setNewPO((p) => ({ ...p, raw_material_id: matD[0].id, unit_price_inr: matD[0].unit_cost_inr }));
       }
     } catch {
-      setConnError(true);
+      if (!hasLoadedRef.current) {
+        setConnError(true);
+      }
     }
   };
 
@@ -622,15 +604,16 @@ export default function AdminPortal({
     if (!fileList || fileList.length === 0) return;
     setPhotoUploading(true);
     try {
+      const compressed = await compressImageFiles(fileList);
       const fd = new FormData();
       fd.append('make_primary', makePrimary ? 'true' : 'false');
-      Array.from(fileList).forEach((f) => fd.append('files', f));
+      compressed.forEach((f) => fd.append('files', f));
       await apiFetch(`/api/catalogue/products/${prodId}/images`, {
         method: 'POST',
         body: fd,
       });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: prodId });
-      setFeedback(`Uploaded ${fileList.length} product photo(s) to database!`);
+      setFeedback(`Uploaded ${compressed.length} compressed product photo(s) to database!`);
       await loadAll();
     } catch (err) {
       setFeedback(`Photo Upload Error: ${err.message}`);
@@ -668,9 +651,10 @@ export default function AdminPortal({
   const handleUploadCompanyMedia = async (mediaType, file) => {
     if (!file) return;
     try {
+      const compressed = await compressImageFile(file);
       const fd = new FormData();
       fd.append('media_type', mediaType);
-      fd.append('file', file);
+      fd.append('file', compressed);
       await apiFetch('/api/auth/company/media', { method: 'POST', body: fd });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { company_media: mediaType });
       setFeedback(`Company ${mediaType} updated and synced live.`);
@@ -1192,6 +1176,16 @@ export default function AdminPortal({
                       </button>
                     </div>
                   ))}
+                  {r.external_cad_url && (
+                    <a
+                      href={r.external_cad_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-sm btn-outline-primary"
+                    >
+                      <i className="bi bi-cloud-arrow-down me-1"></i>Cloud CAD Link
+                    </a>
+                  )}
                   <button
                     className="btn btn-sm btn-kpc-amber"
                     onClick={() => openQuoteModal(r)}

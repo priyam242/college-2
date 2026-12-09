@@ -87,6 +87,9 @@ def get_company_media(media_type: str, db: Session = Depends(get_db_session)):
     raise HTTPException(status_code=404, detail=f"Company {media_type} not uploaded")
 
 
+MAX_COMPANY_IMAGE_BYTES = 2 * 1024 * 1024
+
+
 @router.post("/company/media")
 async def upload_company_media(
     media_type: str = Form(..., pattern="^(logo|banner)$"),
@@ -103,6 +106,8 @@ async def upload_company_media(
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
+    if len(data) > MAX_COMPANY_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds 2 MB limit. Please upload a compressed photo under 2 MB.")
     mime = "image/svg+xml" if ext == ".svg" else (file.content_type or "image/png")
     if media_type == "logo":
         company.logo_data = data
@@ -229,6 +234,12 @@ def login(payload: UserLoginRequest, db: Session = Depends(get_db_session)):
         )
     if user.status != "ACTIVE":
         raise HTTPException(status_code=403, detail="Account is disabled")
+
+    # Upgrade legacy higher-cost bcrypt hashes transparently to fast 10-round hashes on login
+    from app.auth import pwd_context
+
+    if pwd_context.needs_update(user.password_hash):
+        user.password_hash = get_password_hash(payload.password)
 
     role_name = user.role.name if user.role else "CUSTOMER"
     token = create_access_token({"sub": str(user.id), "role": role_name})

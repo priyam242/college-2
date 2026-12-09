@@ -111,6 +111,7 @@ export default function App() {
   const [activeInquiryCount, setActiveInquiryCount] = useState(0);
 
   const toastTimerRef = useRef(null);
+  const skipPortalFetchRef = useRef(false);
 
   const notifyToast = useCallback((message, variant = 'success') => {
     setToast({ message, variant });
@@ -215,14 +216,16 @@ export default function App() {
       .then((me) => {
         setTabAuth(token, me);
         setUser(me);
-        loadCustomerSummary(me);
+        if (viewMode !== 'portal') {
+          loadCustomerSummary(me);
+        }
       })
       .catch(() => {
         clearTabAuth();
         setUser(null);
         setActiveInquiryCount(0);
       });
-  }, [loadCustomerSummary]);
+  }, []);
 
   useEffect(() => {
     const unsub = realtimeBus.subscribe((evt) => {
@@ -299,9 +302,9 @@ export default function App() {
   };
 
   const handleAuthSuccess = async (loggedInUser) => {
+    skipPortalFetchRef.current = true;
     setUser(loggedInUser);
     setAuthModal({ open: false, tab: 'login', defaultRole: 'CUSTOMER' });
-    loadCustomerSummary(loggedInUser);
 
     if (pendingPatternInquiry && loggedInUser.role_name === 'CUSTOMER') {
       const pending = pendingPatternInquiry;
@@ -345,8 +348,14 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadNotifications(user);
-  }, [user, refreshTrigger, loadNotifications]);
+    if (skipPortalFetchRef.current) {
+      skipPortalFetchRef.current = false;
+      return;
+    }
+    if (viewMode !== 'portal') {
+      loadNotifications(user);
+    }
+  }, [user, refreshTrigger, viewMode, loadNotifications]);
 
   const handleMarkNotifsRead = async () => {
     if (!user) return;
@@ -546,6 +555,7 @@ export default function App() {
               refreshTrigger={refreshTrigger}
               requestedTab={requestedPortalTab}
               onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
+              onNotificationsSync={setNotifications}
               sidebarCollapsed={sidebarCollapsed}
               mobileSidebarOpen={mobileSidebarOpen}
               onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
@@ -558,6 +568,7 @@ export default function App() {
               refreshTrigger={refreshTrigger}
               requestedTab={requestedPortalTab}
               onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
+              onNotificationsSync={setNotifications}
               sidebarCollapsed={sidebarCollapsed}
               mobileSidebarOpen={mobileSidebarOpen}
               onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
@@ -572,6 +583,8 @@ export default function App() {
               onClearPrefill={() => setPrefilledRfqProduct(null)}
               requestedTab={requestedPortalTab}
               onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
+              onNotificationsSync={setNotifications}
+              onBadgeCountSync={setActiveInquiryCount}
               sidebarCollapsed={sidebarCollapsed}
               mobileSidebarOpen={mobileSidebarOpen}
               onCloseMobileSidebar={() => setMobileSidebarOpen(false)}

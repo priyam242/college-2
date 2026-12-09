@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { KPC_BRAND, formatINR } from '../constants';
+import { validateCadFiles } from '../utils/imageCompressor';
 
 function parseDimensions(dimStr) {
   const nums = String(dimStr || '').match(/\d+(\.\d+)?/g);
@@ -52,6 +53,8 @@ export default function ProductDetailPage({
   const [coreBoxRequired, setCoreBoxRequired] = useState(true);
   const [notes, setNotes] = useState('');
   const [cadFiles, setCadFiles] = useState([]);
+  const [externalCadUrl, setExternalCadUrl] = useState('');
+  const [cadError, setCadError] = useState('');
 
   useEffect(() => {
     setActiveImg(photos[0]?.image_url || product.image_url);
@@ -63,6 +66,8 @@ export default function ProductDetailPage({
     setHeightMm(parsed.height_mm);
     setQuantity(product.min_order_qty || 1);
     setCadFiles([]);
+    setExternalCadUrl('');
+    setCadError('');
     setNotes('');
   }, [product?.id]);
 
@@ -93,6 +98,7 @@ export default function ProductDetailPage({
         draft_angle: draftAngle,
         core_box_required: coreBoxRequired,
         application_industry: product.application || 'Foundry Casting',
+        external_cad_url: externalCadUrl.trim() || '',
         notes:
           notes ||
           `Pattern Inquiry from Catalogue: ${product.sku} (${
@@ -466,10 +472,32 @@ export default function ProductDetailPage({
                 multiple
                 accept=".pdf,.dwg,.step,.stp,.igs,.iges,.stl,.png,.jpg,.jpeg"
                 className={`form-control form-control-sm ${orderType === 'CUSTOM' ? 'border-primary border-2' : ''}`}
-                onChange={(e) => setCadFiles(Array.from(e.target.files || []))}
+                onChange={(e) => {
+                  try {
+                    setCadError('');
+                    setCadFiles(validateCadFiles(e.target.files));
+                  } catch (err) {
+                    setCadError(err.message);
+                    setCadFiles([]);
+                    e.target.value = '';
+                  }
+                }}
               />
+              {cadError && <div className="alert alert-danger py-1 px-2 mt-1 mb-0 small">{cadError}</div>}
               <div className="form-text" style={{ fontSize: '0.73rem' }}>
-                Supported formats: .pdf, .dwg, .step, .igs, .stl, .png, .jpg
+                Supported formats (Max 10 MB/file): .pdf, .dwg, .step, .igs, .stl, .png, .jpg
+              </div>
+              <div className="mt-2">
+                <label className="form-label small text-muted mb-1">
+                  Large 3D Assembly (&gt;10 MB)? Paste Google Drive / OneDrive / WeTransfer CAD Link (Optional)
+                </label>
+                <input
+                  type="url"
+                  className="form-control form-control-sm"
+                  value={externalCadUrl}
+                  onChange={(e) => setExternalCadUrl(e.target.value)}
+                  placeholder="https://drive.google.com/..."
+                />
               </div>
             </div>
 

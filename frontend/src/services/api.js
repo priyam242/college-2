@@ -57,3 +57,22 @@ export async function apiFetch(path, options = {}) {
   }
   return res;
 }
+
+const inFlightBootstraps = new Map();
+
+export function apiBootstrapOnce(path, force = false) {
+  const { token } = getTabAuth();
+  const cacheKey = `${path}::${token || 'anon'}`;
+  if (force !== true && inFlightBootstraps.has(cacheKey)) {
+    return inFlightBootstraps.get(cacheKey);
+  }
+  const promise = apiFetch(path).finally(() => {
+    setTimeout(() => {
+      if (inFlightBootstraps.get(cacheKey) === promise) {
+        inFlightBootstraps.delete(cacheKey);
+      }
+    }, 150);
+  });
+  inFlightBootstraps.set(cacheKey, promise);
+  return promise;
+}

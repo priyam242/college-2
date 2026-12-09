@@ -184,6 +184,14 @@ export default function JobCardModal({ job, onClose }) {
                   {job.rfq_documents.map((d) => d.file_name).join(', ')}
                 </div>
               )}
+              {job.external_cad_url && (
+                <div className="mt-2 pt-2 border-top small">
+                  <strong>Cloud CAD Link:</strong>{' '}
+                  <a href={job.external_cad_url} target="_blank" rel="noreferrer" className="font-mono">
+                    {job.external_cad_url}
+                  </a>
+                </div>
+              )}
             </div>
 
             {/* 11-Stage Physical QC Sign-Off Table */}

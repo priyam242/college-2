@@ -14,6 +14,7 @@ from app.ws_manager import record_audit_and_notification, ws_manager
 router = APIRouter(prefix="/api/rfqs", tags=["Pattern Order Inquiries & RFQs"])
 
 ALLOWED_CAD_EXTS = {".step", ".stp", ".stl", ".dwg", ".dxf", ".igs", ".iges", ".pdf", ".png", ".jpg", ".jpeg", ".svg"}
+MAX_CAD_BYTES = 10 * 1024 * 1024
 
 MIME_BY_CAD_EXT = {
     ".pdf": "application/pdf",
@@ -73,6 +74,7 @@ def _serialize_rfq(rfq: RFQ) -> dict:
         "application_industry": rfq.application_industry,
         "notes": clean_notes,
         "target_delivery_date": rfq.target_delivery_date,
+        "external_cad_url": getattr(rfq, "external_cad_url", None),
         "status": rfq.status,
         "created_at": rfq.created_at.isoformat(),
         "documents": [
@@ -140,6 +142,7 @@ async def submit_rfq(
     target_delivery_date: Optional[str] = Form(None),
     product_id: Optional[int] = Form(None),
     order_type: Optional[str] = Form("CUSTOM"),
+    external_cad_url: Optional[str] = Form(None),
     files: List[UploadFile] = File(default=[]),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
@@ -147,6 +150,9 @@ async def submit_rfq(
     rfq_num = f"RFQ-KPC-{2600 + db.query(RFQ).count() + 1}"
     norm_type = "STANDARD" if (order_type or "").strip().upper() == "STANDARD" else "CUSTOM"
     clean_notes = (notes or "").strip()
+    clean_ext_cad = (external_cad_url or "").strip() or None
+    if clean_ext_cad and not clean_ext_cad.lower().startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="External CAD URL must start with http:// or https://")
     rfq = RFQ(
         rfq_number=rfq_num,
         customer_id=current_user.id,
@@ -169,6 +175,7 @@ async def submit_rfq(
         application_industry=application_industry,
         notes=clean_notes or None,
         target_delivery_date=target_delivery_date,
+        external_cad_url=clean_ext_cad,
         status="SUBMITTED",
     )
     db.add(rfq)
@@ -185,6 +192,11 @@ async def submit_rfq(
             )
         clean_name = Path(upload.filename).name
         content = await upload.read()
+        if len(content) > MAX_CAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File '{clean_name}' exceeds 10 MB upload limit. Please use the External Cloud CAD Link field for large 3D assemblies.",
+            )
         mime_type = upload.content_type or "application/octet-stream"
         external_url = await upload_asset_to_supabase("rfq-cads", clean_name, content, mime_type)
         doc = RFQDocument(

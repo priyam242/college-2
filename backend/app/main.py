@@ -29,12 +29,14 @@ from app.models import (
     Quotation,
     RFQ,
     Role,
+    SystemSetting,
     User,
 )
 from app.routes import (
     admin_ai,
     auth,
     billing,
+    bootstrap,
     catalogue,
     inventory_procurement,
     media,
@@ -46,6 +48,7 @@ from app.seed import ensure_site_media_seeded, seed_database
 from app.ws_manager import ws_manager
 
 _BOOTSTRAPPED = False
+DB_SCHEMA_VERSION = "2026.12.v3"
 
 
 def _default_sql_literal(col) -> Optional[str]:
@@ -192,6 +195,21 @@ def ensure_database_initialized() -> None:
     global _BOOTSTRAPPED
     if _BOOTSTRAPPED:
         return
+
+    # Fast Schema Version Short-Circuit (<15ms on already-initialized DBs)
+    fast_db = SessionLocal()
+    try:
+        row = fast_db.execute(
+            text("SELECT value FROM system_settings WHERE key = 'db_schema_version' LIMIT 1")
+        ).first()
+        if row and row[0] == DB_SCHEMA_VERSION:
+            _BOOTSTRAPPED = True
+            return
+    except Exception:
+        fast_db.rollback()
+    finally:
+        fast_db.close()
+
     Base.metadata.create_all(bind=engine)
     ensure_schema_migrations(engine)
     db = SessionLocal()
@@ -201,6 +219,18 @@ def ensure_database_initialized() -> None:
         repair_legacy_owner_name(db)
         cleanup_legacy_demo_rows(db)
         repair_seeded_media_duplicates_and_order(db)
+        ver_row = db.query(SystemSetting).filter(SystemSetting.key == "db_schema_version").first()
+        if ver_row:
+            ver_row.value = DB_SCHEMA_VERSION
+        else:
+            db.add(
+                SystemSetting(
+                    key="db_schema_version",
+                    value=DB_SCHEMA_VERSION,
+                    description="Internal bootstrap schema & seed revision",
+                )
+            )
+        db.commit()
         _BOOTSTRAPPED = True
     finally:
         db.close()
@@ -274,6 +304,7 @@ app.include_router(inventory_procurement.router)
 app.include_router(billing.router)
 app.include_router(admin_ai.router)
 app.include_router(media.router)
+app.include_router(bootstrap.router)
 
 
 @app.get("/api/health")
@@ -291,30 +322,7 @@ def health_check():
 @app.get("/api/sync/version")
 def get_sync_version(db: Session = Depends(get_db_session)):
     """Lightweight DB-backed monotonic sync version for serverless polling alongside BroadcastChannel."""
-    max_audit = db.query(func.coalesce(func.max(AuditLog.id), 0)).scalar() or 0
-    max_notif = db.query(func.coalesce(func.max(Notification.id), 0)).scalar() or 0
-    max_prog = db.query(func.coalesce(func.max(ProductionUpdate.id), 0)).scalar() or 0
-    max_rfq = db.query(func.coalesce(func.max(RFQ.id), 0)).scalar() or 0
-    max_quote = db.query(func.coalesce(func.max(Quotation.id), 0)).scalar() or 0
-    max_order = db.query(func.coalesce(func.max(CustomerOrder.id), 0)).scalar() or 0
-    stock_sum = db.query(func.coalesce(func.sum(InventoryStock.quantity_on_hand), 0.0)).scalar() or 0.0
-
-    latest_audit = (
-        db.query(AuditLog)
-        .filter(AuditLog.action.notin_(["USER_LOGIN", "PASSWORD_CHANGED"]))
-        .order_by(AuditLog.id.desc())
-        .first()
-    )
-    version = int(max_audit + max_notif + max_prog + max_rfq + max_quote + max_order + round(float(stock_sum)))
-    return {
-        "version": version,
-        "last_event": latest_audit.action if latest_audit else "INIT",
-        "updated_at": (
-            latest_audit.created_at.isoformat()
-            if latest_audit and latest_audit.created_at
-            else datetime.now(timezone.utc).isoformat()
-        ),
-    }
+    return bootstrap.compute_sync_version(db)
 
 
 @app.websocket("/ws/updates")

@@ -82,6 +82,7 @@ def _serialize_job(job: ProductionJob) -> dict:
         "quantity": rfq.quantity if rfq else 1,
         "tolerance_spec": rfq.tolerance_spec if rfq else "ISO 2768-f (±0.05 mm)",
         "rfq_notes": clean_notes or None,
+        "external_cad_url": getattr(rfq, "external_cad_url", None) if rfq else None,
         "rfq_documents": rfq_docs,
         "updates": [
             {
@@ -352,6 +353,11 @@ async def update_job_progress(
     external_url = None
     if photo and photo.filename:
         photo_bytes = await photo.read()
+        if len(photo_bytes) > 2 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail="QC photo exceeds 2 MB limit. Please upload a compressed image under 2 MB.",
+            )
         photo_mime = photo.content_type or "image/png"
         external_url = await upload_asset_to_supabase(
             "production-qc", photo.filename, photo_bytes, photo_mime

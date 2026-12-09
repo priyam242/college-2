@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { PRODUCTION_STAGES, STAGE_LABEL_MAP } from '../constants';
-import { apiFetch, getTabAuth } from '../services/api';
+import { apiBootstrapOnce, apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
+import { compressImageFile } from '../utils/imageCompressor';
 import ProductionTracker from './ProductionTracker';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
@@ -13,6 +14,7 @@ export default function EmployeePortal({
   refreshTrigger,
   requestedTab,
   onTabChange,
+  onNotificationsSync,
   sidebarCollapsed = false,
   mobileSidebarOpen = false,
   onCloseMobileSidebar,
@@ -43,16 +45,27 @@ export default function EmployeePortal({
   const [connError, setConnError] = useState(false);
   const [previewDoc, setPreviewDoc] = useState(null);
   const [jobCardModalJob, setJobCardModalJob] = useState(null);
+  const hasLoadedRef = useRef(false);
 
-  const loadData = async () => {
+  const loadData = async (force = false) => {
+    const fetchOnce = () => apiBootstrapOnce('/api/bootstrap/employee', force);
     try {
+      let boot;
+      try {
+        boot = await fetchOnce();
+      } catch {
+        await new Promise((r) => setTimeout(r, 350));
+        boot = await fetchOnce();
+      }
+      hasLoadedRef.current = true;
       setConnError(false);
-      const [jobsData, matData] = await Promise.all([
-        apiFetch('/api/orders/jobs'),
-        apiFetch('/api/inventory/materials'),
-      ]);
+      const jobsData = Array.isArray(boot?.jobs) ? boot.jobs : [];
+      const matData = Array.isArray(boot?.materials) ? boot.materials : [];
       setJobs(jobsData);
       setMaterials(matData);
+      if (Array.isArray(boot?.notifications)) {
+        onNotificationsSync?.(boot.notifications);
+      }
       if (selectedJob) {
         const updated = jobsData.find((j) => j.id === selectedJob.id);
         if (updated) {
@@ -66,7 +79,9 @@ export default function EmployeePortal({
         setProgress(jobsData[0].progress_percent);
       }
     } catch {
-      setConnError(true);
+      if (!hasLoadedRef.current) {
+        setConnError(true);
+      }
     }
   };
 
@@ -94,11 +109,11 @@ export default function EmployeePortal({
     fd.append('stage', targetStage);
     fd.append('progress_percent', String(targetPct));
     fd.append('remarks', targetRemarks || `Moved to ${targetStage}`);
-    if (photo) {
-      fd.append('photo', photo);
-    }
-
     try {
+      if (photo) {
+        const compressedPhoto = await compressImageFile(photo);
+        fd.append('photo', compressedPhoto);
+      }
       const res = await apiFetch(`/api/orders/jobs/${selectedJob.id}/progress`, {
         method: 'POST',
         body: fd,
@@ -299,8 +314,18 @@ export default function EmployeePortal({
                           </button>
                         </div>
                       ))
-                    ) : (
+                    ) : !selectedJob.external_cad_url ? (
                       <span className="small text-muted">Standard catalogue pattern specification.</span>
+                    ) : null}
+                    {selectedJob.external_cad_url && (
+                      <a
+                        href={selectedJob.external_cad_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-sm btn-outline-primary fw-semibold"
+                      >
+                        <i className="bi bi-cloud-arrow-down me-1"></i>Open Cloud CAD Link
+                      </a>
                     )}
                   </div>
                 </div>

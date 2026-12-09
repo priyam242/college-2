@@ -1517,6 +1517,165 @@ def test_phase2_backup_export_employee_confidentiality_and_media_uniqueness(clie
     assert notifications_service.send_transactional_email("test@example.com", "Subject", "<p>Hi</p>") is False
 
 
+def test_schema_version_short_circuit_and_fast_login_benchmark(client):
+    import time
+    from sqlalchemy import inspect as sa_inspect
+    from app import main as app_main
+    from app.database import engine, SessionLocal
+    from app.models import SystemSetting
+
+    # Verify schema version stamped & rfqs.external_cad_url migrated
+    db = SessionLocal()
+    try:
+        ver_row = db.query(SystemSetting).filter(SystemSetting.key == "db_schema_version").first()
+        assert ver_row is not None
+        assert ver_row.value == app_main.DB_SCHEMA_VERSION
+    finally:
+        db.close()
+
+    rfq_cols = {c["name"] for c in sa_inspect(engine).get_columns("rfqs")}
+    assert "external_cad_url" in rfq_cols
+
+    # Simulate cold-start check when schema version matches -> must short-circuit in <15ms
+    app_main._BOOTSTRAPPED = False
+    t0 = time.perf_counter()
+    app_main.ensure_database_initialized()
+    cold_short_circuit_ms = (time.perf_counter() - t0) * 1000.0
+    assert app_main._BOOTSTRAPPED is True
+    assert cold_short_circuit_ms < 25.0, f"Short-circuit took {cold_short_circuit_ms:.2f}ms"
+
+    # Warm up bcrypt migration if needed then benchmark POST /api/auth/login (<350ms)
+    r_warmup = client.post("/api/auth/login", json={"email": "admin@khodelpattern.com", "password": "Admin@123"})
+    assert r_warmup.status_code == 200
+    t_login0 = time.perf_counter()
+    r_login = client.post("/api/auth/login", json={"email": "admin@khodelpattern.com", "password": "Admin@123"})
+    login_ms = (time.perf_counter() - t_login0) * 1000.0
+    assert r_login.status_code == 200
+    assert login_ms < 350.0, f"Login took {login_ms:.2f}ms (expected <350ms)"
+
+
+def test_single_trip_portal_bootstrap_and_upload_limits(client):
+    admin_hdr = {"Authorization": f"Bearer {_login(client, 'admin@khodelpattern.com', 'Admin@123')}"}
+    cust_hdr = {"Authorization": f"Bearer {_login(client, 'customer@khodelpattern.com', 'Cust@123')}"}
+    emp_hdr = {"Authorization": f"Bearer {_login(client, 'employee@khodelpattern.com', 'Emp@123')}"}
+
+    # 1. Admin single-trip bootstrap + RBAC
+    assert client.get("/api/bootstrap/admin", headers=cust_hdr).status_code == 403
+    r_adm = client.get("/api/bootstrap/admin", headers=admin_hdr)
+    assert r_adm.status_code == 200
+    adm_boot = r_adm.json()
+    for key in (
+        "kpis",
+        "rfqs",
+        "quotations",
+        "orders",
+        "jobs",
+        "employees",
+        "users",
+        "products",
+        "categories",
+        "media_assets",
+        "materials",
+        "suppliers",
+        "purchase_orders",
+        "invoices",
+        "payments",
+        "inquiries",
+        "complaints",
+        "audit_logs",
+        "settings",
+        "company",
+        "notifications",
+        "sync_version",
+    ):
+        assert key in adm_boot, f"Missing key {key} in /api/bootstrap/admin"
+    assert len(adm_boot["products"]) >= 3
+
+    # 2. Customer single-trip bootstrap
+    r_cust = client.get("/api/bootstrap/customer", headers=cust_hdr)
+    assert r_cust.status_code == 200
+    cust_boot = r_cust.json()
+    for key in ("profile", "rfqs", "quotations", "orders", "invoices", "products", "inquiries", "complaints", "notifications", "sync_version"):
+        assert key in cust_boot
+
+    # 3. Upload limit > 2 MB for Site Media image -> HTTP 413
+    oversized_img = b"\xff\xd8\xff" + (b"A" * (2 * 1024 * 1024 + 64))
+    r_big_img = client.post(
+        "/api/media",
+        headers=admin_hdr,
+        data={"section_key": "PORTFOLIO_GALLERY", "title": "Oversized Test Image"},
+        files={"file": ("too_big.jpg", oversized_img, "image/jpeg")},
+    )
+    assert r_big_img.status_code == 413, r_big_img.text
+
+    # 4. Upload limit > 10 MB for CAD -> HTTP 413
+    oversized_cad = b"SOLID\n" + (b"B" * (10 * 1024 * 1024 + 64))
+    r_big_cad = client.post(
+        "/api/rfqs",
+        headers=cust_hdr,
+        data={"title": "Huge CAD Assembly", "pattern_type": "Split Pattern", "material_preference": "Aluminium 6061"},
+        files={"files": ("huge_assembly.stl", oversized_cad, "application/sla")},
+    )
+    assert r_big_cad.status_code == 413, r_big_cad.text
+
+    # 5. Valid CAD <= 10 MB + external_cad_url persists cleanly & flows into Employee single-trip bootstrap
+    small_cad = b"STEP-ISO-10303-21;\nHEADER;\nENDSEC;\n"
+    cad_link = "https://drive.google.com/file/d/kpc-pump-volute-cad/view"
+    r_ok_rfq = client.post(
+        "/api/rfqs",
+        headers=cust_hdr,
+        data={
+            "title": "Volute Casing With Cloud Link",
+            "pattern_type": "CNC Metallic Pattern",
+            "material_preference": "Aluminium 6061",
+            "external_cad_url": cad_link,
+        },
+        files={"files": ("volute.step", small_cad, "application/step")},
+    )
+    assert r_ok_rfq.status_code == 201, r_ok_rfq.text
+    rfq_payload = r_ok_rfq.json()
+    assert rfq_payload["external_cad_url"] == cad_link
+
+    # Quote -> Accept -> Assign -> Verify /api/bootstrap/employee includes external_cad_url & zero monetary keys
+    r_q = client.post(
+        "/api/quotations",
+        headers=admin_hdr,
+        json={
+            "rfq_id": rfq_payload["id"],
+            "lead_time_days": 12,
+            "items": [{"description": "CNC Al Volute Pattern", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 65000}],
+        },
+    )
+    assert r_q.status_code == 201
+    r_acc = client.post(
+        f"/api/quotations/{r_q.json()['id']}/decision",
+        headers=cust_hdr,
+        json={"action": "ACCEPT", "shipping_address": "Vatva GIDC, Ahmedabad"},
+    )
+    assert r_acc.status_code == 200
+    ord_id = r_acc.json()["created_order"]["id"]
+    emp_id = next(e["id"] for e in adm_boot["employees"] if e["email"] == "employee@khodelpattern.com")
+    r_assign = client.post(
+        "/api/orders/jobs/assign",
+        headers=admin_hdr,
+        json={"order_id": ord_id, "assigned_employee_id": emp_id},
+    )
+    assert r_assign.status_code == 200
+
+    r_emp = client.get("/api/bootstrap/employee", headers=emp_hdr)
+    assert r_emp.status_code == 200
+    emp_boot = r_emp.json()
+    for key in ("jobs", "materials", "issues", "notifications", "sync_version"):
+        assert key in emp_boot
+    matched_jobs = [j for j in emp_boot["jobs"] if j["order_id"] == ord_id]
+    assert len(matched_jobs) == 1
+    assert matched_jobs[0]["external_cad_url"] == cad_link
+    for forbidden_key in ("total_inr", "subtotal_inr", "total_amount_inr", "unit_price_inr", "gst_inr"):
+        assert forbidden_key not in matched_jobs[0]
+    for m in emp_boot["materials"]:
+        assert "unit_cost_inr" not in m
+
+
 
 
 

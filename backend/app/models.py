@@ -206,6 +206,7 @@ class RFQ(Base):
     application_industry = Column(String(150), nullable=True)
     notes = Column(Text, nullable=True)
     target_delivery_date = Column(String(50), nullable=True)
+    external_cad_url = Column(String(500), nullable=True)
     status = Column(String(50), default="SUBMITTED", nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 

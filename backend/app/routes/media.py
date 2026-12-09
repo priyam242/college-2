@@ -60,6 +60,11 @@ async def _validate_upload(upload: UploadFile) -> tuple[bytes, str]:
     content = await upload.read()
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded image file is empty")
+    if len(content) > 2 * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail="Image exceeds 2 MB limit. Please upload a compressed image under 2 MB.",
+        )
     mime = "image/svg+xml" if ext == ".svg" else (upload.content_type or MIME_BY_EXT.get(ext, "image/jpeg"))
     return content, mime
 
