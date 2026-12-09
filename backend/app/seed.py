@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.auth import get_password_hash
 from app.models import (
     AuditLog,
+    BusinessProfile,
     Category,
     Company,
     InventoryStock,
@@ -101,7 +102,7 @@ def seed_database(db: Session) -> None:
     )
     db.add(company)
 
-    # 3. ONLY ONE Initial Master Admin Account (no fake customers or fake staff)
+    # 3. Clean Initial Role Accounts (1 Admin, 1 Employee, 1 Customer — zero fake orders/RFQs)
     admin_user = User(
         role_id=role_admin.id,
         full_name="Pravinbhai Patel (Director)",
@@ -111,7 +112,41 @@ def seed_database(db: Session) -> None:
         department="Management & QA",
         status="ACTIVE",
     )
-    db.add(admin_user)
+    employee_user = User(
+        role_id=role_emp.id,
+        full_name="Ramesh Prajapati",
+        email="employee@khodelpattern.com",
+        phone="+91 9825011223",
+        password_hash=get_password_hash("Emp@123"),
+        department="CNC & Pattern Shop",
+        status="ACTIVE",
+    )
+    customer_user = User(
+        role_id=role_cust.id,
+        full_name="Rajesh Mehta",
+        email="customer@khodelpattern.com",
+        phone="+91 9879144556",
+        password_hash=get_password_hash("Cust@123"),
+        department="Procurement",
+        status="ACTIVE",
+    )
+    db.add_all([admin_user, employee_user, customer_user])
+    db.flush()
+
+    db.add(
+        BusinessProfile(
+            user_id=customer_user.id,
+            company_name="Mehta Foundry Works Pvt. Ltd.",
+            gstin="24AABCM1234F1Z5",
+            industry_type="Foundry & Engineering",
+            billing_address="Plot 42, Phase II, G.I.D.C. Estate, Odhav, Ahmedabad - 382415",
+            shipping_address="Plot 42, Phase II, G.I.D.C. Estate, Odhav, Ahmedabad - 382415",
+            city="Ahmedabad",
+            state="Gujarat",
+            pincode="382415",
+            contact_person="Rajesh Mehta",
+        )
+    )
     db.flush()
 
     # 4. Clean Master Categories & Sub-Categories

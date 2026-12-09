@@ -7,17 +7,26 @@ const PORTFOLIO_FILTERS = ['All', 'Wooden Tooling', 'Metallic CNC', 'Core Boxes'
 const ODHAV_MAPS_URL =
   'https://www.google.com/maps/search/?api=1&query=L%2F564+G.I.D.C.+Estate+Odhav+Ahmedabad+382415';
 
-export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpenAuth, onRequestCustomRFQ, onGoToPortal }) {
+export default function VisitorPortal({
+  user,
+  companyInfo,
+  refreshTrigger,
+  externalSearch = '',
+  storeSection = 'home',
+  scrollSeq = 0,
+  onOpenAuth,
+  onRequestCustomRFQ,
+  onGoToPortal,
+  onOpenProductDetail,
+  onAddToCart,
+}) {
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
   const [mediaAssets, setMediaAssets] = useState([]);
   const [portfolioFilter, setPortfolioFilter] = useState('All');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(externalSearch || '');
   const [selectedCat, setSelectedCat] = useState('');
   const [materialFilter, setMaterialFilter] = useState('');
-  const [selectedProduct, setSelectedProduct] = useState(null);
-  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   // Portfolio / Infrastructure Lightbox state
   const [galleryLightbox, setGalleryLightbox] = useState(null); // { items: [], idx: 0 }
@@ -57,11 +66,20 @@ export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpe
     loadCatalogue();
   }, [refreshTrigger]);
 
-  const openSpecs = (prod) => {
-    setSelectedProduct(prod);
-    setActivePhotoIdx(0);
-    setLightboxOpen(false);
-  };
+  useEffect(() => {
+    setSearch(externalSearch || '');
+  }, [externalSearch]);
+
+  useEffect(() => {
+    if (!scrollSeq) return;
+    if (storeSection === 'all_products') {
+      document.getElementById('catalogue')?.scrollIntoView({ behavior: 'smooth' });
+    } else if (storeSection === 'gallery') {
+      document.getElementById('portfolio')?.scrollIntoView({ behavior: 'smooth' });
+    } else if (storeSection === 'home') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [storeSection, scrollSeq]);
 
   const filteredProducts = products.filter((p) => {
     const q = search.toLowerCase();
@@ -103,13 +121,6 @@ export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpe
       setInqStatus(`Error: ${err.message}`);
     }
   };
-
-  const activeImages = selectedProduct
-    ? (selectedProduct.images && selectedProduct.images.length > 0
-        ? selectedProduct.images
-        : [{ id: 0, image_url: selectedProduct.image_url, alt_text: selectedProduct.name }])
-    : [];
-  const currentImg = activeImages[activePhotoIdx] || activeImages[0];
 
   const activeGalleryItem = galleryLightbox ? galleryLightbox.items[galleryLightbox.idx] : null;
 
@@ -254,11 +265,11 @@ export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpe
           </div>
           {!loadingCat && !catError && (
             <div className="d-flex align-items-center gap-2">
-              <span className="badge bg-white text-kpc-slate border px-3 py-2 font-mono">
-                {showIndicativePrice ? 'Indicative Ref Pricing Active' : 'Custom B2B Quotation Mode'}
+              <span className="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 px-3 py-2 font-mono">
+                <i className="bi bi-check-circle me-1"></i>Ready to Fabricate • GST Verified Store
               </span>
               <span className="badge bg-kpc-slate text-white px-3 py-2 font-mono">
-                {filteredProducts.length} Solution{filteredProducts.length === 1 ? '' : 's'}
+                {filteredProducts.length} Product{filteredProducts.length === 1 ? '' : 's'}
               </span>
             </div>
           )}
@@ -346,14 +357,21 @@ export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpe
           <div className="row g-4">
             {filteredProducts.map((p) => (
               <div key={p.id} className="col-md-6 col-lg-4">
-                <div className="kpc-card kpc-product-card h-100 d-flex flex-column overflow-hidden">
-                  <div className="position-relative overflow-hidden" style={{ cursor: 'pointer', aspectRatio: '16 / 10' }} onClick={() => openSpecs(p)}>
+                <div
+                  className="kpc-card kpc-product-card h-100 d-flex flex-column overflow-hidden"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => onOpenProductDetail?.(p)}
+                >
+                  <div className="position-relative overflow-hidden" style={{ aspectRatio: '16 / 10' }}>
                     <img
                       src={p.image_url}
                       alt={p.name}
                       className="w-100 h-100 border-bottom kpc-showcase-img"
                       style={{ objectFit: 'cover', background: '#F1F5F9' }}
                     />
+                    <span className="position-absolute top-0 start-0 m-2 badge bg-kpc-slate font-mono">
+                      {p.category_name || p.pattern_type}
+                    </span>
                     {p.images && p.images.length > 1 && (
                       <span className="position-absolute bottom-0 end-0 m-2 badge bg-kpc-slate font-mono">
                         <i className="bi bi-images me-1"></i>{p.images.length} photos
@@ -362,48 +380,56 @@ export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpe
                   </div>
                   <div className="p-3 d-flex flex-column flex-grow-1">
                     <div className="d-flex justify-content-between align-items-center mb-1">
-                      <span className="badge bg-kpc-slate font-mono">{p.sku}</span>
-                      <span className="badge bg-light text-kpc-cobalt border font-mono">{p.material}</span>
+                      <span className="badge bg-light text-kpc-slate border font-mono">{p.sku}</span>
+                      <span className="badge bg-light text-kpc-cobalt border font-mono">{p.tolerance_grade}</span>
                     </div>
-                    <h5 className="fw-bold text-kpc-slate mt-1">{p.name}</h5>
+                    <h5 className="fw-bold text-kpc-slate mt-1 mb-1">{p.name}</h5>
+                    <div className="small text-muted mb-2">{p.material} • {p.dimensions_mm}</div>
                     <p className="small text-muted flex-grow-1 mb-2">{p.description}</p>
-                    <div className="small border-top pt-2 mb-3 d-grid gap-1">
-                      <div><strong>Material Grade:</strong> {p.material}</div>
-                      <div>
-                        <strong>Shrinkage / Tol:</strong>{' '}
-                        <span className="font-mono">{p.tolerance_grade}</span>
+
+                    <div className="border-top pt-2 mb-3">
+                      <div className="d-flex justify-content-between align-items-baseline">
+                        <div>
+                          <span className="fs-5 fw-bold text-kpc-slate font-mono">{formatINR(p.base_price_inr)}</span>
+                          <small className="text-muted ms-1">+ 18% GST</small>
+                        </div>
+                        <span className="small text-kpc-amber fw-semibold font-mono">
+                          {p.avg_rating || '5.0'} ★
+                        </span>
                       </div>
-                      <div className="d-flex justify-content-between align-items-center pt-1">
-                        {showIndicativePrice ? (
-                          <span className="badge bg-light text-kpc-slate border font-mono">
-                            Indicative Ref: Starting {formatINR(p.base_price_inr)}
-                          </span>
-                        ) : (
-                          <span className="badge bg-kpc-cobalt font-mono">
-                            Custom B2B Quotation
-                          </span>
-                        )}
-                        <span className="text-muted font-mono">Lead: {p.lead_time_days} days</span>
+                      <div className="mt-1">
+                        <span className="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 font-mono" style={{ fontSize: '0.72rem' }}>
+                          <i className="bi bi-lightning-fill me-1"></i>Ready to Fabricate • Dispatch in {p.lead_time_days} Days
+                        </span>
                       </div>
                     </div>
+
                     <div className="d-flex gap-2">
                       <button
-                        className="btn btn-sm btn-outline-kpc-slate flex-grow-1"
-                        onClick={() => openSpecs(p)}
-                      >
-                        <i className="bi bi-rulers me-1"></i>View Specs
-                      </button>
-                      <button
-                        className="btn btn-sm btn-kpc-cobalt flex-grow-1"
-                        onClick={() => {
-                          if (user && user.role_name === 'CUSTOMER') {
-                            onRequestCustomRFQ(p);
-                          } else {
-                            onOpenAuth();
-                          }
+                        type="button"
+                        className="btn btn-sm btn-kpc-amber flex-grow-1 fw-semibold"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenProductDetail?.(p);
                         }}
                       >
-                        <i className="bi bi-send me-1"></i>Request Quote
+                        View Details &amp; Buy
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-kpc-cobalt fw-semibold"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAddToCart?.({
+                            product: p,
+                            quantity: p.min_order_qty || 1,
+                            material_option: p.material,
+                            remarks: '',
+                          });
+                        }}
+                        title="Add to Cart"
+                      >
+                        <i className="bi bi-cart-plus me-1"></i>Add
                       </button>
                     </div>
                   </div>
@@ -733,161 +759,6 @@ export default function VisitorPortal({ user, companyInfo, refreshTrigger, onOpe
           </div>
         </div>
       </section>
-
-      {/* Product Specs & Gallery Modal */}
-      {selectedProduct && (
-        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
-          <div className="modal-dialog modal-lg modal-dialog-centered">
-            <div className="modal-content border-0 shadow-lg">
-              <div className="modal-header bg-kpc-slate text-white">
-                <h5 className="modal-title fw-bold">{selectedProduct.name}</h5>
-                <button className="btn-close btn-close-white" onClick={() => setSelectedProduct(null)}></button>
-              </div>
-              <div className="modal-body">
-                <div className="row g-3">
-                  <div className="col-md-5">
-                    <div
-                      className="position-relative border rounded overflow-hidden bg-light"
-                      style={{ cursor: 'zoom-in' }}
-                      onClick={() => setLightboxOpen(true)}
-                      title="Click to enlarge photo in Lightbox"
-                    >
-                      <img
-                        src={currentImg?.image_url || selectedProduct.image_url}
-                        alt={currentImg?.alt_text || selectedProduct.name}
-                        className="w-100"
-                        style={{ height: '220px', objectFit: 'cover' }}
-                      />
-                      <span className="position-absolute top-0 end-0 m-2 badge bg-dark bg-opacity-75">
-                        <i className="bi bi-arrows-fullscreen"></i> Zoom
-                      </span>
-                    </div>
-                    {activeImages.length > 1 && (
-                      <div className="d-flex gap-2 mt-2 overflow-auto pb-1">
-                        {activeImages.map((img, idx) => (
-                          <img
-                            key={img.id || idx}
-                            src={img.image_url}
-                            alt={img.alt_text || 'thumb'}
-                            onClick={() => setActivePhotoIdx(idx)}
-                            className={`rounded border ${idx === activePhotoIdx ? 'border-primary border-2' : ''}`}
-                            style={{ width: '58px', height: '44px', objectFit: 'cover', cursor: 'pointer' }}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <div className="col-md-7">
-                    <table className="table table-sm table-bordered small mb-0">
-                      <tbody>
-                        <tr><th>SKU</th><td className="font-mono">{selectedProduct.sku}</td></tr>
-                        <tr><th>Pattern Type</th><td>{selectedProduct.pattern_type}</td></tr>
-                        <tr><th>Material Grade</th><td>{selectedProduct.material}</td></tr>
-                        <tr><th>Dimensions</th><td className="font-mono">{selectedProduct.dimensions_mm}</td></tr>
-                        <tr><th>Tolerance &amp; Shrinkage</th><td className="font-mono">{selectedProduct.tolerance_grade}</td></tr>
-                        <tr><th>Surface Finish</th><td>{selectedProduct.surface_finish}</td></tr>
-                        <tr><th>Application</th><td>{selectedProduct.application}</td></tr>
-                        <tr>
-                          <th>Commercial Terms</th>
-                          <td className="fw-bold text-kpc-slate font-mono">
-                            {showIndicativePrice
-                              ? `Indicative Ref: Starting ${formatINR(selectedProduct.base_price_inr)} (excl. GST)`
-                              : 'Custom B2B Engineering Quotation'}
-                          </td>
-                        </tr>
-                        <tr><th>Typical Lead Time</th><td className="font-mono">{selectedProduct.lead_time_days} Working Days</td></tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {selectedProduct.reviews && selectedProduct.reviews.length > 0 && (
-                  <div className="mt-3 border-top pt-2">
-                    <h6 className="fw-bold text-kpc-slate">Verified Foundry Reviews</h6>
-                    {selectedProduct.reviews.map((r) => (
-                      <div key={r.id} className="p-2 bg-light rounded border mb-2 small">
-                        <div className="fw-bold">
-                          {'★'.repeat(r.rating)} {r.title} <span className="text-muted fw-normal">— {r.author}</span>
-                        </div>
-                        <div>{r.comment}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div className="modal-footer">
-                <a
-                  href={`https://wa.me/919979231737?text=${encodeURIComponent(`Hello KPC, inquiry about ${selectedProduct.sku} (${selectedProduct.name})`)}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="btn btn-outline-success btn-sm me-auto"
-                >
-                  <i className="bi bi-whatsapp me-1"></i>Discuss on WhatsApp
-                </a>
-                <button className="btn btn-secondary btn-sm" onClick={() => setSelectedProduct(null)}>
-                  Close
-                </button>
-                <button
-                  className="btn btn-kpc-cobalt btn-sm"
-                  onClick={() => {
-                    const p = selectedProduct;
-                    setSelectedProduct(null);
-                    if (user && user.role_name === 'CUSTOMER') {
-                      onRequestCustomRFQ(p);
-                    } else {
-                      onOpenAuth();
-                    }
-                  }}
-                >
-                  Request Custom RFQ for This Pattern
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Fullscreen Product Photo Lightbox */}
-      {lightboxOpen && currentImg && (
-        <div
-          className="modal d-block"
-          style={{ backgroundColor: 'rgba(11, 19, 43, 0.92)', zIndex: 1090 }}
-          onClick={() => setLightboxOpen(false)}
-        >
-          <div className="d-flex flex-column justify-content-center align-items-center h-100 p-4" onClick={(e) => e.stopPropagation()}>
-            <div className="d-flex justify-content-between align-items-center w-100 mb-3" style={{ maxWidth: '860px' }}>
-              <span className="text-white fw-semibold font-mono">
-                {selectedProduct?.name} — Photo {activePhotoIdx + 1} / {activeImages.length}
-              </span>
-              <button className="btn btn-outline-light btn-sm" onClick={() => setLightboxOpen(false)}>
-                Close Lightbox
-              </button>
-            </div>
-            <img
-              src={currentImg.image_url}
-              alt={currentImg.alt_text || 'Pattern'}
-              className="rounded shadow-lg bg-white"
-              style={{ maxHeight: '75vh', maxWidth: '90vw', objectFit: 'contain' }}
-            />
-            {activeImages.length > 1 && (
-              <div className="d-flex gap-3 mt-3">
-                <button
-                  className="btn btn-sm btn-outline-light"
-                  onClick={() => setActivePhotoIdx((activePhotoIdx - 1 + activeImages.length) % activeImages.length)}
-                >
-                  <i className="bi bi-chevron-left me-1"></i>Previous
-                </button>
-                <button
-                  className="btn btn-sm btn-outline-light"
-                  onClick={() => setActivePhotoIdx((activePhotoIdx + 1) % activeImages.length)}
-                >
-                  Next<i className="bi bi-chevron-right ms-1"></i>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* Fullscreen Portfolio / Infrastructure Lightbox */}
       {galleryLightbox && activeGalleryItem && (

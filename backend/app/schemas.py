@@ -285,6 +285,23 @@ class SystemSettingUpdate(BaseModel):
     description: Optional[str] = Field(None, max_length=255)
 
 
+class DirectCheckoutItem(BaseModel):
+    product_id: int
+    quantity: int = Field(1, ge=1, le=500)
+    material_option: Optional[str] = Field(None, max_length=120)
+    remarks: Optional[str] = Field(None, max_length=255)
+
+
+class DirectCheckoutRequest(BaseModel):
+    items: List[DirectCheckoutItem] = Field(..., min_length=1)
+    shipping_address: str = Field(..., min_length=5, max_length=500)
+    contact_phone: str = Field(..., min_length=6, max_length=50)
+    company_name: Optional[str] = Field(None, max_length=150)
+    gstin: Optional[str] = Field(None, max_length=50)
+    payment_method: str = Field("UPI / NEFT Bank Transfer", max_length=80)
+    notes: Optional[str] = Field(None, max_length=500)
+
+
 class SiteMediaAssetOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

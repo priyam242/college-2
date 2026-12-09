@@ -1,13 +1,17 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_roles
 from app.database import get_db_session
 from app.models import (
+    CustomerInvoice,
     CustomerOrder,
     Delivery,
+    OrderItem,
     PRODUCTION_STAGES,
+    Product,
     ProductionIssue,
     ProductionJob,
     ProductionUpdate,
@@ -17,6 +21,7 @@ from app.models import (
 )
 from app.schemas import (
     DeliveryCreate,
+    DirectCheckoutRequest,
     JobAssignRequest,
     ProductionIssueCreate,
     ProductionIssueResolve,
@@ -493,3 +498,188 @@ async def create_delivery(
         target_roles=["ADMIN", "CUSTOMER", "EMPLOYEE"],
     )
     return {"id": delivery.id, "status": delivery.status}
+
+
+@router.post("/direct-checkout", status_code=status.HTTP_201_CREATED)
+async def create_direct_checkout_order(
+    payload: DirectCheckoutRequest,
+    current_user: User = Depends(require_roles("CUSTOMER", "ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    """Amazon/Flipkart-style instant Buy Now or Multi-Item Cart checkout creating Order + Job + GST Invoice."""
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="Checkout cart cannot be empty")
+
+    resolved_items = []
+    subtotal_inr = 0.0
+    max_lead_days = 5
+
+    for entry in payload.items:
+        product = db.query(Product).filter(Product.id == entry.product_id).first()
+        if not product:
+            raise HTTPException(status_code=404, detail=f"Product #{entry.product_id} not found")
+        unit_price = round(float(product.base_price_inr), 2)
+        line_total = round(unit_price * entry.quantity, 2)
+        subtotal_inr += line_total
+        max_lead_days = max(max_lead_days, int(product.lead_time_days or 7))
+        material_label = (entry.material_option or product.material or "Standard Grade").strip()
+        note_suffix = f" ({entry.remarks.strip()})" if entry.remarks and entry.remarks.strip() else ""
+        resolved_items.append(
+            {
+                "product": product,
+                "quantity": entry.quantity,
+                "material": material_label,
+                "item_name": f"{product.name}{note_suffix}",
+                "unit_price": unit_price,
+                "line_total": line_total,
+            }
+        )
+
+    subtotal_inr = round(subtotal_inr, 2)
+    cgst_inr = round(subtotal_inr * 0.09, 2)
+    sgst_inr = round(subtotal_inr * 0.09, 2)
+    gst_inr = round(cgst_inr + sgst_inr, 2)
+    total_inr = round(subtotal_inr + gst_inr, 2)
+
+    next_order_seq = (db.query(func.coalesce(func.max(CustomerOrder.id), 0)).scalar() or 0) + 1
+    ord_num = f"ORD-KPC-{2600 + next_order_seq}"
+    expected_date = (datetime.now(timezone.utc) + timedelta(days=max_lead_days)).strftime("%Y-%m-%d")
+
+    company_tag = payload.company_name.strip() if payload.company_name else (
+        current_user.business_profile.company_name if current_user.business_profile else current_user.full_name
+    )
+    gstin_tag = f" | GSTIN: {payload.gstin.strip()}" if payload.gstin and payload.gstin.strip() else ""
+    user_notes = f" | Buyer Note: {payload.notes.strip()}" if payload.notes and payload.notes.strip() else ""
+    order_notes = (
+        f"Direct E-Commerce Checkout | Buyer: {company_tag}{gstin_tag} | "
+        f"Phone: {payload.contact_phone.strip()} | Dispatch To: {payload.shipping_address.strip()} | "
+        f"Payment: {payload.payment_method}{user_notes}"
+    )
+
+    order = CustomerOrder(
+        order_number=ord_num,
+        customer_id=current_user.id,
+        quotation_id=None,
+        status="ORDER_CREATED",
+        subtotal_inr=subtotal_inr,
+        gst_inr=gst_inr,
+        total_amount_inr=total_inr,
+        payment_status="PENDING",
+        expected_delivery_date=expected_date,
+        notes=order_notes,
+    )
+    db.add(order)
+    db.flush()
+
+    for item in resolved_items:
+        db.add(
+            OrderItem(
+                order_id=order.id,
+                product_id=item["product"].id,
+                item_name=item["item_name"],
+                material=item["material"],
+                quantity=item["quantity"],
+                unit_price_inr=item["unit_price"],
+                line_total_inr=item["line_total"],
+            )
+        )
+
+    next_job_seq = (db.query(func.coalesce(func.max(ProductionJob.id), 0)).scalar() or 0) + 1
+    job_num = f"JOB-KPC-{100 + next_job_seq}"
+    first_title = resolved_items[0]["product"].name
+    title_summary = first_title if len(resolved_items) == 1 else f"{first_title} + {len(resolved_items) - 1} more"
+
+    job = ProductionJob(
+        job_code=job_num,
+        order_id=order.id,
+        assigned_employee_id=None,
+        title=title_summary[:150],
+        current_stage="ORDER_CREATED",
+        progress_percent=5,
+        priority="NORMAL",
+        workstation="Unassigned (Pending Shop Allocation)",
+        instructions=order_notes,
+        status="ACTIVE",
+        target_end_date=expected_date,
+    )
+    db.add(job)
+    db.flush()
+
+    db.add(
+        ProductionUpdate(
+            job_id=job.id,
+            updated_by_id=current_user.id,
+            stage="ORDER_CREATED",
+            progress_percent=5,
+            remarks=f"Direct online order {ord_num} placed via Store Checkout ({payload.payment_method}).",
+        )
+    )
+
+    next_inv_seq = (db.query(func.coalesce(func.max(CustomerInvoice.id), 0)).scalar() or 0) + 1
+    inv_num = f"INV-KPC-26-{next_inv_seq:03d}"
+    invoice = CustomerInvoice(
+        invoice_number=inv_num,
+        order_id=order.id,
+        customer_id=current_user.id,
+        subtotal_inr=subtotal_inr,
+        cgst_inr=cgst_inr,
+        sgst_inr=sgst_inr,
+        igst_inr=0,
+        total_amount_inr=total_inr,
+        hsn_sac_code="8480",
+        status="ISSUED",
+    )
+    db.add(invoice)
+    db.flush()
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role=current_user.role.name if current_user.role else "CUSTOMER",
+        action="DIRECT_CHECKOUT_ORDER",
+        entity_type="ORDER",
+        entity_id=str(order.id),
+        details={
+            "order_number": ord_num,
+            "invoice_number": inv_num,
+            "total_amount_inr": total_inr,
+            "items_count": len(resolved_items),
+        },
+        notify_role="ADMIN",
+        notify_title=f"New Online Order {ord_num}",
+        notify_message=f"{company_tag} placed direct order {ord_num} (INR {total_inr:,.2f} incl. GST).",
+        link_tab="orders",
+    )
+    db.commit()
+
+    refreshed = (
+        db.query(CustomerOrder)
+        .options(
+            joinedload(CustomerOrder.customer).joinedload(User.business_profile),
+            joinedload(CustomerOrder.items),
+            joinedload(CustomerOrder.deliveries),
+            joinedload(CustomerOrder.production_jobs).joinedload(ProductionJob.assigned_employee),
+            joinedload(CustomerOrder.production_jobs).joinedload(ProductionJob.updates).joinedload(ProductionUpdate.updated_by),
+            joinedload(CustomerOrder.production_jobs).joinedload(ProductionJob.issues).joinedload(ProductionIssue.reported_by),
+        )
+        .filter(CustomerOrder.id == order.id)
+        .first()
+    )
+    serialized = _serialize_order(refreshed)
+    serialized["invoice"] = {
+        "id": invoice.id,
+        "invoice_number": invoice.invoice_number,
+        "subtotal_inr": float(invoice.subtotal_inr),
+        "cgst_inr": float(invoice.cgst_inr),
+        "sgst_inr": float(invoice.sgst_inr),
+        "total_amount_inr": float(invoice.total_amount_inr),
+        "status": invoice.status,
+    }
+
+    await ws_manager.broadcast_event(
+        "ORDER_CREATED",
+        {"order_id": order.id, "order_number": ord_num},
+        target_roles=["ADMIN", "CUSTOMER"],
+    )
+    return serialized

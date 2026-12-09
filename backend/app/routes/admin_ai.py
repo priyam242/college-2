@@ -11,14 +11,22 @@ from app.models import (
     AIInteraction,
     AuditLog,
     BackupLog,
+    Complaint,
+    CustomerInvoice,
     CustomerOrder,
+    Delivery,
+    Inquiry,
     InventoryStock,
+    Notification,
     Payment,
     Product,
     ProductionIssue,
     ProductionJob,
+    ProductionUpdate,
+    PurchaseOrder,
     Quotation,
     RawMaterial,
+    Review,
     RFQ,
     Role,
     SystemSetting,
@@ -243,6 +251,102 @@ async def reset_user_password(
         "email": user.email,
         "role_name": user.role.name if user.role else "CUSTOMER",
         "message": f"Password updated for {user.email}",
+    }
+
+
+@router.delete("/users/{user_id}")
+async def delete_user_account(
+    user_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    """Permanently delete a Customer or Employee account while safely cleaning up FK links."""
+    user = db.query(User).options(joinedload(User.role)).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.id == current_user.id:
+        raise HTTPException(status_code=400, detail="Cannot delete the active administrator account")
+
+    target_email = user.email
+    target_role = user.role.name if user.role else "CUSTOMER"
+
+    # Unlink / reassign staff references so shop-floor logs and POs remain intact
+    db.query(ProductionJob).filter(ProductionJob.assigned_employee_id == user.id).update(
+        {ProductionJob.assigned_employee_id: None}, synchronize_session=False
+    )
+    db.query(ProductionUpdate).filter(ProductionUpdate.updated_by_id == user.id).update(
+        {ProductionUpdate.updated_by_id: current_user.id}, synchronize_session=False
+    )
+    db.query(ProductionIssue).filter(ProductionIssue.reported_by_id == user.id).update(
+        {ProductionIssue.reported_by_id: current_user.id}, synchronize_session=False
+    )
+    db.query(PurchaseOrder).filter(PurchaseOrder.created_by_id == user.id).update(
+        {PurchaseOrder.created_by_id: current_user.id}, synchronize_session=False
+    )
+    db.query(Quotation).filter(
+        Quotation.created_by_id == user.id, Quotation.customer_id != user.id
+    ).update({Quotation.created_by_id: current_user.id}, synchronize_session=False)
+
+    # Clear user-owned nullable references
+    db.query(AuditLog).filter(AuditLog.user_id == user.id).update(
+        {AuditLog.user_id: None}, synchronize_session=False
+    )
+    db.query(Inquiry).filter(Inquiry.user_id == user.id).update(
+        {Inquiry.user_id: None}, synchronize_session=False
+    )
+    db.query(AIInteraction).filter(AIInteraction.user_id == user.id).update(
+        {AIInteraction.user_id: None}, synchronize_session=False
+    )
+
+    # Delete user-owned feedback and notifications
+    db.query(Notification).filter(Notification.user_id == user.id).delete(synchronize_session=False)
+    db.query(Complaint).filter(Complaint.user_id == user.id).delete(synchronize_session=False)
+    db.query(Review).filter(Review.user_id == user.id).delete(synchronize_session=False)
+
+    # Delete customer orders + child billing records safely
+    customer_orders = db.query(CustomerOrder).filter(CustomerOrder.customer_id == user.id).all()
+    if customer_orders:
+        order_ids = [o.id for o in customer_orders]
+        db.query(Payment).filter(Payment.order_id.in_(order_ids)).delete(synchronize_session=False)
+        db.query(CustomerInvoice).filter(CustomerInvoice.order_id.in_(order_ids)).delete(synchronize_session=False)
+        db.query(Delivery).filter(Delivery.order_id.in_(order_ids)).delete(synchronize_session=False)
+        for o in customer_orders:
+            db.delete(o)
+        db.flush()
+
+    db.query(CustomerInvoice).filter(CustomerInvoice.customer_id == user.id).delete(synchronize_session=False)
+
+    for q in db.query(Quotation).filter(Quotation.customer_id == user.id).all():
+        db.delete(q)
+    for r in db.query(RFQ).filter(RFQ.customer_id == user.id).all():
+        db.delete(r)
+    db.flush()
+
+    db.delete(user)
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="USER_DELETED",
+        entity_type="USER",
+        entity_id=str(user_id),
+        details={"email": target_email, "role_name": target_role},
+    )
+    db.commit()
+
+    await ws_manager.broadcast_event(
+        "USER_DELETED",
+        {"user_id": user_id, "email": target_email, "role_name": target_role},
+        target_roles=["ADMIN"],
+    )
+    return {
+        "deleted": True,
+        "id": user_id,
+        "email": target_email,
+        "role_name": target_role,
+        "message": f"Account {target_email} permanently deleted",
     }
 
 

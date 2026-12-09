@@ -75,8 +75,15 @@ def test_clean_seed_and_company_branding(client: TestClient):
     admin_hdr = {"Authorization": f"Bearer {admin_token}"}
 
     users = client.get("/api/admin/users", headers=admin_hdr).json()
-    assert len(users) == 1
-    assert users[0]["email"] == "admin@khodelpattern.com"
+    assert len(users) == 3
+    emails = {u["email"]: u["role_name"] for u in users}
+    assert emails == {
+        "admin@khodelpattern.com": "ADMIN",
+        "employee@khodelpattern.com": "EMPLOYEE",
+        "customer@khodelpattern.com": "CUSTOMER",
+    }
+    assert "db_env_detected" in r_health.json()
+    assert "db_fallback_reason" in r_health.json()
 
     kpis = client.get("/api/admin/kpis", headers=admin_hdr).json()
     assert kpis["total_rfqs"] == 0
@@ -621,4 +628,116 @@ def test_password_change_and_admin_reset(client: TestClient):
     )
     assert r_ok.status_code == 200, r_ok.text
     _login(client, emp["email"], "NewEmpPass@99")
+
+
+def test_supabase_url_normalization_and_sanitization():
+    from app.database import _normalize_db_url, _sanitize_error_reason
+
+    quoted = '  "postgres://postgres.abc:SuperSecret99@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?pgbouncer=true&supa=base-pooler.x&connection_limit=1"  '
+    norm_url, cargs = _normalize_db_url(quoted)
+    assert norm_url.startswith("postgresql+psycopg2://postgres.abc:")
+    assert "pgbouncer" not in norm_url
+    assert "supa=" not in norm_url
+    assert "connection_limit" not in norm_url
+    assert cargs.get("sslmode") == "require"
+    assert cargs.get("connect_timeout") == 5
+
+    sanitized = _sanitize_error_reason(RuntimeError("could not connect to postgres://u:SuperSecret99@host/db"), norm_url)
+    assert "SuperSecret99" not in sanitized
+    assert "****" in sanitized
+
+
+def test_direct_checkout_and_admin_delete_user(client: TestClient):
+    admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+    cust_token = _login(client, "customer@khodelpattern.com", "Cust@123")
+    cust_hdr = {"Authorization": f"Bearer {cust_token}"}
+
+    # 1. Direct Buy Now / Cart Checkout creates CustomerOrder + OrderItem + ProductionJob + CustomerInvoice
+    prods = client.get("/api/catalogue/products").json()
+    p0, p1 = prods[0], prods[1]
+    r_checkout = client.post(
+        "/api/orders/direct-checkout",
+        headers=cust_hdr,
+        json={
+            "items": [
+                {"product_id": p0["id"], "quantity": 2, "material_option": p0["material"], "remarks": "Standard bore"},
+                {"product_id": p1["id"], "quantity": 1},
+            ],
+            "shipping_address": "Plot 42, GIDC Odhav, Ahmedabad - 382415",
+            "contact_phone": "+91 9879144556",
+            "company_name": "Mehta Foundry Works Pvt. Ltd.",
+            "gstin": "24AABCM1234F1Z5",
+            "payment_method": "UPI / NEFT Bank Transfer",
+        },
+    )
+    assert r_checkout.status_code == 201, r_checkout.text
+    order_data = r_checkout.json()
+    expected_sub = round(float(p0["base_price_inr"]) * 2 + float(p1["base_price_inr"]), 2)
+    assert order_data["subtotal_inr"] == pytest.approx(expected_sub, rel=1e-3)
+    assert order_data["gst_inr"] == pytest.approx(round(expected_sub * 0.18, 2), rel=1e-2)
+    assert len(order_data["items"]) == 2
+    assert len(order_data["jobs"]) == 1
+    assert order_data["invoice"]["invoice_number"].startswith("INV-KPC-26-")
+
+    # 2. Admin permanently deletes a newly created Employee and a newly registered Customer
+    users_before = client.get("/api/admin/users", headers=admin_hdr).json()
+    r_new_emp = client.post(
+        "/api/admin/employees",
+        headers=admin_hdr,
+        json={
+            "full_name": "Temp Staff",
+            "email": "tempstaff@khodelpattern.com",
+            "phone": "+91 9825000011",
+            "department": "Wooden Pattern Shop",
+            "password": "TempEmp@123",
+        },
+    )
+    assert r_new_emp.status_code == 201, r_new_emp.text
+    temp_emp_id = r_new_emp.json()["id"]
+
+    r_new_cust = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Temp Buyer",
+            "email": "tempbuyer@example.com",
+            "phone": "+91 9898000022",
+            "password": "TempCust@123",
+            "company_name": "Temp Castings",
+        },
+    )
+    assert r_new_cust.status_code == 201, r_new_cust.text
+    temp_cust_id = r_new_cust.json()["user"]["id"]
+    temp_cust_hdr = {"Authorization": f"Bearer {r_new_cust.json()['access_token']}"}
+
+    # Have the temporary customer place an order so cascade deletion is tested end-to-end
+    r_temp_order = client.post(
+        "/api/orders/direct-checkout",
+        headers=temp_cust_hdr,
+        json={
+            "items": [{"product_id": p0["id"], "quantity": 1}],
+            "shipping_address": "Vatva GIDC, Ahmedabad",
+            "contact_phone": "+91 9898000022",
+            "payment_method": "50% Advance / Pay on Dispatch",
+        },
+    )
+    assert r_temp_order.status_code == 201, r_temp_order.text
+
+    # Delete Employee -> 200 & login fails with 401
+    r_del_emp = client.delete(f"/api/admin/users/{temp_emp_id}", headers=admin_hdr)
+    assert r_del_emp.status_code == 200, r_del_emp.text
+    assert client.post("/api/auth/login", json={"email": "tempstaff@khodelpattern.com", "password": "TempEmp@123"}).status_code == 401
+
+    # Delete Customer (with order + invoice + job + business profile) -> 200 & login fails with 401
+    r_del_cust = client.delete(f"/api/admin/users/{temp_cust_id}", headers=admin_hdr)
+    assert r_del_cust.status_code == 200, r_del_cust.text
+    assert client.post("/api/auth/login", json={"email": "tempbuyer@example.com", "password": "TempCust@123"}).status_code == 401
+
+    users_after = client.get("/api/admin/users", headers=admin_hdr).json()
+    assert len(users_after) == len(users_before)
+
+    # Admin cannot self-delete
+    admin_me = client.get("/api/auth/me", headers=admin_hdr).json()
+    assert client.delete(f"/api/admin/users/{admin_me['id']}", headers=admin_hdr).status_code == 400
+
 

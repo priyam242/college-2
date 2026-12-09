@@ -7,8 +7,8 @@ import InvoiceModal from './InvoiceModal';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
 
-export default function CustomerPortal({ user, refreshTrigger, prefilledProduct, onClearPrefill }) {
-  const [tab, setTab] = useState(prefilledProduct ? 'rfq' : 'orders');
+export default function CustomerPortal({ user, refreshTrigger, prefilledProduct, onClearPrefill, requestedTab }) {
+  const [tab, setTab] = useState(prefilledProduct ? 'rfq' : requestedTab?.tab || 'orders');
   const [rfqs, setRfqs] = useState([]);
   const [quotes, setQuotes] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -61,6 +61,12 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
 
   const [reviewForm, setReviewForm] = useState({ product_id: '', rating: 5, title: '', comment: '' });
   const [compForm, setCompForm] = useState({ order_id: '', subject: '', description: '', priority: 'MEDIUM' });
+
+  useEffect(() => {
+    if (requestedTab?.tab && !prefilledProduct) {
+      setTab(requestedTab.tab);
+    }
+  }, [requestedTab]);
 
   useEffect(() => {
     if (prefilledProduct) {

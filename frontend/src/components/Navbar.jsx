@@ -1,88 +1,182 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { KPC_BRAND } from '../constants';
 import KPCLogo from './KPCLogo';
 
 export default function Navbar({
   user,
   activeView,
-  setActiveView,
-  wsConnected,
-  notifications,
+  searchQuery,
+  onSearchChange,
+  onSearchSubmit,
+  onNavigateHome,
+  onNavigateAllProducts,
+  onNavigateCustomRFQ,
+  onNavigateGallery,
+  onNavigatePortalTab,
+  cartCount = 0,
+  onOpenCart,
+  notifications = [],
   onMarkAllRead,
   onOpenAuth,
   onLogout,
   customLogoUrl,
 }) {
+  const [localSearch, setLocalSearch] = useState(searchQuery || '');
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const firstName = user?.full_name ? user.full_name.trim().split(/\s+/)[0] : 'Partner';
+
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    onSearchChange?.(localSearch);
+    onSearchSubmit?.(localSearch);
+  };
+
+  const ordersTabKey =
+    user?.role_name === 'EMPLOYEE' ? 'jobs' : 'orders';
+  const dashboardTabKey =
+    user?.role_name === 'ADMIN' ? 'dashboard' : user?.role_name === 'EMPLOYEE' ? 'jobs' : 'orders';
+  const profileTabKey =
+    user?.role_name === 'ADMIN' ? 'users' : 'profile';
+
+  const roleFriendlyLabel =
+    user?.role_name === 'ADMIN'
+      ? 'Administrator'
+      : user?.role_name === 'EMPLOYEE'
+      ? 'Workshop Engineer'
+      : 'Customer Account';
 
   return (
-    <nav className="navbar navbar-expand-lg navbar-dark bg-kpc-slate sticky-top shadow-sm border-bottom border-secondary border-opacity-25 no-print">
-      <div className="container-fluid px-3 px-lg-4">
+    <nav className="navbar navbar-expand-xl navbar-dark bg-kpc-slate sticky-top shadow-sm border-bottom border-secondary border-opacity-25 no-print">
+      <div className="container-fluid px-3 px-xl-4 gap-2">
+        {/* Left: KPC Brand Logo -> Always navigates Home */}
         <button
-          className="navbar-brand btn btn-link text-decoration-none d-flex align-items-center gap-2 p-0"
-          onClick={() => setActiveView('visitor')}
+          type="button"
+          className="navbar-brand btn btn-link text-decoration-none d-flex align-items-center gap-2 p-0 me-2"
+          onClick={onNavigateHome}
         >
-          <KPCLogo size={42} customLogoUrl={customLogoUrl} />
+          <KPCLogo size={40} customLogoUrl={customLogoUrl} />
           <div className="text-start lh-sm">
             <div className="fw-bold text-white fs-6">{KPC_BRAND.name}</div>
-            <div className="font-mono" style={{ fontSize: '0.68rem', color: '#93C5FD' }}>
-              {KPC_BRAND.tagline}
+            <div className="d-none d-sm-block font-mono" style={{ fontSize: '0.66rem', color: '#93C5FD' }}>
+              Industrial Pattern &amp; CNC Store
             </div>
           </div>
         </button>
 
-        <button
-          className="navbar-toggler"
-          type="button"
-          data-bs-toggle="collapse"
-          data-bs-target="#kpcNavbar"
-        >
-          <span className="navbar-toggler-icon"></span>
-        </button>
+        {/* Mobile quick Cart + Toggler */}
+        <div className="d-flex align-items-center gap-2 d-xl-none ms-auto">
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-light position-relative"
+            onClick={onOpenCart}
+            aria-label="Open Cart"
+          >
+            <i className="bi bi-cart3"></i>
+            {cartCount > 0 && (
+              <span className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-kpc-amber font-mono">
+                {cartCount}
+              </span>
+            )}
+          </button>
+          <button
+            className="navbar-toggler"
+            type="button"
+            data-bs-toggle="collapse"
+            data-bs-target="#kpcNavbar"
+            aria-label="Toggle navigation"
+          >
+            <span className="navbar-toggler-icon"></span>
+          </button>
+        </div>
 
         <div className="collapse navbar-collapse" id="kpcNavbar">
-          <ul className="navbar-nav me-auto ms-lg-4 gap-1">
+          {/* Center: Global Search + Clean Store Links */}
+          <form
+            onSubmit={handleFormSubmit}
+            className="d-flex flex-grow-1 mx-xl-3 my-2 my-xl-0"
+            style={{ maxWidth: '420px' }}
+          >
+            <div className="input-group input-group-sm">
+              <input
+                type="search"
+                className="form-control bg-white text-dark border-0"
+                placeholder="Search patterns, core boxes, CNC dies..."
+                value={localSearch}
+                onChange={(e) => {
+                  setLocalSearch(e.target.value);
+                  onSearchChange?.(e.target.value);
+                }}
+              />
+              <button className="btn btn-kpc-amber px-3" type="submit" aria-label="Search Products">
+                <i className="bi bi-search"></i>
+              </button>
+            </div>
+          </form>
+
+          <ul className="navbar-nav me-auto align-items-xl-center gap-xl-1">
             <li className="nav-item">
               <button
-                className={`nav-link btn btn-link ${activeView === 'visitor' ? 'active fw-bold text-white' : 'text-white-50'}`}
-                onClick={() => setActiveView('visitor')}
+                type="button"
+                className={`nav-link btn btn-link text-nowrap ${activeView === 'home' ? 'active fw-bold text-white' : 'text-white-75'}`}
+                onClick={onNavigateHome}
               >
-                <i className="bi bi-shop me-1"></i> Catalogue &amp; Public Site
+                Home
               </button>
             </li>
-            {user && (
-              <li className="nav-item">
-                <button
-                  className={`nav-link btn btn-link ${activeView === 'portal' ? 'active fw-bold text-white' : 'text-white-50'}`}
-                  onClick={() => setActiveView('portal')}
-                >
-                  <i className="bi bi-speedometer2 me-1"></i> {user.role_name} Portal
-                </button>
-              </li>
-            )}
+            <li className="nav-item">
+              <button
+                type="button"
+                className={`nav-link btn btn-link text-nowrap ${activeView === 'all_products' || activeView === 'product' ? 'active fw-bold text-white' : 'text-white-75'}`}
+                onClick={onNavigateAllProducts}
+              >
+                All Products
+              </button>
+            </li>
+            <li className="nav-item">
+              <button
+                type="button"
+                className="nav-link btn btn-link text-nowrap text-white-75"
+                onClick={onNavigateCustomRFQ}
+              >
+                Custom CAD Order (RFQ)
+              </button>
+            </li>
+            <li className="nav-item">
+              <button
+                type="button"
+                className={`nav-link btn btn-link text-nowrap ${activeView === 'gallery' ? 'active fw-bold text-white' : 'text-white-75'}`}
+                onClick={onNavigateGallery}
+              >
+                Work Gallery
+              </button>
+            </li>
           </ul>
 
-          <div className="d-flex flex-wrap align-items-center gap-2 mt-2 mt-lg-0">
-            <span
-              className="badge rounded-pill bg-dark bg-opacity-50 border border-secondary px-2 py-2 d-flex align-items-center gap-2"
-              title="Khodel Pattern Craft Live Platform Status"
+          {/* Right: Cart Badge + Auth / Profile Dropdown */}
+          <div className="d-flex flex-wrap align-items-center gap-2 mt-2 mt-xl-0">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-light position-relative d-none d-xl-inline-flex align-items-center gap-2 px-3"
+              onClick={onOpenCart}
+              title="View Shopping Cart"
             >
-              <span
-                className="live-dot"
-                style={{ background: wsConnected ? '#22c55e' : '#f59e0b' }}
-              ></span>
-              <span style={{ fontSize: '0.72rem' }}>
-                {wsConnected ? 'Online' : 'Connecting'}
-              </span>
-            </span>
+              <i className="bi bi-cart3"></i>
+              <span>Cart</span>
+              {cartCount > 0 && (
+                <span className="badge rounded-pill bg-kpc-amber text-white font-mono">
+                  {cartCount}
+                </span>
+              )}
+            </button>
 
             {user ? (
               <>
                 <div className="dropdown">
                   <button
-                    className="btn btn-sm btn-outline-light position-relative dropdown-toggle"
+                    className="btn btn-sm btn-outline-light position-relative"
                     data-bs-toggle="dropdown"
                     aria-expanded="false"
+                    aria-label="Notifications"
                   >
                     <i className="bi bi-bell-fill"></i>
                     {unreadCount > 0 && (
@@ -96,7 +190,7 @@ export default function Navbar({
                     style={{ width: '320px', maxHeight: '360px', overflowY: 'auto' }}
                   >
                     <div className="d-flex justify-content-between align-items-center px-2 pb-2 border-bottom">
-                      <strong className="small text-kpc-navy">Live Alerts</strong>
+                      <strong className="small text-kpc-slate">Notifications</strong>
                       <button className="btn btn-link btn-sm p-0 text-decoration-none" onClick={onMarkAllRead}>
                         Mark all read
                       </button>
@@ -109,7 +203,7 @@ export default function Navbar({
                           key={n.id}
                           className={`p-2 border-bottom small ${n.is_read ? 'bg-white' : 'bg-light fw-semibold'}`}
                         >
-                          <div className="text-kpc-navy">{n.title}</div>
+                          <div className="text-kpc-slate">{n.title}</div>
                           <div className="text-muted" style={{ fontSize: '0.76rem' }}>
                             {n.message}
                           </div>
@@ -119,18 +213,64 @@ export default function Navbar({
                   </div>
                 </div>
 
-                <div className="d-flex align-items-center gap-2 bg-white bg-opacity-10 rounded px-2 py-1 text-white">
-                  <span className="badge bg-kpc-cobalt font-mono">{user.role_name}</span>
-                  <span className="small fw-semibold d-none d-md-inline">{user.full_name}</span>
+                <div className="dropdown">
+                  <button
+                    className="btn btn-sm btn-kpc-amber fw-semibold dropdown-toggle px-3"
+                    type="button"
+                    data-bs-toggle="dropdown"
+                    aria-expanded="false"
+                  >
+                    Hi, {firstName}
+                  </button>
+                  <ul className="dropdown-menu dropdown-menu-end shadow-lg" style={{ minWidth: '220px' }}>
+                    <li className="px-3 py-2 border-bottom">
+                      <div className="fw-bold small text-kpc-slate">{user.full_name}</div>
+                      <div className="text-muted" style={{ fontSize: '0.75rem' }}>{roleFriendlyLabel}</div>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        className="dropdown-item small py-2"
+                        onClick={() => onNavigatePortalTab(ordersTabKey)}
+                      >
+                        <i className="bi bi-bag-check me-2 text-kpc-cobalt"></i>
+                        {user.role_name === 'EMPLOYEE' ? 'My Assigned Jobs' : 'My Orders'}
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        className="dropdown-item small py-2"
+                        onClick={() => onNavigatePortalTab(dashboardTabKey)}
+                      >
+                        <i className="bi bi-speedometer2 me-2 text-kpc-cobalt"></i>My Dashboard
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        className="dropdown-item small py-2"
+                        onClick={() => onNavigatePortalTab(profileTabKey)}
+                      >
+                        <i className="bi bi-person-gear me-2 text-kpc-cobalt"></i>Profile &amp; Password
+                      </button>
+                    </li>
+                    <li><hr className="dropdown-divider my-1" /></li>
+                    <li>
+                      <button
+                        type="button"
+                        className="dropdown-item small py-2 text-danger fw-semibold"
+                        onClick={onLogout}
+                      >
+                        <i className="bi bi-box-arrow-right me-2"></i>Sign Out
+                      </button>
+                    </li>
+                  </ul>
                 </div>
-
-                <button className="btn btn-sm btn-kpc-amber" onClick={onLogout}>
-                  <i className="bi bi-box-arrow-right me-1"></i>Logout
-                </button>
               </>
             ) : (
-              <button className="btn btn-sm btn-kpc-amber fw-semibold px-3" onClick={onOpenAuth}>
-                <i className="bi bi-person-lock me-1"></i>Portal Login / Register
+              <button type="button" className="btn btn-sm btn-kpc-amber fw-semibold px-3" onClick={() => onOpenAuth('CUSTOMER')}>
+                <i className="bi bi-person-circle me-1"></i>Login / Register
               </button>
             )}
           </div>

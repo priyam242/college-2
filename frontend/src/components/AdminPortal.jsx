@@ -9,8 +9,8 @@ import PasswordInput from './PasswordInput';
 import ChangePasswordCard from './ChangePasswordCard';
 import AdminMediaHub from './AdminMediaHub';
 
-export default function AdminPortal({ user, refreshTrigger }) {
-  const [tab, setTab] = useState('dashboard');
+export default function AdminPortal({ user, refreshTrigger, requestedTab }) {
+  const [tab, setTab] = useState(requestedTab?.tab || 'dashboard');
   const [kpis, setKpis] = useState(null);
   const [rfqs, setRfqs] = useState([]);
   const [quotes, setQuotes] = useState([]);
@@ -30,6 +30,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
   const [companyInfo, setCompanyInfo] = useState(null);
   const [mediaAssets, setMediaAssets] = useState([]);
   const [usersList, setUsersList] = useState([]);
+  const [userRoleFilter, setUserRoleFilter] = useState('ALL');
   const [resetPwdModalUser, setResetPwdModalUser] = useState(null);
   const [resetPwdValue, setResetPwdValue] = useState('');
   const [connError, setConnError] = useState(false);
@@ -90,6 +91,12 @@ export default function AdminPortal({ user, refreshTrigger }) {
     unit_price_inr: 410,
     expected_date: '2026-12-20',
   });
+
+  useEffect(() => {
+    if (requestedTab?.tab) {
+      setTab(requestedTab.tab);
+    }
+  }, [requestedTab]);
 
   const loadAll = async () => {
     try {
@@ -618,6 +625,20 @@ export default function AdminPortal({ user, refreshTrigger }) {
       await loadAll();
     } catch (err) {
       setFeedback(err.message);
+    }
+  };
+
+  const handleDeleteUser = async (u) => {
+    if (!window.confirm(`Permanently remove ${u.full_name} (${u.email})? This deletes their account and access permanently.`)) {
+      return;
+    }
+    try {
+      const res = await apiFetch(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+      realtimeBus.publishLocal('USER_DELETED', { id: u.id });
+      setFeedback(res.message || `Account ${u.email} removed permanently.`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Remove Account Error: ${err.message}`);
     }
   };
 
@@ -1588,9 +1609,27 @@ export default function AdminPortal({ user, refreshTrigger }) {
           </div>
           <div className="col-lg-8">
             <div className="kpc-card p-3">
-              <h6 className="fw-bold text-kpc-slate mb-3">
-                Registered Accounts &amp; Staff Directory ({usersList.length})
-              </h6>
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <h6 className="fw-bold text-kpc-slate mb-0">
+                  Registered Accounts &amp; Staff Directory ({usersList.length})
+                </h6>
+                <div className="btn-group btn-group-sm" role="group" aria-label="Filter users by role">
+                  {[
+                    ['ALL', `All (${usersList.length})`],
+                    ['CUSTOMER', `Customers (${usersList.filter((u) => u.role_name === 'CUSTOMER').length})`],
+                    ['EMPLOYEE', `Employees (${usersList.filter((u) => u.role_name === 'EMPLOYEE').length})`],
+                  ].map(([roleKey, label]) => (
+                    <button
+                      key={roleKey}
+                      type="button"
+                      className={`btn ${userRoleFilter === roleKey ? 'btn-kpc-slate' : 'btn-outline-secondary'}`}
+                      onClick={() => setUserRoleFilter(roleKey)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="table-responsive">
                 <table className="table table-sm align-middle small mb-0">
                   <thead className="table-light">
@@ -1603,7 +1642,9 @@ export default function AdminPortal({ user, refreshTrigger }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {usersList.map((u) => (
+                    {usersList
+                      .filter((u) => userRoleFilter === 'ALL' || u.role_name === userRoleFilter)
+                      .map((u) => (
                       <tr key={u.id}>
                         <td>
                           <div className="fw-bold">{u.full_name}</div>
@@ -1627,7 +1668,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
                           </span>
                         </td>
                         <td className="text-end">
-                          <div className="d-inline-flex gap-1">
+                          <div className="d-inline-flex flex-wrap gap-1 justify-content-end">
                             <button
                               type="button"
                               className="btn btn-sm py-0 btn-outline-kpc-cobalt"
@@ -1639,12 +1680,23 @@ export default function AdminPortal({ user, refreshTrigger }) {
                               Reset Password
                             </button>
                             {u.id !== user.id ? (
-                              <button
-                                className={`btn btn-sm py-0 ${u.status === 'ACTIVE' ? 'btn-outline-danger' : 'btn-outline-success'}`}
-                                onClick={() => handleToggleUserStatus(u)}
-                              >
-                                {u.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  className={`btn btn-sm py-0 ${u.status === 'ACTIVE' ? 'btn-outline-warning' : 'btn-outline-success'}`}
+                                  onClick={() => handleToggleUserStatus(u)}
+                                >
+                                  {u.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm py-0 btn-outline-danger"
+                                  onClick={() => handleDeleteUser(u)}
+                                  title="Permanently remove user account"
+                                >
+                                  <i className="bi bi-trash me-1"></i>Remove
+                                </button>
+                              </>
                             ) : (
                               <span className="badge bg-light text-muted border font-mono align-self-center">Owner</span>
                             )}

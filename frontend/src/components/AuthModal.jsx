@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { apiFetch, setTabAuth } from '../services/api';
 import { KPC_BRAND } from '../constants';
 import PasswordInput from './PasswordInput';
 
-export default function AuthModal({ show, onClose, onLoginSuccess }) {
-  const [mode, setMode] = useState('login');
+export default function AuthModal({ show, onClose, onLoginSuccess, initialRole = 'CUSTOMER', authNotice = '' }) {
+  const [loginRole, setLoginRole] = useState(initialRole || 'CUSTOMER');
+  const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -21,7 +22,23 @@ export default function AuthModal({ show, onClose, onLoginSuccess }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (show) {
+      setLoginRole(initialRole || 'CUSTOMER');
+      setMode('login');
+      setError('');
+    }
+  }, [show, initialRole]);
+
   if (!show) return null;
+
+  const selectRole = (role) => {
+    setLoginRole(role);
+    if (role !== 'CUSTOMER') {
+      setMode('login');
+    }
+    setError('');
+  };
 
   const performLogin = async (loginEmail, loginPassword) => {
     setError('');
@@ -65,16 +82,16 @@ export default function AuthModal({ show, onClose, onLoginSuccess }) {
   };
 
   return (
-    <div className="modal d-block" style={{ backgroundColor: 'rgba(15, 44, 89, 0.65)' }}>
+    <div className="modal d-block" style={{ backgroundColor: 'rgba(15, 44, 89, 0.68)', zIndex: 1060 }}>
       <div className="modal-dialog modal-lg modal-dialog-centered">
-        <div className="modal-content border-0 shadow-lg">
+        <div className="modal-content border-0 shadow-lg overflow-hidden">
           <div className="modal-header bg-kpc-slate text-white">
             <div className="d-flex align-items-center gap-2">
               <span className="kpc-logo-badge">{KPC_BRAND.initials}</span>
               <div>
-                <h5 className="modal-title mb-0">{KPC_BRAND.name} — Partner Portal</h5>
+                <h5 className="modal-title mb-0">{KPC_BRAND.name} — Sign In</h5>
                 <small className="text-white-50">
-                  Authorized Customer, Engineering Staff &amp; Management Access
+                  Industrial E-Commerce Checkout, Custom CAD RFQs &amp; Workshop Portal
                 </small>
               </div>
             </div>
@@ -82,71 +99,148 @@ export default function AuthModal({ show, onClose, onLoginSuccess }) {
           </div>
 
           <div className="modal-body p-4">
-            <ul className="nav nav-pills kpc-nav-pills mb-3">
-              <li className="nav-item">
+            {authNotice && (
+              <div className="alert alert-info py-2 small mb-3 d-flex align-items-center gap-2">
+                <i className="bi bi-info-circle-fill"></i>
+                <span>{authNotice}</span>
+              </div>
+            )}
+
+            {/* Clear Role Selector */}
+            <div className="row g-2 mb-3">
+              <div className="col-sm-5">
                 <button
-                  className={`nav-link ${mode === 'login' ? 'active' : ''}`}
+                  type="button"
+                  onClick={() => selectRole('CUSTOMER')}
+                  className={`w-100 text-start p-3 rounded-3 border transition ${
+                    loginRole === 'CUSTOMER'
+                      ? 'border-2 border-primary bg-primary bg-opacity-10'
+                      : 'bg-light border-secondary border-opacity-25'
+                  }`}
+                >
+                  <div className="fw-bold text-kpc-slate small">
+                    <i className="bi bi-person-badge me-1 text-kpc-cobalt"></i>👤 Customer
+                  </div>
+                  <div className="text-muted" style={{ fontSize: '0.75rem' }}>
+                    Buy Patterns, Track Orders &amp; Custom RFQs
+                  </div>
+                </button>
+              </div>
+              <div className="col-sm-5">
+                <button
+                  type="button"
+                  onClick={() => selectRole('EMPLOYEE')}
+                  className={`w-100 text-start p-3 rounded-3 border transition ${
+                    loginRole === 'EMPLOYEE'
+                      ? 'border-2 border-primary bg-primary bg-opacity-10'
+                      : 'bg-light border-secondary border-opacity-25'
+                  }`}
+                >
+                  <div className="fw-bold text-kpc-slate small">
+                    <i className="bi bi-wrench-adjustable me-1 text-kpc-cobalt"></i>🛠 Employee
+                  </div>
+                  <div className="text-muted" style={{ fontSize: '0.75rem' }}>
+                    Workshop &amp; CNC Staff Login
+                  </div>
+                </button>
+              </div>
+              <div className="col-sm-2">
+                <button
+                  type="button"
+                  onClick={() => selectRole('ADMIN')}
+                  className={`w-100 h-100 text-center p-2 rounded-3 border ${
+                    loginRole === 'ADMIN'
+                      ? 'border-2 border-dark bg-kpc-slate text-white'
+                      : 'bg-white text-muted border-secondary border-opacity-25'
+                  }`}
+                  title="Master Administrator Login"
+                >
+                  <i className="bi bi-shield-lock d-block fs-6 mb-1"></i>
+                  <span style={{ fontSize: '0.72rem' }} className="fw-semibold">Admin</span>
+                </button>
+              </div>
+            </div>
+
+            {loginRole === 'CUSTOMER' && (
+              <div className="d-flex justify-content-between align-items-center bg-light rounded px-3 py-2 mb-3 border">
+                <span className="small text-muted">
+                  {mode === 'login' ? 'New customer looking to order tooling?' : 'Already have a KPC customer account?'}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-kpc-cobalt fw-semibold"
                   onClick={() => {
-                    setMode('login');
+                    setMode(mode === 'login' ? 'register' : 'login');
                     setError('');
                   }}
                 >
-                  Partner Sign In
+                  {mode === 'login' ? 'New Customer? Create Account' : 'Back to Customer Sign In'}
                 </button>
-              </li>
-              <li className="nav-item">
-                <button
-                  className={`nav-link ${mode === 'register' ? 'active' : ''}`}
-                  onClick={() => {
-                    setMode('register');
-                    setError('');
-                  }}
-                >
-                  New B2B Customer Registration
-                </button>
-              </li>
-            </ul>
+              </div>
+            )}
+
+            {loginRole === 'EMPLOYEE' && (
+              <div className="alert alert-light border small py-2 mb-3 text-muted">
+                <i className="bi bi-building-lock me-2 text-kpc-cobalt"></i>
+                Employee accounts are issued by KPC Admin. Contact Odhav Unit-1 Supervisor for credential resets.
+              </div>
+            )}
+
+            {loginRole === 'ADMIN' && (
+              <div className="alert alert-light border small py-2 mb-3 text-muted">
+                <i className="bi bi-shield-check me-2 text-kpc-cobalt"></i>
+                Khodel Pattern Craft Administration &amp; Operations Sign In.
+              </div>
+            )}
 
             {error && <div className="alert alert-danger py-2 small">{error}</div>}
 
             {mode === 'login' ? (
-              <>
-                <p className="small text-muted mb-3">
-                  Sign in with your registered foundry customer account, workshop engineer credentials, or administrator login.
-                </p>
-
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    performLogin(email, password);
-                  }}
-                >
-                  <div className="mb-3">
-                    <label className="form-label small fw-semibold">Registered Email</label>
-                    <input
-                      type="email"
-                      className="form-control"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="name@company.com"
-                      required
-                    />
-                  </div>
-                  <div className="mb-3">
-                    <label className="form-label small fw-semibold">Password</label>
-                    <PasswordInput
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter password"
-                      autoComplete="current-password"
-                      required
-                    />
-                  </div>
-                  <button type="submit" disabled={loading} className="btn btn-kpc-navy w-100 fw-semibold">
-                    {loading ? 'Authenticating...' : 'Login to Portal'}
-                  </button>
-                </form>
-              </>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  performLogin(email, password);
+                }}
+              >
+                <div className="mb-3">
+                  <label className="form-label small fw-semibold">
+                    {loginRole === 'EMPLOYEE'
+                      ? 'Workshop Staff Email'
+                      : loginRole === 'ADMIN'
+                      ? 'Administrator Email'
+                      : 'Customer Email'}
+                  </label>
+                  <input
+                    type="email"
+                    className="form-control"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder={
+                      loginRole === 'EMPLOYEE'
+                        ? 'employee@khodelpattern.com'
+                        : loginRole === 'ADMIN'
+                        ? 'admin@khodelpattern.com'
+                        : 'customer@company.com'
+                    }
+                    required
+                  />
+                </div>
+                <div className="mb-3">
+                  <label className="form-label small fw-semibold">Password</label>
+                  <PasswordInput
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter password"
+                    autoComplete="current-password"
+                    required
+                  />
+                </div>
+                <button type="submit" disabled={loading} className="btn btn-kpc-navy w-100 fw-semibold py-2">
+                  {loading
+                    ? 'Authenticating...'
+                    : `Sign In as ${loginRole === 'ADMIN' ? 'Admin' : loginRole === 'EMPLOYEE' ? 'Employee' : 'Customer'}`}
+                </button>
+              </form>
             ) : (
               <form onSubmit={handleRegister}>
                 <div className="row g-2">
@@ -222,17 +316,18 @@ export default function AuthModal({ show, onClose, onLoginSuccess }) {
                     />
                   </div>
                   <div className="col-md-6">
-                    <label className="form-label small fw-semibold">Billing Address</label>
+                    <label className="form-label small fw-semibold">Shipping / Factory Address</label>
                     <input
                       type="text"
                       className="form-control"
                       value={regData.billing_address}
                       onChange={(e) => setRegData({ ...regData, billing_address: e.target.value })}
+                      placeholder="GIDC / Industrial Estate Address"
                     />
                   </div>
                 </div>
-                <button type="submit" disabled={loading} className="btn btn-kpc-cobalt w-100 mt-3 fw-semibold">
-                  {loading ? 'Creating Account...' : 'Register & Enter Customer Portal'}
+                <button type="submit" disabled={loading} className="btn btn-kpc-cobalt w-100 mt-3 fw-semibold py-2">
+                  {loading ? 'Creating Account...' : 'Create Customer Account & Continue'}
                 </button>
               </form>
             )}

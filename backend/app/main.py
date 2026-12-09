@@ -9,7 +9,15 @@ from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from app.config import settings
-from app.database import ACTIVE_DB_BACKEND, Base, SessionLocal, engine, get_db_session
+from app.database import (
+    ACTIVE_DB_BACKEND,
+    Base,
+    DB_ENV_DETECTED,
+    DB_FALLBACK_REASON,
+    SessionLocal,
+    engine,
+    get_db_session,
+)
 from app.models import (
     AuditLog,
     CustomerOrder,
@@ -125,6 +133,8 @@ def health_check():
         "status": "OK",
         "service": settings.APP_NAME,
         "database_backend": ACTIVE_DB_BACKEND,
+        "db_env_detected": DB_ENV_DETECTED,
+        "db_fallback_reason": DB_FALLBACK_REASON,
         "gstin": "24AAEFK7650C1ZM",
     }
 

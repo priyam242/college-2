@@ -6,8 +6,8 @@ import ProductionTracker from './ProductionTracker';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
 
-export default function EmployeePortal({ user, refreshTrigger }) {
-  const [tab, setTab] = useState('jobs');
+export default function EmployeePortal({ user, refreshTrigger, requestedTab }) {
+  const [tab, setTab] = useState(requestedTab?.tab || 'jobs');
   const [jobs, setJobs] = useState([]);
   const [materials, setMaterials] = useState([]);
   const [selectedJob, setSelectedJob] = useState(null);
@@ -45,6 +45,12 @@ export default function EmployeePortal({ user, refreshTrigger }) {
       setConnError(true);
     }
   };
+
+  useEffect(() => {
+    if (requestedTab?.tab) {
+      setTab(requestedTab.tab);
+    }
+  }, [requestedTab]);
 
   useEffect(() => {
     loadData();
