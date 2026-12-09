@@ -1,39 +1,38 @@
-KHODEL PATTERN CRAFT — PRODUCTION PERFORMANCE, SINGLE-TRIP BOOTSTRAP & UPLOAD LIMITS REPORT
-===============================================================================================
+# Khodel Pattern Craft — Live Vercel Login 500 Fix, Dynamic Schema Migration & AuthModal Redesign Report
 
-1. ARCHITECTURE & PERFORMANCE UPGRADES IMPLEMENTED
---------------------------------------------------
-- Single-Trip Portal Bootstrap API (`backend/app/routes/bootstrap.py`):
-  - `GET /api/bootstrap/admin`: Returns `{ kpis, rfqs, quotations, orders, jobs, employees, users, products, categories, media_assets, materials, suppliers, purchase_orders, invoices, payments, inquiries, complaints, audit_logs, settings, backups, company, notifications, database_backend, sync_version }` in 1 HTTP call & 1 DB session (replacing 19 parallel endpoint calls).
-  - `GET /api/bootstrap/customer`: Returns `{ profile, user, rfqs, quotations, orders, invoices, products, inquiries, complaints, notifications, company, sync_version }` in 1 HTTP call.
-  - `GET /api/bootstrap/employee`: Returns `{ jobs, materials, issues, notifications, sync_version }` in 1 HTTP call with zero customer/order pricing or invoice fields (`unit_cost_inr` excluded from `materials`, monetary keys absent from `jobs`).
-- Cold-Start Short-Circuit & Fast Login (`backend/app/main.py`, `backend/app/auth.py`, `backend/app/routes/auth.py`, `backend/app/database.py`):
-  - Added `DB_SCHEMA_VERSION = "2026.12.v3"` fast single-query check (`SELECT value FROM system_settings WHERE key = 'db_schema_version' LIMIT 1`) in `ensure_database_initialized()` so initialized/warm Supabase DBs skip `create_all`, `inspect`, `seed`, and `repair_*` loops.
-  - Updated `pwd_context` in `backend/app/auth.py` to `bcrypt__rounds=10` and added transparent hash upgrade on login when `pwd_context.needs_update(user.password_hash)` is true.
-  - Configured Vercel (`IS_VERCEL=True`) SQLAlchemy PostgreSQL pool to `pool_size=1, max_overflow=0, pool_timeout=12, pool_recycle=120, pool_pre_ping=True` in `backend/app/database.py`.
-- Frontend Single-Trip Hydration & Silent Retry (`frontend/src/services/api.js`, `App.jsx`, `AdminPortal.jsx`, `CustomerPortal.jsx`, `EmployeePortal.jsx`):
-  - Added `apiBootstrapOnce(path, force)` in `api.js` (150ms in-flight deduplication across StrictMode mounts).
-  - Portals retry once silently (350ms delay) before ever setting `connError` and keep previously loaded state intact if a transient sync failure occurs.
-  - `App.jsx` passes `onNotificationsSync` / `onBadgeCountSync` to portals and avoids duplicate `/api/billing/notifications` and customer summary bursts when inside portal view.
-- Smart Upload Guards & Cloud CAD Link (`frontend/src/utils/imageCompressor.js`, `models.py`, `routes/rfq.py`, `routes/media.py`, `routes/catalogue.py`, `routes/orders_production.py`, `routes/auth.py`, `routes/quotations.py`):
-  - Client-side canvas image compression (`maxWidth: 1600`, WebP quality `0.82`) + strict `2 MB` backend HTTP `413` enforcement for all image uploads.
-  - Strict `10 MB` CAD file size validation on frontend (`validateCadFiles`) and backend HTTP `413` enforcement (`MAX_CAD_BYTES = 10 * 1024 * 1024`) on `POST /api/rfqs`.
-  - Added `RFQ.external_cad_url` (`rfqs.external_cad_url` auto-migrated via `ensure_schema_migrations`) with UI input on `ProductDetailPage.jsx` & `CustomerPortal.jsx` and 1-click Cloud CAD Link buttons on `AdminPortal.jsx`, `EmployeePortal.jsx`, and `JobCardModal.jsx`.
+## 1. Root Causes Fixed for Live Vercel Login HTTP 500 (`backend/` & `requirements.txt`)
+- **Removed `passlib` Completely & Switched to Native `bcrypt` (`backend/app/auth.py`, `backend/app/routes/auth.py`, `requirements.txt`, `backend/requirements.txt`):**
+  - Replaced `CryptContext` from `passlib` with direct `bcrypt.hashpw(..., bcrypt.gensalt(rounds=10))` and `bcrypt.checkpw(...)` (safely truncating UTF-8 password bytes to 72 bytes and catching `(ValueError, TypeError)` without throwing 500s).
+  - Replaced `pwd_context.needs_update(...)` in `backend/app/routes/auth.py` with `needs_rehash(...)`.
+  - Removed `passlib[bcrypt]` from `requirements.txt` and `backend/requirements.txt` and specified `bcrypt>=4.1.0`.
+  - Static scan confirmed **`PASSLIB_MATCHES: 0`** across `d:\college 2\backend` (excluding `.venv`/`__pycache__`) and `d:\college 2\requirements.txt`.
+- **Dynamic Column Migration, Default Account Guard, Pool Sizing & Global Exception Handler (`backend/app/main.py`, `backend/app/database.py`):**
+  - Upgraded `DB_SCHEMA_VERSION` to `"2026.12.v4"`.
+  - Kept dynamic `ensure_schema_migrations(target_engine)` iterating `Base.metadata.sorted_tables` and inspecting columns to add any missing ORM column via `ALTER TABLE ... ADD COLUMN ...` (with safe `_default_sql_literal` handling including callable timestamp defaults).
+  - Added `repair_default_accounts(db)` ensuring `admin@khodelpattern.com`, `employee@khodelpattern.com`, and `customer@khodelpattern.com` exist with valid `$2a$`/`$2b$`/`$2y$` bcrypt hashes if missing/corrupted.
+  - Added `@app.middleware("http") lazy_bootstrap_guard` and `@app.exception_handler(Exception)` returning sanitized JSON details without exposing DB URLs/credentials.
+  - Updated Vercel PostgreSQL `engine_kwargs` in `backend/app/database.py` to `pool_size=1, max_overflow=2, pool_timeout=15, pool_recycle=120, pool_pre_ping=True`.
 
-2. CLEAN LOCAL DATABASE VERIFICATION (`kpc_erp.db`)
-----------------------------------------------------
-- Admin Owner: `Kaushik Mistry (Proprietor)` (`admin@khodelpattern.com` / `Admin@123`)
-- Employee Staff: `Workshop Staff` (`employee@khodelpattern.com` / `Emp@123`)
-- Customer Account: `Customer Account` (`customer@khodelpattern.com` / `Cust@123`)
-- Verified Record Counts: `users: 3, products: 3, media: 10, rfqs: 0, quotations: 0, orders: 0, materials: 0, suppliers: 0`
+## 2. Symmetrical 3-Column `AuthModal.jsx` UI Redesign (`frontend/src/components/AuthModal.jsx`)
+- Redesigned role tabs (`Customer`, `Workshop Staff`, `Admin`) into an equal-width 3-column CSS Grid segmented track (`gridTemplateColumns: 'repeat(3, 1fr)'`).
+- Framed `<KPCLogo size={38} />` cleanly inside the `#0B132B` modal header, removed the redundant bordered `"Khodel Pattern Craft Administration & Operations Sign In."` alert box, replaced it with a concise 1-line helper caption, kept `Sign In` / `Create New Account` segmented toggle under `Customer`, preserved `PasswordInput` eye toggles, and added a loading spinner (`Signing in...`).
 
-3. AUTOMATED VERIFICATION RESULTS (POST-FINAL-EDIT)
----------------------------------------------------
-- Pytest Suite (`cd backend; python -m pytest -v`, isolated `test_temp.db`, `PRAGMA foreign_keys=ON`):
-  - `16 passed, 1 warning in 20.46s` (exit code 0)
-  - Includes `test_schema_version_short_circuit_and_fast_login_benchmark` (cold short-circuit < 25ms assertion, login < 350ms assertion, `rfqs.external_cad_url` column check) and `test_single_trip_portal_bootstrap_and_upload_limits` (`/api/bootstrap/{admin,customer,employee}`, employee price-leak guard, `>2 MB` image HTTP 413, `>10 MB` CAD HTTP 413, `<=10 MB` CAD + `external_cad_url` E2E).
-- Playwright Headless Browser Audit (`1366x768`, isolated `test_temp_ui.db`):
-  - `PLAYWRIGHT_PERF_AND_PHASE2_CHECKS_PASSED`
-  - Network waterfall on Admin login: `['/api/auth/login', '/api/bootstrap/admin']` (1 login call + 1 bootstrap call, 0 waterfall endpoints, 0 `"Backend API temporarily unreachable"` banners, 3 Admin Catalogue rows, 9 sidebar tabs fit without overflow, 0 console errors, 0 HTTP 500s).
-- Production Frontend Build (`cd frontend; npm run build`):
-  - `vite build` succeeded cleanly: 54 modules transformed, `built in 1.49s` (`0` errors).
+## 3. Verification Proofs (Observed Results)
+1. **Pytest Suite (`cd backend && python -m pytest -v`):**
+   - **17 / 17 PASSED** (23.08s), including new `test_native_bcrypt_and_dynamic_schema_migration_v4` (dropping 5 columns across `users`, `rfqs`, `quotations`, `customer_invoices` and corrupting `employee@khodelpattern.com`'s hash -> `ensure_database_initialized()` recovered all columns and hashes cleanly -> `/api/auth/login` and `/api/bootstrap/admin` returned HTTP `200`).
+2. **Production Frontend Build (`cd frontend && npm run build`):**
+   - `vite build` succeeded in **1.45s** with **0 errors** (54 modules transformed).
+3. **Playwright Headless UI Verification (`verify_ui.py` at `1366x768`):**
+   - Output: `PLAYWRIGHT_PERF_AND_PHASE2_CHECKS_PASSED {'nav': {'bg': 'rgb(11, 19, 43)', 'height': 68, 'zIndex': '1050'}, 'home_imgs_unique': 7, 'admin_login_api_calls': ['/api/auth/login', '/api/bootstrap/admin'], 'admin_sidebar_tabs_visible_at_768px': 9, 'sidebar_overflow_px': 0, 'admin_catalogue_rows': 3, 'console_errors': 0, 'server_500s': 0}`.
+   - Confirmed symmetrical equal-width 3-column `AuthModal` role tabs (`CUSTOMER`, `EMPLOYEE`, `ADMIN` widths within `<= 2px` difference).
+4. **Live Vercel + Supabase Production Probe (`https://khodal-pattern.vercel.app`):**
+   - `GET https://khodal-pattern.vercel.app/` -> **HTTP `200`**
+   - `GET https://khodal-pattern.vercel.app/api/health` -> **HTTP `200`** (`391.0 ms`, `{"status":"OK","service":"Khodel Pattern Craft B2B ERP","database_backend":"postgresql","db_env_detected":true,"db_fallback_reason":null,"gstin":"24AAEFK7650C1ZM"}`)
+   - `POST https://khodal-pattern.vercel.app/api/auth/login` (`admin@khodelpattern.com` / `Admin@123`) -> **HTTP `200`** (`547.5 ms`, `Kaushik Mistry (Proprietor)`, `role_name: ADMIN`)
+   - `POST https://khodal-pattern.vercel.app/api/auth/login` (`employee@khodelpattern.com` / `Emp@123`) -> **HTTP `200`** (`Workshop Staff`, `role_name: EMPLOYEE`)
+   - `POST https://khodal-pattern.vercel.app/api/auth/login` (`customer@khodelpattern.com` / `Cust@123`) -> **HTTP `200`** (`Customer Account`, `role_name: CUSTOMER`)
+   - `GET https://khodal-pattern.vercel.app/api/bootstrap/admin` -> **HTTP `200`** (`492.9 ms`, `{'products': 3, 'users': 3, 'rfqs': 0, 'orders': 0, 'materials': 0, 'suppliers': 0, 'media_assets': 9}`)
+5. **Local Seeded DB State (`backend/kpc_erp.db`):**
+   - 3 default users (`admin@khodelpattern.com`, `employee@khodelpattern.com`, `customer@khodelpattern.com`), `rfqs=0`, `orders=0`.
+6. **Code Commit Pushed to GitHub (`origin/main`):**
+   - Commit `d1834c8360bc0912c0c3eba3e714fcc0de593679` pushed to `https://github.com/priyam242/college-2.git` (`refs/heads/main`).
