@@ -43,9 +43,10 @@ def _serialize_rfq(rfq: RFQ) -> dict:
         order_type = explicit_type
     elif "[[TYPE:STANDARD]]" in (rfq.notes or "") and (not explicit_type or explicit_type == "CUSTOM"):
         order_type = "STANDARD"
+    cust_bp = rfq.customer.business_profile if rfq.customer else None
     cust_company = (
-        rfq.customer.business_profile.company_name
-        if rfq.customer and rfq.customer.business_profile
+        cust_bp.company_name
+        if cust_bp
         else (rfq.customer.full_name if rfq.customer else "Customer")
     )
     return {
@@ -55,6 +56,9 @@ def _serialize_rfq(rfq: RFQ) -> dict:
         "customer_name": rfq.customer.full_name if rfq.customer else "",
         "customer_company": cust_company,
         "customer_email": rfq.customer.email if rfq.customer else "",
+        "customer_gstin": cust_bp.gstin if cust_bp else None,
+        "place_of_supply_code": cust_bp.place_of_supply_code if cust_bp else "24",
+        "place_of_supply_state": (cust_bp.place_of_supply_state or cust_bp.state) if cust_bp else "Gujarat",
         "product_id": rfq.product_id,
         "order_type": order_type,
         "title": rfq.title,

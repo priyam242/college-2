@@ -129,6 +129,9 @@ def list_all_users(
             "role_name": u.role.name if u.role else "CUSTOMER",
             "company_name": u.business_profile.company_name if u.business_profile else None,
             "gstin": u.business_profile.gstin if u.business_profile else None,
+            "place_of_supply_code": u.business_profile.place_of_supply_code if u.business_profile else None,
+            "place_of_supply_state": u.business_profile.place_of_supply_state if u.business_profile else None,
+            "state": u.business_profile.state if u.business_profile else None,
             "created_at": u.created_at.isoformat() if u.created_at else None,
         }
         for u in users

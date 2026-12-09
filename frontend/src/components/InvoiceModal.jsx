@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { KPC_BRAND, amountToIndianWords, formatINR } from '../constants';
 import { apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
@@ -19,6 +19,12 @@ export default function InvoiceModal({
   const [notes, setNotes] = useState('Balance Settlement');
   const [paying, setPaying] = useState(false);
   const [msg, setMsg] = useState('');
+
+  useEffect(() => {
+    setAmount(invoice ? invoice.balance_due_inr : 0);
+    setUtrRef('');
+    setMsg('');
+  }, [invoice?.id, invoice?.balance_due_inr]);
 
   if (!doc) return null;
 

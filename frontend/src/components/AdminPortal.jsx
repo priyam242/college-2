@@ -333,11 +333,11 @@ export default function AdminPortal({
     const custUser = usersList.find((u) => u.id === rfq.customer_id);
     const bp = custUser?.business_profile;
     const pos = resolvePlaceOfSupplyClient(
-      bp?.gstin,
-      bp?.place_of_supply_code || '24',
-      bp?.place_of_supply_state || bp?.state || 'Gujarat'
+      bp?.gstin || custUser?.gstin || rfq.customer_gstin,
+      bp?.place_of_supply_code || custUser?.place_of_supply_code || rfq.place_of_supply_code || '24',
+      bp?.place_of_supply_state || bp?.state || custUser?.place_of_supply_state || custUser?.state || rfq.place_of_supply_state || 'Gujarat'
     );
-    setQuoteBuyerGstin(bp?.gstin || '');
+    setQuoteBuyerGstin(bp?.gstin || custUser?.gstin || rfq.customer_gstin || '');
     setQuotePosCode(pos.code);
     setQuotePosState(pos.name);
     setQuoteItems([
