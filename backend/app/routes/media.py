@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.auth import require_roles
 from app.database import get_db_session
 from app.models import Company, SiteMediaAsset, User
+from app.storage import upload_asset_to_supabase
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/media", tags=["Centralized Media Hub"])
@@ -24,8 +25,8 @@ MIME_BY_EXT = {
 
 
 def _serialize_media(asset: SiteMediaAsset) -> dict:
-    resolved_url = asset.image_url or f"/api/media/{asset.id}/image"
-    has_blob = resolved_url.startswith("/api/media/")
+    resolved_url = getattr(asset, "external_url", None) or asset.image_url or f"/api/media/{asset.id}/image"
+    has_blob = resolved_url.startswith("/api/media/") or bool(getattr(asset, "external_url", None))
     size_hint = 0
     if has_blob and "?v=" in resolved_url:
         try:
@@ -103,6 +104,12 @@ def get_media_asset_image(asset_id: int, db: Session = Depends(get_db_session)):
     asset = db.query(SiteMediaAsset).filter(SiteMediaAsset.id == asset_id).first()
     if not asset:
         raise HTTPException(status_code=404, detail="Media asset image not found")
+    if getattr(asset, "external_url", None):
+        return RedirectResponse(
+            url=asset.external_url,
+            status_code=302,
+            headers={"Cache-Control": "public, max-age=3600, stale-while-revalidate=86400"},
+        )
     if asset.image_data:
         return Response(
             content=asset.image_data,
@@ -141,20 +148,25 @@ async def create_media_asset(
         raise HTTPException(status_code=400, detail="Title must be at least 2 characters")
 
     content, mime = await _validate_upload(file)
+    external_url = await upload_asset_to_supabase(
+        f"site-media/{sec.lower()}", file.filename or "media.jpg", content, mime
+    )
     asset = SiteMediaAsset(
         section_key=sec,
         title=clean_title,
         subtitle_or_spec=subtitle_or_spec.strip() if subtitle_or_spec else None,
         category_tag=category_tag.strip() if category_tag else None,
         display_order=display_order,
-        image_data=content,
+        image_data=None if external_url else content,
         mime_type=mime,
-        image_url="db://pending",
+        image_url=external_url or "db://pending",
+        external_url=external_url,
         is_active=is_active,
     )
     db.add(asset)
     db.flush()
-    asset.image_url = f"/api/media/{asset.id}/image?v={len(content)}"
+    if not external_url:
+        asset.image_url = f"/api/media/{asset.id}/image?v={len(content)}"
 
     _sync_company_branding_if_needed(db, sec, content, mime, is_active)
 
@@ -215,9 +227,16 @@ async def update_media_asset(
         maybe_file = form.get("file")
         if isinstance(maybe_file, StarletteUploadFile) and maybe_file.filename:
             content, mime = await _validate_upload(maybe_file)
-            asset.image_data = content
+            external_url = await upload_asset_to_supabase(
+                f"site-media/{asset.section_key.lower()}",
+                maybe_file.filename,
+                content,
+                mime,
+            )
+            asset.image_data = None if external_url else content
+            asset.external_url = external_url
             asset.mime_type = mime
-            asset.image_url = f"/api/media/{asset.id}/image?v={len(content)}"
+            asset.image_url = external_url or f"/api/media/{asset.id}/image?v={len(content)}"
             _sync_company_branding_if_needed(db, asset.section_key, content, mime, asset.is_active)
     else:
         try:

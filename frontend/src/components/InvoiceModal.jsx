@@ -1,16 +1,67 @@
 import React, { useState } from 'react';
-import { formatINR } from '../constants';
+import { KPC_BRAND, amountToIndianWords, formatINR } from '../constants';
 import { apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 
-export default function InvoiceModal({ invoice, onClose, onPaid, canPay }) {
+export default function InvoiceModal({
+  invoice,
+  quotation = null,
+  onClose,
+  onPaid,
+  canPay = false,
+}) {
+  const isQuoteMode = Boolean(quotation && !invoice);
+  const doc = invoice || quotation;
+
   const [amount, setAmount] = useState(invoice ? invoice.balance_due_inr : 0);
   const [method, setMethod] = useState('NEFT_RTGS');
   const [notes, setNotes] = useState('B2B Invoice Settlement');
   const [paying, setPaying] = useState(false);
   const [msg, setMsg] = useState('');
 
-  if (!invoice) return null;
+  if (!doc) return null;
+
+  const seller = invoice?.seller || {
+    name: KPC_BRAND.name,
+    address: KPC_BRAND.address,
+    gstin: KPC_BRAND.gstin,
+    state_code: KPC_BRAND.stateCode,
+    state_name: KPC_BRAND.stateName,
+    phone: `${KPC_BRAND.phoneLandline} | ${KPC_BRAND.phoneMobile}`,
+    email: KPC_BRAND.email,
+    bank_name: '',
+    account_number: '',
+    ifsc_code: '',
+  };
+
+  const posCode = String(doc.place_of_supply_code || '24').padStart(2, '0');
+  const posState = doc.place_of_supply_state || (posCode === '24' ? 'Gujarat' : 'India');
+  const isInterState =
+    doc.tax_type === 'INTER_STATE_IGST' || Number(doc.igst_inr || 0) > 0 || posCode !== '24';
+
+  const buyer = invoice?.buyer || {
+    company_name: quotation.customer_company || quotation.customer_name || 'B2B Buyer',
+    gstin: quotation.buyer_gstin || quotation.customer_gstin || 'Unregistered / B2B',
+    place_of_supply: `${posState} (${posCode})`,
+    address: quotation.customer_address || '',
+    contact: quotation.customer_name || '',
+    email: '',
+  };
+
+  const lineItems = invoice
+    ? invoice.items || []
+    : (quotation.items || []).map((it) => ({
+        item_name: it.description,
+        material: `HSN ${it.hsn_code || '8480'}`,
+        quantity: it.quantity,
+        unit: it.unit || 'Set',
+        unit_price_inr: it.unit_price_inr,
+        line_total_inr: it.line_total_inr,
+      }));
+
+  const grandTotal = Number(invoice ? invoice.total_amount_inr : quotation.total_inr || 0);
+  const hsnCode = invoice?.hsn_sac_code || quotation?.items?.[0]?.hsn_code || '8480';
+  const payments = invoice?.payments || [];
 
   const handlePay = async (e) => {
     e.preventDefault();
@@ -41,19 +92,22 @@ export default function InvoiceModal({ invoice, onClose, onPaid, canPay }) {
     setTimeout(() => {
       window.print();
       document.body.classList.remove('printing-invoice');
-    }, 50);
+    }, 60);
   };
 
   return (
-    <div className="modal d-block print-modal-root" style={{ backgroundColor: 'rgba(11, 19, 43, 0.65)' }}>
+    <div className="modal d-block print-modal-root" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
       <div className="modal-dialog modal-lg modal-dialog-scrollable">
         <div className="modal-content print-area">
           <div className="modal-header bg-kpc-slate text-white no-print">
             <h5 className="modal-title font-mono">
-              <i className="bi bi-receipt me-2"></i>Tax Invoice — {invoice.invoice_number}
+              <i className={`bi ${isQuoteMode ? 'bi-file-earmark-text' : 'bi-receipt'} me-2`}></i>
+              {isQuoteMode
+                ? `Official GST Quotation — ${quotation.quote_number}`
+                : `Tax Invoice — ${invoice.invoice_number}`}
             </h5>
             <div className="d-flex gap-2">
-              <button className="btn btn-sm btn-kpc-amber" onClick={handlePrint}>
+              <button className="btn btn-sm btn-kpc-amber fw-semibold" onClick={handlePrint}>
                 <i className="bi bi-printer me-1"></i>Print / Save A4 PDF
               </button>
               <button className="btn-close btn-close-white" onClick={onClose}></button>
@@ -61,104 +115,209 @@ export default function InvoiceModal({ invoice, onClose, onPaid, canPay }) {
           </div>
 
           <div className="modal-body p-4">
+            {/* Supplier Header */}
             <div className="d-flex justify-content-between align-items-start border-bottom pb-3 mb-3">
               <div>
-                <h4 className="fw-bold text-kpc-navy mb-0">{invoice.seller.name}</h4>
-                <div className="small text-muted">Manufacturer of Wooden &amp; Metallic Patterns</div>
-                <div className="small">{invoice.seller.address}</div>
-                <div className="small">Phone: {invoice.seller.phone}</div>
-                <div className="small fw-bold text-kpc-navy">GSTIN: {invoice.seller.gstin}</div>
+                <h4 className="fw-bold text-kpc-navy mb-0">{seller.name}</h4>
+                <div className="small text-muted">Manufacturer of Precision Wooden &amp; Metallic Foundry Patterns</div>
+                <div className="small">{seller.address}</div>
+                <div className="small">Phone: {seller.phone} | Email: {seller.email || KPC_BRAND.email}</div>
+                <div className="small fw-bold text-kpc-navy font-mono mt-1">
+                  Supplier GSTIN: {seller.gstin} | State Code: {seller.state_name || 'Gujarat'} ({seller.state_code || '24'})
+                </div>
               </div>
               <div className="text-end">
-                <span className="badge bg-kpc-navy fs-6 mb-1">TAX INVOICE (GST)</span>
-                <div className="small"><strong>Invoice No:</strong> {invoice.invoice_number}</div>
-                <div className="small"><strong>Order No:</strong> {invoice.order_number}</div>
-                <div className="small"><strong>HSN Code:</strong> {invoice.hsn_sac_code}</div>
+                <span className="badge bg-kpc-navy fs-6 mb-1">
+                  {isQuoteMode ? 'OFFICIAL QUOTATION (GST)' : 'TAX INVOICE (GST)'}
+                </span>
                 <div className="small">
+                  <strong>{isQuoteMode ? 'Quote No:' : 'Invoice No:'}</strong>{' '}
+                  <span className="font-mono">{isQuoteMode ? quotation.quote_number : invoice.invoice_number}</span>
+                </div>
+                <div className="small">
+                  <strong>{isQuoteMode ? 'RFQ Ref:' : 'Order No:'}</strong>{' '}
+                  <span className="font-mono">{isQuoteMode ? quotation.rfq_number : invoice.order_number}</span>
+                </div>
+                <div className="small">
+                  <strong>HSN/SAC Code:</strong> <span className="font-mono">{hsnCode}</span>
+                </div>
+                <div className="small">
+                  <strong>Date:</strong>{' '}
+                  <span className="font-mono">
+                    {new Date(isQuoteMode ? quotation.created_at : invoice.issued_at).toLocaleDateString('en-IN')}
+                  </span>
+                </div>
+                <div className="small mt-1">
                   <strong>Status:</strong>{' '}
-                  <span className={`badge ${invoice.status === 'PAID' ? 'bg-success' : 'bg-warning text-dark'}`}>
-                    {invoice.status}
+                  <span
+                    className={`badge ${
+                      doc.status === 'PAID' || doc.status === 'ACCEPTED' ? 'bg-success' : 'bg-warning text-dark'
+                    }`}
+                  >
+                    {doc.status}
                   </span>
                 </div>
               </div>
             </div>
 
-            <div className="p-3 bg-light rounded border mb-3">
-              <div className="small fw-bold text-kpc-navy">Billed To (Buyer):</div>
-              <div className="fw-bold">{invoice.buyer.company_name}</div>
-              <div className="small">{invoice.buyer.address}</div>
-              <div className="small">
-                <strong>Buyer GSTIN:</strong> {invoice.buyer.gstin} | <strong>Contact:</strong> {invoice.buyer.contact}
+            {/* Buyer & Place of Supply Box */}
+            <div className="row g-2 mb-3">
+              <div className="col-md-7">
+                <div className="p-3 bg-light rounded border h-100">
+                  <div className="small fw-bold text-kpc-navy">Billed To (Buyer):</div>
+                  <div className="fw-bold">{buyer.company_name}</div>
+                  {buyer.address && <div className="small text-muted">{buyer.address}</div>}
+                  <div className="small mt-1">
+                    <strong>Buyer GSTIN:</strong>{' '}
+                    <span className="font-mono">{buyer.gstin || 'Unregistered / B2B'}</span>
+                  </div>
+                  <div className="small">
+                    <strong>Contact:</strong> {buyer.contact}
+                  </div>
+                </div>
+              </div>
+              <div className="col-md-5">
+                <div className="p-3 bg-light rounded border h-100">
+                  <div className="small fw-bold text-kpc-navy">GST Supply Classification:</div>
+                  <div className="small mt-1">
+                    <strong>Place of Supply:</strong>{' '}
+                    <span className="font-mono fw-semibold">{posState} ({posCode})</span>
+                  </div>
+                  <div className="small">
+                    <strong>Supply Regime:</strong>{' '}
+                    <span className={`badge ${isInterState ? 'bg-info text-dark' : 'bg-kpc-cobalt'} font-mono`}>
+                      {isInterState ? 'Inter-State (IGST 18%)' : 'Intra-State Gujarat (CGST 9% + SGST 9%)'}
+                    </span>
+                  </div>
+                  {isQuoteMode && (
+                    <div className="small mt-1">
+                      <strong>Lead Time:</strong> {quotation.lead_time_days} Days | Valid {quotation.validity_days} Days
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
+            {/* Itemised Table */}
             <table className="table table-bordered table-sm align-middle">
               <thead className="table-light">
                 <tr>
                   <th>#</th>
-                  <th>Pattern / Tooling Description (HSN {invoice.hsn_sac_code})</th>
+                  <th>Pattern / Tooling Description (HSN {hsnCode})</th>
                   <th className="text-center">Qty</th>
-                  <th className="text-end">Rate</th>
-                  <th className="text-end">Amount</th>
+                  <th className="text-end">Rate (INR)</th>
+                  <th className="text-end">Taxable Amount</th>
                 </tr>
               </thead>
               <tbody>
-                {invoice.items.map((it, idx) => (
+                {lineItems.map((it, idx) => (
                   <tr key={idx}>
                     <td>{idx + 1}</td>
                     <td>
                       <div className="fw-semibold">{it.item_name}</div>
-                      <small className="text-muted">Material: {it.material}</small>
+                      {it.material && <small className="text-muted">Spec: {it.material}</small>}
                     </td>
-                    <td className="text-center">{it.quantity}</td>
-                    <td className="text-end">{formatINR(it.unit_price_inr)}</td>
-                    <td className="text-end">{formatINR(it.line_total_inr)}</td>
+                    <td className="text-center font-mono">
+                      {it.quantity} {it.unit || 'Set'}
+                    </td>
+                    <td className="text-end font-mono">{formatINR(it.unit_price_inr)}</td>
+                    <td className="text-end font-mono">{formatINR(it.line_total_inr)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
 
-            <div className="row justify-content-end">
+            {/* Tax Breakdown & Bank / Terms */}
+            <div className="row g-3 align-items-start">
               <div className="col-md-6">
-                <div className="small text-muted">
-                  <strong>Bank Details:</strong> {invoice.seller.bank_name}
-                  <br />
-                  A/C: {invoice.seller.account_number} | IFSC: {invoice.seller.ifsc_code}
+                <div className="p-2 border rounded bg-light small mb-2">
+                  <strong>Amount Chargeable (in words):</strong>
+                  <div className="fw-semibold text-kpc-navy mt-1">
+                    INR {amountToIndianWords(grandTotal)}
+                  </div>
                 </div>
+                {seller.bank_name ? (
+                  <div className="small text-muted">
+                    <strong>Bank Details:</strong> {seller.bank_name}
+                    <br />
+                    A/C: {seller.account_number} | IFSC: {seller.ifsc_code}
+                  </div>
+                ) : (
+                  <div className="small text-muted">
+                    <strong>Payment Terms:</strong>{' '}
+                    {quotation?.payment_terms || '50% Advance, 50% Against Inspection Before Dispatch'}
+                  </div>
+                )}
+                {payments.length > 0 && (
+                  <div className="mt-2 small border-top pt-2">
+                    <strong>Recorded Payments / Advance UTR:</strong>
+                    {payments.map((p) => (
+                      <div key={p.payment_ref} className="font-mono text-success" style={{ fontSize: '0.78rem' }}>
+                        • {p.payment_ref} — {formatINR(p.amount_inr)} ({p.method})
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
+
               <div className="col-md-6">
-                <table className="table table-sm mb-0">
+                <table className="table table-sm table-bordered mb-0">
                   <tbody>
                     <tr>
-                      <td>Taxable Subtotal</td>
-                      <td className="text-end">{formatINR(invoice.subtotal_inr)}</td>
+                      <td>Taxable Value (Subtotal)</td>
+                      <td className="text-end font-mono">{formatINR(doc.subtotal_inr)}</td>
                     </tr>
-                    <tr>
-                      <td>CGST (9%)</td>
-                      <td className="text-end">{formatINR(invoice.cgst_inr)}</td>
-                    </tr>
-                    <tr>
-                      <td>SGST (9%)</td>
-                      <td className="text-end">{formatINR(invoice.sgst_inr)}</td>
-                    </tr>
+                    {isInterState ? (
+                      <tr>
+                        <td>IGST @ 18% (Inter-State Supply)</td>
+                        <td className="text-end font-mono">{formatINR(doc.igst_inr)}</td>
+                      </tr>
+                    ) : (
+                      <>
+                        <tr>
+                          <td>CGST @ 9% (Central Tax)</td>
+                          <td className="text-end font-mono">{formatINR(doc.cgst_inr)}</td>
+                        </tr>
+                        <tr>
+                          <td>SGST @ 9% (Gujarat State Tax)</td>
+                          <td className="text-end font-mono">{formatINR(doc.sgst_inr)}</td>
+                        </tr>
+                      </>
+                    )}
                     <tr className="fw-bold table-light">
-                      <td>Grand Total (INR)</td>
-                      <td className="text-end text-kpc-navy">{formatINR(invoice.total_amount_inr)}</td>
+                      <td>Grand Total (Incl. GST)</td>
+                      <td className="text-end text-kpc-navy font-mono">{formatINR(grandTotal)}</td>
                     </tr>
-                    <tr>
-                      <td>Paid Amount</td>
-                      <td className="text-end text-success">{formatINR(invoice.paid_amount_inr)}</td>
-                    </tr>
-                    <tr className="fw-bold">
-                      <td>Balance Due</td>
-                      <td className="text-end text-kpc-amber font-mono">{formatINR(invoice.balance_due_inr)}</td>
-                    </tr>
+                    {!isQuoteMode && (
+                      <>
+                        <tr>
+                          <td>Advance / Paid Amount</td>
+                          <td className="text-end text-success font-mono">{formatINR(invoice.paid_amount_inr)}</td>
+                        </tr>
+                        <tr className="fw-bold">
+                          <td>Balance Due</td>
+                          <td className="text-end text-kpc-amber font-mono">{formatINR(invoice.balance_due_inr)}</td>
+                        </tr>
+                      </>
+                    )}
                   </tbody>
                 </table>
               </div>
             </div>
 
-            {canPay && invoice.balance_due_inr > 0 && (
+            {/* Authorised Signatory */}
+            <div className="d-flex justify-content-between align-items-end mt-4 pt-3 border-top small">
+              <div className="text-muted">
+                Declaration: We declare that this document shows the actual price of foundry tooling described
+                under HSN {hsnCode} and that all particulars are true and correct.
+              </div>
+              <div className="text-end ms-3" style={{ minWidth: '210px' }}>
+                <div className="fw-bold text-kpc-navy">For Khodel Pattern Craft</div>
+                <div className="text-muted mt-4 pt-2 border-top">Authorised Signatory</div>
+              </div>
+            </div>
+
+            {!isQuoteMode && canPay && invoice.balance_due_inr > 0 && (
               <form onSubmit={handlePay} className="mt-4 p-3 border rounded bg-light no-print">
                 <h6 className="fw-bold text-kpc-navy mb-2">
                   <i className="bi bi-credit-card me-1"></i>Record Online / NEFT Payment
@@ -170,7 +329,7 @@ export default function InvoiceModal({ invoice, onClose, onPaid, canPay }) {
                     <input
                       type="number"
                       step="0.01"
-                      className="form-control form-control-sm"
+                      className="form-control form-control-sm font-mono"
                       value={amount}
                       onChange={(e) => setAmount(e.target.value)}
                       required
@@ -189,7 +348,7 @@ export default function InvoiceModal({ invoice, onClose, onPaid, canPay }) {
                     </select>
                   </div>
                   <div className="col-md-3">
-                    <label className="form-label small">Ref / Notes</label>
+                    <label className="form-label small">UTR / Ref Notes</label>
                     <input
                       type="text"
                       className="form-control form-control-sm"

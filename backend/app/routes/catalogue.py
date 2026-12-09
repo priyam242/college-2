@@ -1,9 +1,11 @@
 from pathlib import Path
 from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_roles
 from app.database import get_db_session
+from app.storage import upload_asset_to_supabase
 from app.models import (
     Category,
     OrderItem,
@@ -99,7 +101,15 @@ def _serialize_product(p: Product) -> dict:
 def get_db_product_image(image_id: int, db: Session = Depends(get_db_session)):
     """Serve DB-stored uploaded product photo (compatible locally and on Vercel)."""
     img = db.query(ProductImage).filter(ProductImage.id == image_id).first()
-    if not img or img.image_data is None:
+    if not img:
+        raise HTTPException(status_code=404, detail="Product image not found")
+    if getattr(img, "external_url", None):
+        return RedirectResponse(
+            url=img.external_url,
+            status_code=302,
+            headers={"Cache-Control": "public, max-age=3600, stale-while-revalidate=86400"},
+        )
+    if img.image_data is None:
         raise HTTPException(status_code=404, detail="Product image not found")
     return Response(
         content=img.image_data,
@@ -494,17 +504,23 @@ async def upload_product_images(
         if ext == ".svg":
             mime = "image/svg+xml"
 
+        external_url = await upload_asset_to_supabase(
+            f"products/{product_id}", upload.filename, content, mime
+        )
+
         img = ProductImage(
             product_id=product_id,
-            image_url="db://pending",
+            image_url=external_url or "db://pending",
             alt_text=f"{prod.name} - {Path(upload.filename).name}",
             is_primary=set_primary,
-            image_data=content,
+            image_data=None if external_url else content,
             mime_type=mime,
+            external_url=external_url,
         )
         db.add(img)
         db.flush()
-        img.image_url = f"/api/catalogue/images/db/{img.id}?v={len(content)}"
+        if not external_url:
+            img.image_url = f"/api/catalogue/images/db/{img.id}?v={len(content)}"
         uploaded_ids.append(img.id)
 
     db.commit()

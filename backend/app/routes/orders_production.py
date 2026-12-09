@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_roles
 from app.database import get_db_session
+from app.storage import upload_asset_to_supabase
 from app.models import (
     CustomerInvoice,
     CustomerOrder,
@@ -107,6 +109,13 @@ def _serialize_order(o: CustomerOrder) -> dict:
         "status": o.status,
         "subtotal_inr": float(o.subtotal_inr),
         "gst_inr": float(o.gst_inr),
+        "cgst_inr": float(getattr(o, "cgst_inr", 0) or 0),
+        "sgst_inr": float(getattr(o, "sgst_inr", 0) or 0),
+        "igst_inr": float(getattr(o, "igst_inr", 0) or 0),
+        "tax_type": getattr(o, "tax_type", "INTRA_STATE_CGST_SGST"),
+        "place_of_supply_code": getattr(o, "place_of_supply_code", "24"),
+        "place_of_supply_state": getattr(o, "place_of_supply_state", "Gujarat"),
+        "buyer_gstin": getattr(o, "buyer_gstin", None),
         "total_amount_inr": float(o.total_amount_inr),
         "payment_status": o.payment_status,
         "expected_delivery_date": o.expected_delivery_date,
@@ -321,9 +330,13 @@ async def update_job_progress(
 
     photo_bytes = None
     photo_mime = None
+    external_url = None
     if photo and photo.filename:
         photo_bytes = await photo.read()
         photo_mime = photo.content_type or "image/png"
+        external_url = await upload_asset_to_supabase(
+            "production-qc", photo.filename, photo_bytes, photo_mime
+        )
 
     job.current_stage = stage
     job.progress_percent = progress_percent
@@ -343,13 +356,14 @@ async def update_job_progress(
         stage=stage,
         progress_percent=job.progress_percent,
         remarks=remarks,
-        photo_path=None,
+        photo_path=external_url,
         photo_mime=photo_mime,
-        photo_data=photo_bytes,
+        photo_data=None if external_url else photo_bytes,
+        external_url=external_url,
     )
     db.add(update)
     db.flush()
-    if photo_bytes is not None:
+    if photo_bytes is not None and not external_url:
         update.photo_path = f"/api/orders/updates/{update.id}/photo"
     db.commit()
     photo_path = update.photo_path
@@ -398,7 +412,11 @@ async def update_job_progress(
 @router.get("/updates/{update_id}/photo")
 def get_production_update_photo(update_id: int, db: Session = Depends(get_db_session)):
     upd = db.query(ProductionUpdate).filter(ProductionUpdate.id == update_id).first()
-    if not upd or upd.photo_data is None:
+    if not upd:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    if getattr(upd, "external_url", None):
+        return RedirectResponse(url=upd.external_url, status_code=302)
+    if upd.photo_data is None:
         raise HTTPException(status_code=404, detail="Photo not found")
     return Response(
         content=upd.photo_data,

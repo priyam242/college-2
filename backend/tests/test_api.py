@@ -1241,5 +1241,173 @@ def test_strict_fk_user_delete_and_legacy_cleanup(client):
     assert client.post("/api/auth/login", json={"email": "fk_emp@khodelpattern.com", "password": "EmpDelete@123"}).status_code == 401
 
 
+def test_ca_grade_gst_interstate_vs_intrastate_and_storage(client):
+    """Verify CA-grade CGST 9% + SGST 9% (Gujarat 24) vs IGST 18% (Inter-State 27), invalid GSTIN 422, QueuePool & storage."""
+    admin_tok = _login(client, "admin@khodelpattern.com", "Admin@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+
+    # Case C: Invalid GSTIN on register -> HTTP 422
+    r_bad_reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Bad GSTIN User",
+            "email": "badgstin@example.com",
+            "password": "Password@123",
+            "company_name": "Bad GSTIN Co",
+            "gstin": "INVALID-GSTIN",
+        },
+    )
+    assert r_bad_reg.status_code == 422, r_bad_reg.text
+
+    # Case A: Intra-State Gujarat Buyer (GSTIN 24ABCDE1234F1Z5)
+    r_gj = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Gujarat Buyer",
+            "email": "gj_buyer@example.com",
+            "password": "Password@123",
+            "company_name": "Rajkot Pump Castings Pvt Ltd",
+            "gstin": "24ABCDE1234F1Z5",
+            "city": "Rajkot",
+        },
+    )
+    assert r_gj.status_code == 201, r_gj.text
+    gj_hdr = {"Authorization": f"Bearer {r_gj.json()['access_token']}"}
+    assert r_gj.json()["user"]["business_profile"]["place_of_supply_code"] == "24"
+    assert r_gj.json()["user"]["business_profile"]["place_of_supply_state"] == "Gujarat"
+
+    # Case C2: Invalid GSTIN on business-profile update -> HTTP 422
+    r_bad_prof = client.put(
+        "/api/auth/business-profile",
+        headers=gj_hdr,
+        json={"company_name": "Rajkot Pump Castings Pvt Ltd", "gstin": "99NOTVALID12345"},
+    )
+    assert r_bad_prof.status_code == 422, r_bad_prof.text
+
+    r_gj_rfq = client.post(
+        "/api/rfqs",
+        headers=gj_hdr,
+        data={"title": "Gujarat Volute Pattern", "pattern_type": "Split Pattern", "material_preference": "Aluminium 6061"},
+    )
+    assert r_gj_rfq.status_code == 201, r_gj_rfq.text
+
+    r_gj_q = client.post(
+        "/api/quotations",
+        headers=admin_hdr,
+        json={
+            "rfq_id": r_gj_rfq.json()["id"],
+            "lead_time_days": 10,
+            "items": [{"description": "Volute Pattern", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 10000}],
+        },
+    )
+    assert r_gj_q.status_code == 201, r_gj_q.text
+    gj_q = r_gj_q.json()
+    assert gj_q["tax_type"] == "INTRA_STATE_CGST_SGST"
+    assert gj_q["place_of_supply_code"] == "24"
+    assert gj_q["place_of_supply_state"] == "Gujarat"
+    assert gj_q["cgst_inr"] == 900.0
+    assert gj_q["sgst_inr"] == 900.0
+    assert gj_q["igst_inr"] == 0.0
+    assert gj_q["total_inr"] == 11800.0
+
+    # Invalid GSTIN during quote acceptance -> HTTP 422
+    r_bad_acc = client.post(
+        f"/api/quotations/{gj_q['id']}/decision",
+        headers=gj_hdr,
+        json={"action": "ACCEPT", "billing_gstin": "BADGSTIN123", "shipping_address": "Rajkot GIDC"},
+    )
+    assert r_bad_acc.status_code == 422, r_bad_acc.text
+
+    r_gj_acc = client.post(
+        f"/api/quotations/{gj_q['id']}/decision",
+        headers=gj_hdr,
+        json={"action": "ACCEPT", "billing_gstin": "24ABCDE1234F1Z5", "shipping_address": "Rajkot GIDC"},
+    )
+    assert r_gj_acc.status_code == 200, r_gj_acc.text
+    gj_inv_num = r_gj_acc.json()["created_order"]["invoice_number"]
+
+    gj_invs = client.get("/api/billing/invoices", headers=gj_hdr).json()
+    gj_inv = next(i for i in gj_invs if i["invoice_number"] == gj_inv_num)
+    assert gj_inv["tax_type"] == "INTRA_STATE_CGST_SGST"
+    assert gj_inv["cgst_inr"] == 900.0
+    assert gj_inv["sgst_inr"] == 900.0
+    assert gj_inv["igst_inr"] == 0.0
+    assert gj_inv["place_of_supply_code"] == "24"
+    assert gj_inv["place_of_supply_state"] == "Gujarat"
+
+    # Case B: Inter-State Maharashtra Buyer (GSTIN 27ABCDE1234F1Z5)
+    r_mh = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Maharashtra Buyer",
+            "email": "mh_buyer@example.com",
+            "password": "Password@123",
+            "company_name": "Pune Valve Foundries Ltd",
+            "gstin": "27ABCDE1234F1Z5",
+            "city": "Pune",
+        },
+    )
+    assert r_mh.status_code == 201, r_mh.text
+    mh_hdr = {"Authorization": f"Bearer {r_mh.json()['access_token']}"}
+    assert r_mh.json()["user"]["business_profile"]["place_of_supply_code"] == "27"
+    assert r_mh.json()["user"]["business_profile"]["place_of_supply_state"] == "Maharashtra"
+
+    r_mh_rfq = client.post(
+        "/api/rfqs",
+        headers=mh_hdr,
+        data={"title": "Pune Gate Valve Pattern", "pattern_type": "Match Plate Pattern", "material_preference": "Cast Iron"},
+    )
+    assert r_mh_rfq.status_code == 201, r_mh_rfq.text
+
+    r_mh_q = client.post(
+        "/api/quotations",
+        headers=admin_hdr,
+        json={
+            "rfq_id": r_mh_rfq.json()["id"],
+            "lead_time_days": 12,
+            "items": [{"description": "Gate Valve Pattern", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 10000}],
+        },
+    )
+    assert r_mh_q.status_code == 201, r_mh_q.text
+    mh_q = r_mh_q.json()
+    assert mh_q["tax_type"] == "INTER_STATE_IGST"
+    assert mh_q["place_of_supply_code"] == "27"
+    assert mh_q["place_of_supply_state"] == "Maharashtra"
+    assert mh_q["cgst_inr"] == 0.0
+    assert mh_q["sgst_inr"] == 0.0
+    assert mh_q["igst_inr"] == 1800.0
+    assert mh_q["total_inr"] == 11800.0
+
+    r_mh_acc = client.post(
+        f"/api/quotations/{mh_q['id']}/decision",
+        headers=mh_hdr,
+        json={"action": "ACCEPT", "billing_gstin": "27ABCDE1234F1Z5", "shipping_address": "Bhosari MIDC, Pune"},
+    )
+    assert r_mh_acc.status_code == 200, r_mh_acc.text
+    mh_inv_num = r_mh_acc.json()["created_order"]["invoice_number"]
+
+    mh_invs = client.get("/api/billing/invoices", headers=mh_hdr).json()
+    mh_inv = next(i for i in mh_invs if i["invoice_number"] == mh_inv_num)
+    assert mh_inv["tax_type"] == "INTER_STATE_IGST"
+    assert mh_inv["igst_inr"] == 1800.0
+    assert mh_inv["cgst_inr"] == 0.0
+    assert mh_inv["sgst_inr"] == 0.0
+    assert mh_inv["place_of_supply_code"] == "27"
+    assert mh_inv["place_of_supply_state"] == "Maharashtra"
+
+    # Case D: Verify QueuePool (zero NullPool) and storage fallback
+    import asyncio
+    from pathlib import Path
+    from app import storage
+
+    db_src = Path(__file__).resolve().parents[1] / "app" / "database.py"
+    db_text = db_src.read_text(encoding="utf-8")
+    assert "NullPool" not in db_text
+    assert "QueuePool" in db_text
+
+    assert asyncio.run(storage.upload_asset_to_supabase("test", "part.step", b"STEP", "application/octet-stream")) is None
+
+
+
 
 

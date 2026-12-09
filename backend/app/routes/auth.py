@@ -10,6 +10,7 @@ from app.auth import (
     verify_password,
 )
 from app.database import get_db_session
+from app.gst_utils import resolve_place_of_supply, validate_gstin
 from app.models import BusinessProfile, Company, Role, SystemSetting, User
 from app.schemas import (
     BusinessProfileBase,
@@ -168,14 +169,21 @@ def register_customer(payload: UserRegisterRequest, db: Session = Depends(get_db
     db.add(user)
     db.flush()
 
+    pos_code, pos_state = resolve_place_of_supply(
+        gstin=payload.gstin,
+        state_code=payload.place_of_supply_code,
+        state_name=payload.state,
+    )
     profile = BusinessProfile(
         user_id=user.id,
         company_name=payload.company_name or f"{payload.full_name} Enterprises",
-        gstin=payload.gstin,
+        gstin=validate_gstin(payload.gstin),
         billing_address=payload.billing_address or "Ahmedabad Industrial Area",
         shipping_address=payload.billing_address or "Ahmedabad Industrial Area",
         city=payload.city or "Ahmedabad",
-        state="Gujarat",
+        state=pos_state,
+        place_of_supply_code=pos_code,
+        place_of_supply_state=pos_state,
         contact_person=payload.full_name,
     )
     db.add(profile)
@@ -254,11 +262,23 @@ def update_business_profile(
         .filter(BusinessProfile.user_id == current_user.id)
         .first()
     )
+    data = payload.model_dump()
+    clean_gstin = validate_gstin(data.get("gstin"))
+    pos_code, pos_state = resolve_place_of_supply(
+        gstin=clean_gstin,
+        state_code=data.get("place_of_supply_code"),
+        state_name=data.get("place_of_supply_state") or data.get("state"),
+    )
+    data["gstin"] = clean_gstin
+    data["place_of_supply_code"] = pos_code
+    data["place_of_supply_state"] = pos_state
+    data["state"] = pos_state
+
     if not profile:
-        profile = BusinessProfile(user_id=current_user.id, **payload.model_dump())
+        profile = BusinessProfile(user_id=current_user.id, **data)
         db.add(profile)
     else:
-        for k, v in payload.model_dump().items():
+        for k, v in data.items():
             setattr(profile, k, v)
     db.commit()
     db.refresh(profile)

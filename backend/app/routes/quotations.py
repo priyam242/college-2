@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_roles
 from app.database import get_db_session
+from app.gst_utils import calculate_gst_breakdown, resolve_place_of_supply, validate_gstin
 from app.models import (
     BusinessProfile,
     CustomerInvoice,
@@ -24,11 +25,15 @@ router = APIRouter(prefix="/api/quotations", tags=["Quotations"])
 
 
 def _serialize_quotation(q: Quotation) -> dict:
-    cust_company = (
-        q.customer.business_profile.company_name
-        if q.customer and q.customer.business_profile
-        else (q.customer.full_name if q.customer else "")
-    )
+    bp = q.customer.business_profile if q.customer else None
+    cust_company = bp.company_name if bp else (q.customer.full_name if q.customer else "")
+    cgst_val = float(q.cgst_inr or 0)
+    sgst_val = float(q.sgst_inr or 0)
+    igst_val = float(getattr(q, "igst_inr", 0) or 0)
+    pos_code = getattr(q, "place_of_supply_code", None) or (bp.place_of_supply_code if bp else "24") or "24"
+    pos_state = getattr(q, "place_of_supply_state", None) or (bp.place_of_supply_state if bp else "Gujarat") or "Gujarat"
+    tax_type = getattr(q, "tax_type", None) or ("INTER_STATE_IGST" if igst_val > 0 else "INTRA_STATE_CGST_SGST")
+    buyer_gstin = getattr(q, "buyer_gstin", None) or (bp.gstin if bp else None)
     return {
         "id": q.id,
         "quote_number": q.quote_number,
@@ -38,9 +43,19 @@ def _serialize_quotation(q: Quotation) -> dict:
         "customer_id": q.customer_id,
         "customer_name": q.customer.full_name if q.customer else "",
         "customer_company": cust_company,
+        "customer_gstin": buyer_gstin,
+        "buyer_gstin": buyer_gstin,
+        "customer_address": bp.billing_address if bp else "",
+        "place_of_supply_code": pos_code,
+        "place_of_supply_state": pos_state,
+        "tax_type": tax_type,
         "subtotal_inr": float(q.subtotal_inr),
-        "cgst_inr": float(q.cgst_inr),
-        "sgst_inr": float(q.sgst_inr),
+        "cgst_inr": cgst_val,
+        "sgst_inr": sgst_val,
+        "igst_inr": igst_val,
+        "cgst_rate": 0.0 if tax_type == "INTER_STATE_IGST" else 9.0,
+        "sgst_rate": 0.0 if tax_type == "INTER_STATE_IGST" else 9.0,
+        "igst_rate": 18.0 if tax_type == "INTER_STATE_IGST" else 0.0,
         "total_inr": float(q.total_inr),
         "lead_time_days": q.lead_time_days,
         "validity_days": q.validity_days,
@@ -95,10 +110,20 @@ async def create_and_send_quotation(
     if not payload.items:
         raise HTTPException(status_code=400, detail="Quotation must include at least one item")
 
+    cust_bp = db.query(BusinessProfile).filter(BusinessProfile.user_id == rfq.customer_id).first()
+    eff_gstin = payload.buyer_gstin or (cust_bp.gstin if cust_bp else None)
+    eff_code = payload.place_of_supply_code or (cust_bp.place_of_supply_code if cust_bp else None)
+    eff_state = payload.place_of_supply_state or (
+        (cust_bp.place_of_supply_state or cust_bp.state) if cust_bp else None
+    )
+
     subtotal = round(sum(it.quantity * it.unit_price_inr for it in payload.items), 2)
-    cgst = round(subtotal * 0.09, 2)
-    sgst = round(subtotal * 0.09, 2)
-    total = round(subtotal + cgst + sgst, 2)
+    gst = calculate_gst_breakdown(
+        subtotal,
+        place_of_supply_code=eff_code,
+        place_of_supply_state=eff_state,
+        gstin=eff_gstin,
+    )
 
     q_num = f"QTN-KPC-{2600 + db.query(Quotation).count() + 1}"
     quote = Quotation(
@@ -107,15 +132,21 @@ async def create_and_send_quotation(
         customer_id=rfq.customer_id,
         created_by_id=current_user.id,
         subtotal_inr=subtotal,
-        cgst_inr=cgst,
-        sgst_inr=sgst,
-        total_inr=total,
+        cgst_inr=gst["cgst_inr"],
+        sgst_inr=gst["sgst_inr"],
+        igst_inr=gst["igst_inr"],
+        total_inr=gst["total_inr"],
+        tax_type=gst["tax_type"],
+        place_of_supply_code=gst["place_of_supply_code"],
+        place_of_supply_state=gst["place_of_supply_state"],
+        buyer_gstin=validate_gstin(eff_gstin),
         lead_time_days=payload.lead_time_days,
         validity_days=payload.validity_days,
         payment_terms=payload.payment_terms,
         remarks=payload.remarks,
         status="SENT",
     )
+    total = gst["total_inr"]
     db.add(quote)
     db.flush()
 
@@ -207,13 +238,37 @@ async def decide_quotation(
             datetime.now(timezone.utc) + timedelta(days=quote.lead_time_days)
         ).strftime("%Y-%m-%d")
 
-        # Update buyer GSTIN / Delivery Factory Address if supplied during confirmation
+        # Update buyer GSTIN / Place of Supply / Delivery Factory Address if supplied during confirmation
         cust_bp = (
             db.query(BusinessProfile)
             .filter(BusinessProfile.user_id == quote.customer_id)
             .first()
         )
-        if not cust_bp and (payload.billing_gstin or payload.shipping_address):
+        eff_gstin = validate_gstin(payload.billing_gstin) or quote.buyer_gstin or (cust_bp.gstin if cust_bp else None)
+        eff_code = payload.place_of_supply_code or (
+            quote.place_of_supply_code if not payload.billing_gstin and not payload.place_of_supply_state else None
+        ) or (cust_bp.place_of_supply_code if cust_bp and not payload.billing_gstin else None)
+        eff_state = payload.place_of_supply_state or (
+            quote.place_of_supply_state if not payload.billing_gstin and not payload.place_of_supply_code else None
+        ) or ((cust_bp.place_of_supply_state or cust_bp.state) if cust_bp and not payload.billing_gstin else None)
+
+        gst = calculate_gst_breakdown(
+            float(quote.subtotal_inr),
+            place_of_supply_code=eff_code,
+            place_of_supply_state=eff_state,
+            gstin=eff_gstin,
+        )
+        # Keep quotation GST breakdown in sync with final Place of Supply
+        quote.cgst_inr = gst["cgst_inr"]
+        quote.sgst_inr = gst["sgst_inr"]
+        quote.igst_inr = gst["igst_inr"]
+        quote.total_inr = gst["total_inr"]
+        quote.tax_type = gst["tax_type"]
+        quote.place_of_supply_code = gst["place_of_supply_code"]
+        quote.place_of_supply_state = gst["place_of_supply_state"]
+        quote.buyer_gstin = eff_gstin
+
+        if not cust_bp and (eff_gstin or payload.shipping_address or payload.place_of_supply_code or payload.place_of_supply_state):
             cust_bp = BusinessProfile(
                 user_id=quote.customer_id,
                 company_name=quote.customer.full_name if quote.customer else "Customer Account",
@@ -221,8 +276,11 @@ async def decide_quotation(
             db.add(cust_bp)
             db.flush()
         if cust_bp:
-            if payload.billing_gstin and payload.billing_gstin.strip():
-                cust_bp.gstin = payload.billing_gstin.strip().upper()
+            if eff_gstin:
+                cust_bp.gstin = eff_gstin
+            cust_bp.place_of_supply_code = gst["place_of_supply_code"]
+            cust_bp.place_of_supply_state = gst["place_of_supply_state"]
+            cust_bp.state = gst["place_of_supply_state"]
             if payload.shipping_address and payload.shipping_address.strip():
                 cust_bp.shipping_address = payload.shipping_address.strip()
                 if not cust_bp.billing_address:
@@ -231,10 +289,13 @@ async def decide_quotation(
         adv_mode = (payload.advance_payment_mode or "").strip()
         adv_utr = (payload.advance_utr_ref or "").strip()
         ship_addr = (payload.shipping_address or (cust_bp.shipping_address if cust_bp else "") or "").strip()
-        gstin_val = (payload.billing_gstin or (cust_bp.gstin if cust_bp else "") or "").strip()
+        gstin_val = (eff_gstin or "").strip()
         deliv_note = (payload.delivery_notes or "").strip()
 
-        order_notes_parts = [f"Confirmed from Quotation {quote.quote_number}"]
+        order_notes_parts = [
+            f"Confirmed from Quotation {quote.quote_number}",
+            f"Place of Supply: {gst['place_of_supply_state']} ({gst['place_of_supply_code']})",
+        ]
         if gstin_val:
             order_notes_parts.append(f"GSTIN: {gstin_val}")
         if ship_addr:
@@ -250,8 +311,15 @@ async def decide_quotation(
             quotation_id=quote.id,
             status="ORDER_CONFIRMED",
             subtotal_inr=quote.subtotal_inr,
-            gst_inr=float(quote.cgst_inr) + float(quote.sgst_inr),
-            total_amount_inr=quote.total_inr,
+            gst_inr=gst["gst_total_inr"],
+            cgst_inr=gst["cgst_inr"],
+            sgst_inr=gst["sgst_inr"],
+            igst_inr=gst["igst_inr"],
+            total_amount_inr=gst["total_inr"],
+            tax_type=gst["tax_type"],
+            place_of_supply_code=gst["place_of_supply_code"],
+            place_of_supply_state=gst["place_of_supply_state"],
+            buyer_gstin=eff_gstin,
             payment_status="PENDING",
             expected_delivery_date=expected_date,
             notes=" | ".join(order_notes_parts),
@@ -305,11 +373,15 @@ async def decide_quotation(
             order_id=order.id,
             customer_id=quote.customer_id,
             subtotal_inr=quote.subtotal_inr,
-            cgst_inr=quote.cgst_inr,
-            sgst_inr=quote.sgst_inr,
-            igst_inr=0,
-            total_amount_inr=quote.total_inr,
+            cgst_inr=gst["cgst_inr"],
+            sgst_inr=gst["sgst_inr"],
+            igst_inr=gst["igst_inr"],
+            total_amount_inr=gst["total_inr"],
             hsn_sac_code="8480",
+            tax_type=gst["tax_type"],
+            place_of_supply_code=gst["place_of_supply_code"],
+            place_of_supply_state=gst["place_of_supply_state"],
+            buyer_gstin=eff_gstin,
             status="ISSUED",
         )
         db.add(invoice)
@@ -411,10 +483,21 @@ async def revise_and_resend_quotation(
     if not payload.items:
         raise HTTPException(status_code=400, detail="Quotation must include at least one item")
 
+    cust_bp = db.query(BusinessProfile).filter(BusinessProfile.user_id == quote.customer_id).first()
+    eff_gstin = validate_gstin(payload.buyer_gstin) or quote.buyer_gstin or (cust_bp.gstin if cust_bp else None)
+    eff_code = payload.place_of_supply_code or quote.place_of_supply_code or (cust_bp.place_of_supply_code if cust_bp else None)
+    eff_state = payload.place_of_supply_state or quote.place_of_supply_state or (
+        (cust_bp.place_of_supply_state or cust_bp.state) if cust_bp else None
+    )
+
     subtotal = round(sum(it.quantity * it.unit_price_inr for it in payload.items), 2)
-    cgst = round(subtotal * 0.09, 2)
-    sgst = round(subtotal * 0.09, 2)
-    total = round(subtotal + cgst + sgst, 2)
+    gst = calculate_gst_breakdown(
+        subtotal,
+        place_of_supply_code=eff_code,
+        place_of_supply_state=eff_state,
+        gstin=eff_gstin,
+    )
+    total = gst["total_inr"]
 
     db.query(QuotationItem).filter(QuotationItem.quotation_id == quote.id).delete()
     for it in payload.items:
@@ -431,9 +514,14 @@ async def revise_and_resend_quotation(
         )
 
     quote.subtotal_inr = subtotal
-    quote.cgst_inr = cgst
-    quote.sgst_inr = sgst
+    quote.cgst_inr = gst["cgst_inr"]
+    quote.sgst_inr = gst["sgst_inr"]
+    quote.igst_inr = gst["igst_inr"]
     quote.total_inr = total
+    quote.tax_type = gst["tax_type"]
+    quote.place_of_supply_code = gst["place_of_supply_code"]
+    quote.place_of_supply_state = gst["place_of_supply_state"]
+    quote.buyer_gstin = eff_gstin
     quote.lead_time_days = payload.lead_time_days
     quote.validity_days = payload.validity_days
     quote.payment_terms = payload.payment_terms

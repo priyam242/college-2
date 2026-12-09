@@ -1,5 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { formatINR } from '../constants';
+import {
+  INDIAN_STATES,
+  computeGstSplit,
+  formatINR,
+  isValidGSTIN,
+  resolvePlaceOfSupplyClient,
+} from '../constants';
 import { apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import ProductionTracker from './ProductionTracker';
@@ -59,6 +65,9 @@ export default function AdminPortal({
   const [quoteItems, setQuoteItems] = useState([]);
   const [quoteLeadDays, setQuoteLeadDays] = useState(14);
   const [quoteRemarks, setQuoteRemarks] = useState('Includes CMM inspection report & epoxy pattern coating.');
+  const [quotePosCode, setQuotePosCode] = useState('24');
+  const [quotePosState, setQuotePosState] = useState('Gujarat');
+  const [quoteBuyerGstin, setQuoteBuyerGstin] = useState('');
 
   const [assignModalOrder, setAssignModalOrder] = useState(null);
   const [assignForm, setAssignForm] = useState({
@@ -94,6 +103,7 @@ export default function AdminPortal({
   });
 
   const [selectedInvoice, setSelectedInvoice] = useState(null);
+  const [selectedQuotePrint, setSelectedQuotePrint] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null);
 
   // Catalogue Management state
@@ -225,6 +235,16 @@ export default function AdminPortal({
     setReviseQuote(null);
     setQuoteModalRfq(rfq);
     setQuoteLeadDays(14);
+    const custUser = usersList.find((u) => u.id === rfq.customer_id);
+    const bp = custUser?.business_profile;
+    const pos = resolvePlaceOfSupplyClient(
+      bp?.gstin,
+      bp?.place_of_supply_code || '24',
+      bp?.place_of_supply_state || bp?.state || 'Gujarat'
+    );
+    setQuoteBuyerGstin(bp?.gstin || '');
+    setQuotePosCode(pos.code);
+    setQuotePosState(pos.name);
     setQuoteItems([
       {
         description: `${rfq.title} (${rfq.material_preference}, ${rfq.pattern_type})`,
@@ -241,6 +261,14 @@ export default function AdminPortal({
     setReviseQuote(quote);
     setQuoteLeadDays(quote.lead_time_days);
     setQuoteRemarks(quote.remarks || 'Revised pricing aligned with customer negotiation target.');
+    const pos = resolvePlaceOfSupplyClient(
+      quote.buyer_gstin || quote.customer_gstin,
+      quote.place_of_supply_code || '24',
+      quote.place_of_supply_state || 'Gujarat'
+    );
+    setQuoteBuyerGstin(quote.buyer_gstin || quote.customer_gstin || '');
+    setQuotePosCode(pos.code);
+    setQuotePosState(pos.name);
     setQuoteItems(
       quote.items.map((it) => ({
         description: it.description,
@@ -257,6 +285,10 @@ export default function AdminPortal({
 
   const handleSendOrReviseQuotation = async (e) => {
     e.preventDefault();
+    if (!isValidGSTIN(quoteBuyerGstin)) {
+      setFeedback('Error: Invalid Buyer GSTIN format (Expected 15-char Indian GSTIN).');
+      return;
+    }
     try {
       const itemsPayload = quoteItems.map((it) => ({
         ...it,
@@ -272,6 +304,9 @@ export default function AdminPortal({
             lead_time_days: Number(quoteLeadDays),
             validity_days: 30,
             remarks: quoteRemarks,
+            place_of_supply_code: quotePosCode,
+            place_of_supply_state: quotePosState,
+            buyer_gstin: quoteBuyerGstin || null,
             items: itemsPayload,
           }),
         });
@@ -284,6 +319,9 @@ export default function AdminPortal({
             lead_time_days: Number(quoteLeadDays),
             validity_days: 30,
             remarks: quoteRemarks,
+            place_of_supply_code: quotePosCode,
+            place_of_supply_state: quotePosState,
+            buyer_gstin: quoteBuyerGstin || null,
             items: itemsPayload,
           }),
         });
@@ -1059,7 +1097,13 @@ export default function AdminPortal({
                           )}
                         </td>
                         <td className="font-mono">{q.rfq_number}</td>
-                        <td>{q.customer_company}</td>
+                        <td>
+                          <div>{q.customer_company}</div>
+                          <div className="font-mono text-muted" style={{ fontSize: '0.72rem' }}>
+                            POS: {q.place_of_supply_state || 'Gujarat'} ({q.place_of_supply_code || '24'}) |{' '}
+                            {q.tax_type === 'INTER_STATE_IGST' ? 'IGST 18%' : 'CGST 9% + SGST 9%'}
+                          </div>
+                        </td>
                         <td className="font-mono fw-semibold">{formatINR(q.total_inr)}</td>
                         <td>
                           <span className={`badge font-mono ${q.status === 'MODIFICATION_REQUESTED' ? 'bg-kpc-amber' : 'bg-kpc-slate'}`}>
@@ -1075,14 +1119,23 @@ export default function AdminPortal({
                           )}
                         </td>
                         <td>
-                          {q.status !== 'ACCEPTED' && q.status !== 'REJECTED' && (
+                          <div className="d-flex flex-wrap gap-1">
                             <button
-                              className="btn btn-sm btn-outline-kpc-cobalt py-0"
-                              onClick={() => openReviseQuoteModal(q)}
+                              type="button"
+                              className="btn btn-sm btn-outline-kpc-slate py-0"
+                              onClick={() => setSelectedQuotePrint(q)}
                             >
-                              <i className="bi bi-pencil-square me-1"></i>Revise &amp; Resend
+                              <i className="bi bi-printer me-1"></i>A4 Quote
                             </button>
-                          )}
+                            {q.status !== 'ACCEPTED' && q.status !== 'REJECTED' && (
+                              <button
+                                className="btn btn-sm btn-outline-kpc-cobalt py-0"
+                                onClick={() => openReviseQuoteModal(q)}
+                              >
+                                <i className="bi bi-pencil-square me-1"></i>Revise &amp; Resend
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1906,7 +1959,8 @@ export default function AdminPortal({
               <thead className="table-light">
                 <tr>
                   <th>Invoice #</th>
-                  <th>Buyer</th>
+                  <th>Buyer &amp; Place of Supply</th>
+                  <th>Tax Regime</th>
                   <th>Total</th>
                   <th>Paid</th>
                   <th>Status</th>
@@ -1917,7 +1971,17 @@ export default function AdminPortal({
                 {invoices.map((inv) => (
                   <tr key={inv.id}>
                     <td className="fw-bold font-mono">{inv.invoice_number}</td>
-                    <td>{inv.buyer.company_name}</td>
+                    <td>
+                      <div>{inv.buyer.company_name}</div>
+                      <div className="font-mono text-muted" style={{ fontSize: '0.72rem' }}>
+                        {inv.buyer.place_of_supply || `${inv.place_of_supply_state || 'Gujarat'} (${inv.place_of_supply_code || '24'})`}
+                      </div>
+                    </td>
+                    <td className="font-mono">
+                      {inv.tax_type === 'INTER_STATE_IGST' || Number(inv.igst_inr || 0) > 0
+                        ? `IGST ${formatINR(inv.igst_inr)}`
+                        : `CGST ${formatINR(inv.cgst_inr)} + SGST ${formatINR(inv.sgst_inr)}`}
+                    </td>
                     <td className="font-mono">{formatINR(inv.total_amount_inr)}</td>
                     <td className="font-mono">{formatINR(inv.paid_amount_inr)}</td>
                     <td><span className="badge bg-kpc-slate font-mono">{inv.status}</span></td>
@@ -2356,7 +2420,46 @@ export default function AdminPortal({
                       required
                     />
                   </div>
-                  <div className="col-md-8">
+                  <div className="col-md-4">
+                    <label className="form-label small">Buyer GSTIN (Optional)</label>
+                    <input
+                      type="text"
+                      className={`form-control form-control-sm font-mono ${
+                        quoteBuyerGstin && !isValidGSTIN(quoteBuyerGstin) ? 'is-invalid' : ''
+                      }`}
+                      placeholder="e.g. 27ABCDE1234F1Z5"
+                      value={quoteBuyerGstin}
+                      onChange={(e) => {
+                        const val = e.target.value.toUpperCase();
+                        const pos = resolvePlaceOfSupplyClient(val, quotePosCode, quotePosState);
+                        setQuoteBuyerGstin(val);
+                        setQuotePosCode(pos.code);
+                        setQuotePosState(pos.name);
+                      }}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small">Place of Supply (State)</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={quotePosCode}
+                      onChange={(e) => {
+                        const st = INDIAN_STATES.find((s) => s.code === e.target.value) || {
+                          code: '24',
+                          name: 'Gujarat',
+                        };
+                        setQuotePosCode(st.code);
+                        setQuotePosState(st.name);
+                      }}
+                    >
+                      {INDIAN_STATES.map((st) => (
+                        <option key={st.code} value={st.code}>
+                          {st.code} — {st.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="col-12">
                     <label className="form-label small">Remarks / Terms</label>
                     <input
                       type="text"
@@ -2364,6 +2467,26 @@ export default function AdminPortal({
                       value={quoteRemarks}
                       onChange={(e) => setQuoteRemarks(e.target.value)}
                     />
+                  </div>
+                  <div className="col-12">
+                    {(() => {
+                      const sub = quoteItems.reduce(
+                        (sum, it) => sum + Number(it.quantity || 0) * Number(it.unit_price_inr || 0),
+                        0
+                      );
+                      const gst = computeGstSplit(sub, quotePosCode);
+                      return (
+                        <div className="p-2 bg-light border rounded small font-mono d-flex flex-wrap justify-content-between gap-2">
+                          <span>Subtotal: <strong>{formatINR(sub)}</strong></span>
+                          <span>
+                            {gst.tax_type === 'INTER_STATE_IGST'
+                              ? `IGST 18% (${gst.place_of_supply_state}): ${formatINR(gst.igst_inr)}`
+                              : `CGST 9% (${formatINR(gst.cgst_inr)}) + SGST 9% (${formatINR(gst.sgst_inr)})`}
+                          </span>
+                          <span className="text-kpc-navy fw-bold">Total: {formatINR(gst.total_inr)}</span>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -2713,8 +2836,12 @@ export default function AdminPortal({
 
       <InvoiceModal
         invoice={selectedInvoice}
+        quotation={selectedQuotePrint}
         canPay={false}
-        onClose={() => setSelectedInvoice(null)}
+        onClose={() => {
+          setSelectedInvoice(null);
+          setSelectedQuotePrint(null);
+        }}
       />
 
       {previewDoc && (

@@ -48,6 +48,13 @@ def list_invoices(
             else 0.0
         )
         cust_bp = inv.customer.business_profile if inv.customer else None
+        cgst_val = float(inv.cgst_inr or 0)
+        sgst_val = float(inv.sgst_inr or 0)
+        igst_val = float(inv.igst_inr or 0)
+        tax_type = getattr(inv, "tax_type", None) or ("INTER_STATE_IGST" if igst_val > 0 else "INTRA_STATE_CGST_SGST")
+        pos_code = getattr(inv, "place_of_supply_code", None) or (cust_bp.place_of_supply_code if cust_bp else "24") or "24"
+        pos_state = getattr(inv, "place_of_supply_state", None) or (cust_bp.place_of_supply_state if cust_bp else "Gujarat") or "Gujarat"
+        buyer_gstin = getattr(inv, "buyer_gstin", None) or (cust_bp.gstin if cust_bp else None) or "Unregistered / B2B"
         results.append(
             {
                 "id": inv.id,
@@ -55,19 +62,28 @@ def list_invoices(
                 "order_id": inv.order_id,
                 "order_number": inv.order.order_number if inv.order else "",
                 "subtotal_inr": float(inv.subtotal_inr),
-                "cgst_inr": float(inv.cgst_inr),
-                "sgst_inr": float(inv.sgst_inr),
-                "igst_inr": float(inv.igst_inr),
+                "cgst_inr": cgst_val,
+                "sgst_inr": sgst_val,
+                "igst_inr": igst_val,
+                "cgst_rate": 0.0 if tax_type == "INTER_STATE_IGST" else 9.0,
+                "sgst_rate": 0.0 if tax_type == "INTER_STATE_IGST" else 9.0,
+                "igst_rate": 18.0 if tax_type == "INTER_STATE_IGST" else 0.0,
+                "tax_type": tax_type,
+                "place_of_supply_code": pos_code,
+                "place_of_supply_state": pos_state,
                 "total_amount_inr": float(inv.total_amount_inr),
                 "paid_amount_inr": round(paid_total, 2),
                 "balance_due_inr": max(0.0, round(float(inv.total_amount_inr) - paid_total, 2)),
-                "hsn_sac_code": inv.hsn_sac_code,
+                "hsn_sac_code": inv.hsn_sac_code or "8480",
                 "status": inv.status,
                 "issued_at": inv.issued_at.isoformat(),
                 "seller": {
                     "name": company.name if company else "Khodel Pattern Craft",
                     "address": company.address if company else "L/564, G.I.D.C. Estate, Odhav, Ahmedabad - 382415",
                     "gstin": company.gstin if company else "24AAEFK7650C1ZM",
+                    "state_code": company.state_code if company else "24",
+                    "state_name": "Gujarat",
+                    "email": company.email if company else "info@khodelpattern.com",
                     "phone": f"{company.phone_landline} | {company.phone_mobile}" if company else "079-22971570 | +91 9979231737",
                     "bank_name": company.bank_name if company else "",
                     "account_number": company.account_number if company else "",
@@ -75,11 +91,24 @@ def list_invoices(
                 },
                 "buyer": {
                     "company_name": cust_bp.company_name if cust_bp else (inv.customer.full_name if inv.customer else ""),
-                    "gstin": cust_bp.gstin if cust_bp else "UNREGISTERED",
-                    "address": cust_bp.billing_address if cust_bp else "",
+                    "gstin": buyer_gstin,
+                    "place_of_supply": f"{pos_state} ({pos_code})",
+                    "address": (cust_bp.billing_address or cust_bp.shipping_address) if cust_bp else "",
+                    "shipping_address": (cust_bp.shipping_address or cust_bp.billing_address) if cust_bp else "",
                     "contact": inv.customer.full_name if inv.customer else "",
                     "email": inv.customer.email if inv.customer else "",
                 },
+                "payments": [
+                    {
+                        "payment_ref": p.payment_ref,
+                        "amount_inr": float(p.amount_inr),
+                        "method": p.method,
+                        "notes": p.notes,
+                        "paid_at": p.paid_at.isoformat(),
+                    }
+                    for p in (inv.order.payments if inv.order else [])
+                    if p.status == "SUCCESS"
+                ],
                 "items": [
                     {
                         "item_name": it.item_name,

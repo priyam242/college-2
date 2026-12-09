@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from app.gst_utils import validate_gstin
 
 
 class BusinessProfileBase(BaseModel):
@@ -14,8 +15,15 @@ class BusinessProfileBase(BaseModel):
     shipping_address: Optional[str] = None
     city: Optional[str] = Field(None, max_length=100)
     state: Optional[str] = Field(None, max_length=100)
+    place_of_supply_code: Optional[str] = Field("24", max_length=10)
+    place_of_supply_state: Optional[str] = Field("Gujarat", max_length=100)
     pincode: Optional[str] = Field(None, max_length=20)
     contact_person: Optional[str] = Field(None, max_length=150)
+
+    @field_validator("gstin")
+    @classmethod
+    def check_gstin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_gstin(v)
 
 
 class UserRegisterRequest(BaseModel):
@@ -27,6 +35,13 @@ class UserRegisterRequest(BaseModel):
     gstin: Optional[str] = Field(None, max_length=50)
     billing_address: Optional[str] = None
     city: Optional[str] = None
+    state: Optional[str] = Field("Gujarat", max_length=100)
+    place_of_supply_code: Optional[str] = Field(None, max_length=10)
+
+    @field_validator("gstin")
+    @classmethod
+    def check_gstin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_gstin(v)
 
 
 class UserLoginRequest(BaseModel):
@@ -135,7 +150,15 @@ class QuotationCreate(BaseModel):
     validity_days: int = Field(30, ge=1)
     payment_terms: str = "50% Advance, 50% Against Inspection Before Dispatch"
     remarks: Optional[str] = None
+    place_of_supply_code: Optional[str] = Field(None, max_length=10)
+    place_of_supply_state: Optional[str] = Field(None, max_length=100)
+    buyer_gstin: Optional[str] = Field(None, max_length=50)
     items: List[QuotationItemIn]
+
+    @field_validator("buyer_gstin")
+    @classmethod
+    def check_buyer_gstin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_gstin(v)
 
 
 class QuotationDecision(BaseModel):
@@ -146,8 +169,15 @@ class QuotationDecision(BaseModel):
     advance_utr_ref: Optional[str] = Field(None, max_length=100)
     advance_amount_inr: Optional[float] = Field(None, gt=0)
     billing_gstin: Optional[str] = Field(None, max_length=50)
+    place_of_supply_code: Optional[str] = Field(None, max_length=10)
+    place_of_supply_state: Optional[str] = Field(None, max_length=100)
     shipping_address: Optional[str] = None
     delivery_notes: Optional[str] = None
+
+    @field_validator("billing_gstin")
+    @classmethod
+    def check_billing_gstin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_gstin(v)
 
 
 class QuotationRevise(BaseModel):
@@ -155,7 +185,15 @@ class QuotationRevise(BaseModel):
     validity_days: int = Field(30, ge=1)
     payment_terms: str = "50% Advance, 50% Against Inspection Before Dispatch"
     remarks: Optional[str] = None
+    place_of_supply_code: Optional[str] = Field(None, max_length=10)
+    place_of_supply_state: Optional[str] = Field(None, max_length=100)
+    buyer_gstin: Optional[str] = Field(None, max_length=50)
     items: List[QuotationItemIn]
+
+    @field_validator("buyer_gstin")
+    @classmethod
+    def check_buyer_gstin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_gstin(v)
 
 
 class JobAssignRequest(BaseModel):

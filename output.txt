@@ -1,24 +1,59 @@
-Khodel Pattern Craft (KPC) — UI Architecture & PostgreSQL Production Fix
-=====================================================================
+# KHODEL PATTERN CRAFT (KPC) — PRODUCTION PHASE 1 VERIFICATION OUTPUT
+Date: 2026-12-09
 
-1. Default Login Credentials (Clean Seeded Database)
-- Admin:    admin@khodelpattern.com    / Admin@123    (Kaushik Mistry (Proprietor))
-- Employee: employee@khodelpattern.com / Emp@123      (Workshop Staff)
-- Customer: customer@khodelpattern.com / Cust@123     (Customer Account)
+## 1. DELIVERED CHANGES
+1. Ultra-Clean 4-Block Executive Home Page & Dedicated Sub-Views (`frontend/src/components/VisitorPortal.jsx`, `frontend/src/App.jsx`):
+   - Home (`storeSection === 'home'`) renders strictly 4 blocks:
+     1) Clean Executive Hero (`Precision Wooden & Metallic Foundry Patterns` + ONLY 2 buttons: `Explore Pattern Catalogue` and `Upload Custom CAD Drawing` + single framed workshop showcase photo)
+     2) Pattern Solutions grid (`#catalogue` with single-row category filter pills and equal-height cards linking to `ProductDetailPage`)
+     3) Compact 3-Column Shop-Floor Capabilities Strip (`5-Axis CNC & VMC Bay`, `Seasoned Burma Teak Pattern Shop`, `CMM Inspection & Pattern Coating`) with `View Full Work Gallery ->`
+     4) Clean Industrial Footer (`L/564, G.I.D.C. Estate, Odhav, Ahmedabad - 382415`, `079-22971570 | +91 9979231737`, `GSTIN: 24AAEFK7650C1ZM`)
+   - Work Gallery (`portfolio`), All Pattern Solutions (`all_products`), Infrastructure (`infrastructure`), and Contact Inquiry (`contact`) render cleanly as dedicated views.
 
-2. PostgreSQL / Supabase Stability & Strict FK Deletion Fixes
-- Enabled PRAGMA foreign_keys=ON on SQLite connections (backend/app/database.py & backend/tests/test_api.py) for FK parity with PostgreSQL.
-- Configured Vercel NullPool + connect_timeout=8 when IS_VERCEL=True (and compact QueuePool locally) + rollback on session exceptions in get_db_session().
-- Fixed DELETE /api/admin/users/{user_id} in backend/app/routes/admin_ai.py to cascade/unlink ALL FK references in strict child-first order (ProductionJob/Update/Issue, PurchaseOrder, AuditLog, Inquiry, AIInteraction, Notification, Complaint, Review, Payment, CustomerInvoice, Delivery, OrderItem, CustomerOrder, QuotationItem, Quotation, AIPriceEstimate, RFQDocument, RFQ, BusinessProfile) before deleting User.
-- Added cleanup_legacy_demo_rows(db) on startup in backend/app/main.py to rename legacy demo user names ("Ramesh Prajapati" -> "Workshop Staff", "Rajesh Mehta" -> "Customer Account") and safely remove unused legacy seeded demo suppliers/materials.
+2. CA-Grade Indian B2B GST Engine (`backend/app/gst_utils.py`, `models.py`, `schemas.py`, `routes/auth.py`, `routes/quotations.py`, `routes/billing.py`, `routes/orders_production.py`, `frontend/src/constants.js`, `InvoiceModal.jsx`, `CustomerPortal.jsx`, `AdminPortal.jsx`):
+   - Full 15-character Indian GSTIN regex validation (HTTP 422 on invalid GSTIN) + 36 Indian state/UT GST codes + automatic Place of Supply derivation from GSTIN first 2 digits.
+   - Intra-State Supply (`24 - Gujarat`): CGST 9% + SGST 9% (IGST 0%).
+   - Inter-State Supply (all other states, e.g., `27 - Maharashtra`): IGST 18% (CGST 0%, SGST 0%).
+   - Official Printable A4 Tax Invoice & A4 Quotation modal displaying Supplier GSTIN (`24AAEFK7650C1ZM`), Buyer GSTIN / `Unregistered / B2B`, Place of Supply (`State Name (Code)`), HSN `8480`, dynamic tax rows (`CGST 9% + SGST 9%` OR `IGST 18%`), Grand Total in INR & words, recorded Advance UTR payments, Balance Due, and Authorised Signatory (`For Khodel Pattern Craft`).
 
-3. Left Sidebar Navigation, Ultra-Clean Navbar & Logo -> Home Navigation
-- Added frontend/src/components/Sidebar.jsx (dark-navy persistent portal sidebar for Admin, Customer, Employee + slide-over navigation drawer on Public Website).
-- Rebuilt frontend/src/components/Navbar.jsx into a single crisp #0B132B row (hamburger toggle, clickable KPC Logo -> Home button, search bar on public views, notification bell, and clean user dropdown without double-parenthesis clutter).
-- Replaced horizontal .kpc-tabs-bar across AdminPortal, CustomerPortal, and EmployeePortal with grouped Left Sidebar panels and added Customer Overview + Employee Stage/QC & Shop Issues workspace views + 4-step Public Pattern Order Process timeline.
+3. Warm DB Pooling & Supabase Storage Adapter (`backend/app/database.py`, `backend/app/storage.py`, `routes/rfq.py`, `routes/catalogue.py`, `routes/media.py`, `routes/orders_production.py`):
+   - Removed `NullPool` completely; PostgreSQL uses `QueuePool(pool_size=1, max_overflow=2, pool_timeout=10, pool_recycle=180, pool_pre_ping=True)` with `db.rollback()` on unhandled errors.
+   - Added `upload_asset_to_supabase()` targeting `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` bucket `kpc-assets` with `external_url` persistence and clean DB/static fallback when env vars are unset.
 
-4. Verification Proofs
-- Backend pytest (with PRAGMA foreign_keys=ON): 12 passed, 0 failed.
-- Frontend production build (npm run build): 0 errors (52 modules, dist built).
-- Live Playwright Headless Chromium (1366x768 & 1440x900): Left Sidebar verified in Admin, Employee, Customer, and Public Drawer; Logo click from Audit & Settings + #portfolio cleared hash & scrollY to 0 with Hero visible; 0 console errors; 0 HTTP >=500 responses.
-- Local seeded database verified clean: 0 orders, 0 RFQs, 0 suppliers, 0 materials.
+## 2. VERIFICATION PROOFS (EXECUTED & OBSERVED)
+
+### A. Backend Pytest Suite (13 / 13 PASSED)
+tests/test_api.py::test_clean_seed_and_company_branding PASSED
+tests/test_api.py::test_catalogue_seed_and_filter PASSED
+tests/test_api.py::test_full_clean_b2b_e2e_workflow PASSED
+tests/test_api.py::test_admin_photo_upload_set_primary_delete_and_catalogue_crud PASSED
+tests/test_api.py::test_foundry_rfq_cad_preview_quote_revision_and_auto_po PASSED
+tests/test_api.py::test_central_media_hub_and_product_images PASSED
+tests/test_api.py::test_password_change_and_admin_reset PASSED
+tests/test_api.py::test_supabase_url_normalization_and_sanitization PASSED
+tests/test_api.py::test_full_pattern_factory_lifecycle_and_cancellation_and_user_delete PASSED
+tests/test_api.py::test_home_bundle_speed_and_cache_headers PASSED
+tests/test_api.py::test_schema_auto_migration_and_legacy_owner_repair PASSED
+tests/test_api.py::test_strict_fk_user_delete_and_legacy_cleanup PASSED
+tests/test_api.py::test_ca_grade_gst_interstate_vs_intrastate_and_storage PASSED
+======================= 13 passed, 1 warning in 28.83s ========================
+
+### B. Frontend Production Build (0 Errors)
+> kpc-b2b-erp-frontend@2.0.0 build
+> vite build
+52 modules transformed.
+dist/index.html 1.42 kB
+dist/assets/index-CiYkuLaK.css 322.57 kB
+dist/assets/index-I_TyfA_k.js 555.25 kB
+built in 1.84s
+
+### C. Live Playwright Browser Audit (1366x768 & 1440x900)
+PLAYWRIGHT_ALL_CHECKS_PASSED {'nav': {'bg': 'rgb(11, 19, 43)', 'height': 68, 'zIndex': '1050'}, 'post_logo_click': {'hash': '', 'scrollY': 0, 'heroVisible': True}, 'console_errors': 0, 'server_500s': 0}
+
+### D. Local Database Cleanliness
+{'users': 3, 'rfqs': 0, 'quotations': 0, 'customer_orders': 0, 'raw_materials': 0, 'suppliers': 0}
+
+## 3. DEFAULT LOGIN ACCOUNTS
+- Admin (Proprietor - Kaushik Mistry): admin@khodelpattern.com / Admin@123
+- Employee (Workshop Staff): employee@khodelpattern.com / Emp@123
+- Customer (Customer Account): customer@khodelpattern.com / Cust@123

@@ -1,11 +1,13 @@
 from pathlib import Path
 from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session, joinedload
 from app.ai_estimator import ai_estimator
 from app.auth import get_current_user, require_roles
 from app.database import get_db_session
 from app.models import AIPriceEstimate, RFQ, RFQDocument, User
+from app.storage import upload_asset_to_supabase
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/rfqs", tags=["Pattern Order Inquiries & RFQs"])
@@ -182,14 +184,17 @@ async def submit_rfq(
             )
         clean_name = Path(upload.filename).name
         content = await upload.read()
+        mime_type = upload.content_type or "application/octet-stream"
+        external_url = await upload_asset_to_supabase("rfq-cads", clean_name, content, mime_type)
         doc = RFQDocument(
             rfq_id=rfq.id,
             file_name=clean_name,
             file_path="db://rfq_docs",
             file_ext=ext or ".bin",
-            mime_type=upload.content_type or "application/octet-stream",
+            mime_type=mime_type,
             file_size_bytes=len(content),
-            file_data=content,
+            file_data=None if external_url else content,
+            external_url=external_url,
         )
         db.add(doc)
         db.flush()
@@ -316,6 +321,8 @@ def download_rfq_document(
     doc = db.query(RFQDocument).filter(RFQDocument.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="CAD document not found")
+    if getattr(doc, "external_url", None):
+        return RedirectResponse(url=doc.external_url, status_code=302)
     if doc.file_data is not None:
         media_type = MIME_BY_CAD_EXT.get(doc.file_ext.lower(), doc.mime_type or "application/octet-stream")
         disposition = "inline" if preview else "attachment"

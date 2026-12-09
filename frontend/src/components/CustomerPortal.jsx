@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { PRE_MACHINING_STAGES, STAGE_LABEL_MAP, formatINR } from '../constants';
+import {
+  INDIAN_STATES,
+  PRE_MACHINING_STAGES,
+  STAGE_LABEL_MAP,
+  computeGstSplit,
+  formatINR,
+  isValidGSTIN,
+  resolvePlaceOfSupplyClient,
+} from '../constants';
 import { apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import ProductionTracker from './ProductionTracker';
@@ -29,6 +37,7 @@ export default function CustomerPortal({
   const [inquiries, setInquiries] = useState([]);
   const [complaints, setComplaints] = useState([]);
   const [selectedInvoice, setSelectedInvoice] = useState(null);
+  const [selectedQuotePrint, setSelectedQuotePrint] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null);
   const [negModal, setNegModal] = useState(null);
   const [negForm, setNegForm] = useState({ target_price_inr: '', feedback: '' });
@@ -38,6 +47,8 @@ export default function CustomerPortal({
     advance_utr_ref: '',
     advance_amount_inr: '',
     billing_gstin: '',
+    place_of_supply_code: '24',
+    place_of_supply_state: 'Gujarat',
     shipping_address: '',
     delivery_notes: '',
   });
@@ -76,6 +87,8 @@ export default function CustomerPortal({
     shipping_address: user.business_profile?.shipping_address || '',
     city: user.business_profile?.city || 'Ahmedabad',
     state: user.business_profile?.state || 'Gujarat',
+    place_of_supply_code: user.business_profile?.place_of_supply_code || '24',
+    place_of_supply_state: user.business_profile?.place_of_supply_state || user.business_profile?.state || 'Gujarat',
     pincode: user.business_profile?.pincode || '',
     contact_person: user.business_profile?.contact_person || user.full_name,
   });
@@ -176,12 +189,20 @@ export default function CustomerPortal({
   };
 
   const openAcceptQuoteModal = (q) => {
+    const pos = resolvePlaceOfSupplyClient(
+      q.buyer_gstin || profileForm.gstin,
+      q.place_of_supply_code || profileForm.place_of_supply_code,
+      q.place_of_supply_state || profileForm.place_of_supply_state || profileForm.state
+    );
+    const liveSplit = computeGstSplit(q.subtotal_inr, pos.code);
     setAcceptModalQuote(q);
     setAcceptForm({
       advance_payment_mode: 'UPI / QR',
       advance_utr_ref: '',
-      advance_amount_inr: String(Math.round(Number(q.total_inr || 0) * 0.5)),
-      billing_gstin: profileForm.gstin || '',
+      advance_amount_inr: String(Math.round(Number(liveSplit.total_inr || 0) * 0.5)),
+      billing_gstin: q.buyer_gstin || profileForm.gstin || '',
+      place_of_supply_code: pos.code,
+      place_of_supply_state: pos.name,
       shipping_address: profileForm.shipping_address || profileForm.billing_address || '',
       delivery_notes: '',
     });
@@ -254,12 +275,16 @@ export default function CustomerPortal({
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
+    if (!isValidGSTIN(profileForm.gstin)) {
+      setFeedback('Error: Invalid GSTIN format. Expected 15-character Indian GSTIN (e.g. 24ABCDE1234F1Z5).');
+      return;
+    }
     try {
       await apiFetch('/api/auth/business-profile', {
         method: 'PUT',
         body: JSON.stringify(profileForm),
       });
-      setFeedback('Business GSTIN & Billing Profile saved.');
+      setFeedback('Business GSTIN & Place of Supply Profile saved.');
     } catch (err) {
       setFeedback(`Error: ${err.message}`);
     }
@@ -872,9 +897,22 @@ export default function CustomerPortal({
                 </table>
                 <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
                   <div className="small">
-                    Subtotal: <strong className="font-mono">{formatINR(q.subtotal_inr)}</strong> + CGST/SGST (18%):{' '}
-                    <strong className="font-mono">{formatINR(q.cgst_inr + q.sgst_inr)}</strong> ={' '}
+                    Subtotal: <strong className="font-mono">{formatINR(q.subtotal_inr)}</strong> +{' '}
+                    {q.tax_type === 'INTER_STATE_IGST' || Number(q.igst_inr || 0) > 0 ? (
+                      <>
+                        IGST (18%): <strong className="font-mono">{formatINR(q.igst_inr)}</strong>
+                      </>
+                    ) : (
+                      <>
+                        CGST (9%) + SGST (9%):{' '}
+                        <strong className="font-mono">{formatINR(Number(q.cgst_inr || 0) + Number(q.sgst_inr || 0))}</strong>
+                      </>
+                    )}{' '}
+                    ={' '}
                     <span className="fw-bold text-kpc-slate font-mono fs-6">{formatINR(q.total_inr)}</span>
+                    <div className="font-mono text-muted" style={{ fontSize: '0.76rem' }}>
+                      Place of Supply: {q.place_of_supply_state || 'Gujarat'} ({q.place_of_supply_code || '24'}) | HSN 8480
+                    </div>
                     <div className="text-muted">{q.remarks}</div>
                     {q.customer_feedback && (
                       <div className="text-kpc-amber mt-1">
@@ -883,31 +921,40 @@ export default function CustomerPortal({
                       </div>
                     )}
                   </div>
-                  {q.status === 'SENT' && (
-                    <div className="d-flex flex-wrap gap-2">
-                      <button
-                        className="btn btn-sm btn-success"
-                        onClick={() => openAcceptQuoteModal(q)}
-                      >
-                        <i className="bi bi-check2-circle me-1"></i>Accept &amp; Confirm Order
-                      </button>
-                      <button
-                        className="btn btn-sm btn-kpc-amber"
-                        onClick={() => {
-                          setNegModal(q);
-                          setNegForm({ target_price_inr: Math.round(q.subtotal_inr * 0.92), feedback: '' });
-                        }}
-                      >
-                        <i className="bi bi-chat-square-text me-1"></i>Request Modification / Negotiate
-                      </button>
-                      <button
-                        className="btn btn-sm btn-outline-danger"
-                        onClick={() => handleQuoteDecision(q.id, 'REJECT', 'Declined by buyer')}
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  )}
+                  <div className="d-flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-kpc-slate"
+                      onClick={() => setSelectedQuotePrint(q)}
+                    >
+                      <i className="bi bi-printer me-1"></i>View / Print A4 Quote
+                    </button>
+                    {q.status === 'SENT' && (
+                      <>
+                        <button
+                          className="btn btn-sm btn-success"
+                          onClick={() => openAcceptQuoteModal(q)}
+                        >
+                          <i className="bi bi-check2-circle me-1"></i>Accept &amp; Confirm Order
+                        </button>
+                        <button
+                          className="btn btn-sm btn-kpc-amber"
+                          onClick={() => {
+                            setNegModal(q);
+                            setNegForm({ target_price_inr: Math.round(q.subtotal_inr * 0.92), feedback: '' });
+                          }}
+                        >
+                          <i className="bi bi-chat-square-text me-1"></i>Request Modification / Negotiate
+                        </button>
+                        <button
+                          className="btn btn-sm btn-outline-danger"
+                          onClick={() => handleQuoteDecision(q.id, 'REJECT', 'Declined by buyer')}
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
             ))
@@ -979,13 +1026,64 @@ export default function CustomerPortal({
                   />
                 </div>
                 <div className="col-md-6">
-                  <label className="form-label small fw-semibold">GSTIN</label>
+                  <label className="form-label small fw-semibold">GSTIN (Optional for Unregistered B2B)</label>
                   <input
                     type="text"
-                    className="form-control form-control-sm font-mono"
+                    className={`form-control form-control-sm font-mono ${
+                      profileForm.gstin && !isValidGSTIN(profileForm.gstin) ? 'is-invalid' : ''
+                    }`}
+                    placeholder="e.g. 24ABCDE1234F1Z5"
                     value={profileForm.gstin}
-                    onChange={(e) => setProfileForm({ ...profileForm, gstin: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase();
+                      const pos = resolvePlaceOfSupplyClient(
+                        val,
+                        profileForm.place_of_supply_code,
+                        profileForm.place_of_supply_state
+                      );
+                      setProfileForm({
+                        ...profileForm,
+                        gstin: val,
+                        place_of_supply_code: pos.code,
+                        place_of_supply_state: pos.name,
+                        state: pos.name,
+                      });
+                    }}
                   />
+                  {profileForm.gstin && !isValidGSTIN(profileForm.gstin) && (
+                    <div className="invalid-feedback">Invalid 15-char Indian GSTIN format.</div>
+                  )}
+                </div>
+                <div className="col-md-6">
+                  <label className="form-label small fw-semibold">Place of Supply (State)</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={profileForm.place_of_supply_code}
+                    onChange={(e) => {
+                      const st = INDIAN_STATES.find((s) => s.code === e.target.value) || {
+                        code: '24',
+                        name: 'Gujarat',
+                      };
+                      setProfileForm({
+                        ...profileForm,
+                        place_of_supply_code: st.code,
+                        place_of_supply_state: st.name,
+                        state: st.name,
+                      });
+                    }}
+                  >
+                    {INDIAN_STATES.map((st) => (
+                      <option key={st.code} value={st.code}>
+                        {st.code} — {st.name}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="small font-mono text-muted mt-1">
+                    Tax Regime:{' '}
+                    {profileForm.place_of_supply_code === '24'
+                      ? 'Intra-State Gujarat (CGST 9% + SGST 9%)'
+                      : 'Inter-State Supply (IGST 18%)'}
+                  </div>
                 </div>
                 <div className="col-md-6">
                   <label className="form-label small fw-semibold">Industry Type</label>
@@ -1158,8 +1256,12 @@ export default function CustomerPortal({
 
       <InvoiceModal
         invoice={selectedInvoice}
-        canPay={true}
-        onClose={() => setSelectedInvoice(null)}
+        quotation={selectedQuotePrint}
+        canPay={Boolean(selectedInvoice)}
+        onClose={() => {
+          setSelectedInvoice(null);
+          setSelectedQuotePrint(null);
+        }}
         onPaid={() => {
           setSelectedInvoice(null);
           loadAll();
@@ -1175,19 +1277,28 @@ export default function CustomerPortal({
       )}
 
       {/* Accept Quotation & Confirm Pattern Order Modal */}
-      {acceptModalQuote && (
+      {acceptModalQuote && (() => {
+        const liveGst = computeGstSplit(acceptModalQuote.subtotal_inr, acceptForm.place_of_supply_code);
+        const gstinValid = isValidGSTIN(acceptForm.billing_gstin);
+        return (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
           <div className="modal-dialog modal-lg modal-dialog-centered">
             <form
               className="modal-content"
               onSubmit={(e) => {
                 e.preventDefault();
+                if (!gstinValid) {
+                  setFeedback('Error: Please enter a valid 15-character Indian GSTIN or leave it blank.');
+                  return;
+                }
                 handleQuoteDecision(acceptModalQuote.id, 'ACCEPT', 'Accepted & Advance Confirmed', null, {
                   advance_payment_mode: acceptForm.advance_payment_mode,
                   advance_utr_ref: acceptForm.advance_utr_ref,
                   advance_amount_inr:
                     Number(acceptForm.advance_amount_inr) > 0 ? Number(acceptForm.advance_amount_inr) : null,
                   billing_gstin: acceptForm.billing_gstin,
+                  place_of_supply_code: acceptForm.place_of_supply_code,
+                  place_of_supply_state: acceptForm.place_of_supply_state,
                   shipping_address: acceptForm.shipping_address,
                   delivery_notes: acceptForm.delivery_notes,
                 });
@@ -1205,10 +1316,27 @@ export default function CustomerPortal({
               </div>
               <div className="modal-body">
                 <div className="alert alert-light border small mb-3">
-                  <strong>Quoted Total (incl. 18% GST):</strong>{' '}
-                  <span className="font-mono fw-bold text-kpc-slate">{formatINR(acceptModalQuote.total_inr)}</span> |{' '}
-                  <strong>Terms:</strong> {acceptModalQuote.payment_terms} |{' '}
-                  <strong>Lead Time:</strong> {acceptModalQuote.lead_time_days} Days
+                  <div>
+                    <strong>Taxable Subtotal:</strong>{' '}
+                    <span className="font-mono">{formatINR(acceptModalQuote.subtotal_inr)}</span> |{' '}
+                    {liveGst.tax_type === 'INTER_STATE_IGST' ? (
+                      <>
+                        <strong>IGST (18%):</strong>{' '}
+                        <span className="font-mono">{formatINR(liveGst.igst_inr)}</span>
+                      </>
+                    ) : (
+                      <>
+                        <strong>CGST (9%) + SGST (9%):</strong>{' '}
+                        <span className="font-mono">{formatINR(liveGst.cgst_inr)} + {formatINR(liveGst.sgst_inr)}</span>
+                      </>
+                    )}{' '}
+                    | <strong>Grand Total:</strong>{' '}
+                    <span className="font-mono fw-bold text-kpc-slate">{formatINR(liveGst.total_inr)}</span>
+                  </div>
+                  <div className="text-muted mt-1">
+                    <strong>Place of Supply:</strong> {liveGst.place_of_supply_state} ({liveGst.place_of_supply_code}) |{' '}
+                    <strong>Terms:</strong> {acceptModalQuote.payment_terms} | <strong>Lead Time:</strong> {acceptModalQuote.lead_time_days} Days
+                  </div>
                 </div>
 
                 <div className="row g-3">
@@ -1246,15 +1374,52 @@ export default function CustomerPortal({
                       onChange={(e) => setAcceptForm({ ...acceptForm, advance_utr_ref: e.target.value })}
                     />
                   </div>
-                  <div className="col-md-5">
-                    <label className="form-label small fw-semibold">Billing GSTIN (Optional for B2B Credit)</label>
+                  <div className="col-md-6">
+                    <label className="form-label small fw-semibold">Billing GSTIN (Auto-detects State)</label>
                     <input
                       type="text"
-                      className="form-control form-control-sm font-mono"
+                      className={`form-control form-control-sm font-mono ${!gstinValid ? 'is-invalid' : ''}`}
                       placeholder="e.g. 24AAEFK7650C1ZM"
                       value={acceptForm.billing_gstin}
-                      onChange={(e) => setAcceptForm({ ...acceptForm, billing_gstin: e.target.value.toUpperCase() })}
+                      onChange={(e) => {
+                        const val = e.target.value.toUpperCase();
+                        const pos = resolvePlaceOfSupplyClient(
+                          val,
+                          acceptForm.place_of_supply_code,
+                          acceptForm.place_of_supply_state
+                        );
+                        setAcceptForm({
+                          ...acceptForm,
+                          billing_gstin: val,
+                          place_of_supply_code: pos.code,
+                          place_of_supply_state: pos.name,
+                        });
+                      }}
                     />
+                  </div>
+                  <div className="col-md-6">
+                    <label className="form-label small fw-semibold">Place of Supply State *</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={acceptForm.place_of_supply_code}
+                      onChange={(e) => {
+                        const st = INDIAN_STATES.find((s) => s.code === e.target.value) || {
+                          code: '24',
+                          name: 'Gujarat',
+                        };
+                        setAcceptForm({
+                          ...acceptForm,
+                          place_of_supply_code: st.code,
+                          place_of_supply_state: st.name,
+                        });
+                      }}
+                    >
+                      {INDIAN_STATES.map((st) => (
+                        <option key={st.code} value={st.code}>
+                          {st.code} — {st.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   <div className="col-md-7">
                     <label className="form-label small fw-semibold">Delivery Factory / Dispatch Address *</label>
@@ -1267,12 +1432,12 @@ export default function CustomerPortal({
                       required
                     />
                   </div>
-                  <div className="col-12">
+                  <div className="col-md-5">
                     <label className="form-label small fw-semibold">Dispatch / Transport Notes</label>
                     <input
                       type="text"
                       className="form-control form-control-sm"
-                      placeholder="Optional transport gate instructions or contact phone"
+                      placeholder="Optional transport gate instructions"
                       value={acceptForm.delivery_notes}
                       onChange={(e) => setAcceptForm({ ...acceptForm, delivery_notes: e.target.value })}
                     />
@@ -1290,7 +1455,8 @@ export default function CustomerPortal({
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Quotation Negotiation Modal */}
       {negModal && (

@@ -96,28 +96,21 @@ DB_FALLBACK_REASON: Optional[str] = None
 def _create_resilient_engine():
     global DB_FALLBACK_REASON
     from sqlalchemy import event
-    from sqlalchemy.pool import NullPool
 
     candidate_raw = _raw_env_url or ("" if IS_VERCEL else _clean_raw_url(settings.DATABASE_URL))
     db_url, pg_connect_args = _normalize_db_url(candidate_raw)
 
     if db_url.startswith("postgresql"):
         try:
-            if IS_VERCEL:
-                engine_kwargs = {
-                    "connect_args": pg_connect_args,
-                    "poolclass": NullPool,
-                }
-            else:
-                engine_kwargs = {
-                    "connect_args": pg_connect_args,
-                    "poolclass": QueuePool,
-                    "pool_size": 1,
-                    "max_overflow": 1,
-                    "pool_timeout": 10,
-                    "pool_recycle": 120,
-                    "pool_pre_ping": True,
-                }
+            engine_kwargs = {
+                "connect_args": pg_connect_args,
+                "poolclass": QueuePool,
+                "pool_size": 1,
+                "max_overflow": 2,
+                "pool_timeout": 10,
+                "pool_recycle": 180,
+                "pool_pre_ping": True,
+            }
             pg_engine = create_engine(db_url, **engine_kwargs)
             with pg_engine.connect() as conn:
                 conn.execute(text("SELECT 1"))

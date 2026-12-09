@@ -487,6 +487,7 @@ export default function App() {
             onRequestCustomRFQ={handleRequestCustomRfq}
             onGoToPortal={() => setViewMode('portal')}
             onOpenProductDetail={handleOpenProductDetail}
+            onNavigateView={handleNavigateView}
           />
         )}
       </main>
