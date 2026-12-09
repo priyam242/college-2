@@ -1,0 +1,45 @@
+KHODEL PATTERN CRAFT (KPC) — FOUNDRY PATTERN MANUFACTURING BUSINESS LOGIC FIX VERIFICATION LOG
+==============================================================================================
+
+1. REAL COMPANY OWNER & ZERO FAKE INVENTORY / SUPPLIER MASTER DATA
+-------------------------------------------------------------------
+- Replaced proprietor name in `backend/app/seed.py` with `Kaushik Mistry (Proprietor)` (`admin@khodelpattern.com` / `Admin@123`).
+- Updated clean seeded role accounts in `backend/app/seed.py`:
+  * Admin: `admin@khodelpattern.com` / `Admin@123` (`Kaushik Mistry (Proprietor)`)
+  * Employee: `employee@khodelpattern.com` / `Emp@123` (`Workshop Staff`)
+  * Customer: `customer@khodelpattern.com` / `Cust@123` (`Customer Account`)
+- Removed fake Suppliers (`Gujarat Timber & Teak Impex`, `Aarav Alloys & Metal Corporation`) and fake Raw Materials/Stock numbers from `backend/app/seed.py`.
+- Re-seeded `backend/kpc_erp.db` verified cleanly:
+  USERS: [('admin@khodelpattern.com', 'Kaushik Mistry (Proprietor)'), ('employee@khodelpattern.com', 'Workshop Staff'), ('customer@khodelpattern.com', 'Customer Account')]
+  COUNTS: {'orders': 0, 'rfqs': 0, 'suppliers': 0, 'materials': 0}
+- Added full Raw Material & Supplier CRUD in `backend/app/routes/inventory_procurement.py` (`PUT/DELETE /api/inventory/materials/{id}`, `PUT/DELETE /api/inventory/suppliers/{id}`) and `frontend/src/components/AdminPortal.jsx` (`Inventory & POs` tab).
+
+2. REMOVED RETAIL CART & BUILT ROLE-AWARE INDUSTRIAL NAVBAR
+------------------------------------------------------------
+- Deleted `frontend/src/components/CheckoutView.jsx`, removed `direct-checkout` endpoint from `backend/app/routes/orders_production.py`, and stripped all cart/checkout state (`kpc_cart_v1`, Cart Drawer, `Add to Cart`) from `frontend/src/App.jsx`, `frontend/src/components/Navbar.jsx`, and `frontend/src/components/VisitorPortal.jsx`.
+- Rebuilt `frontend/src/components/Navbar.jsx` as strictly Role-Aware:
+  * Visitor / Customer: KPC Logo | Search Bar (`Search valve patterns, pump casings, match plates, core boxes...`) | `Home`, `Pattern Catalogue`, `Upload Custom Drawing`, `Work Gallery` | `Login / Register` or `My Inquiries & Orders` + `Hi, <Name>` dropdown.
+  * Admin: `Admin Operations Portal` & `Public Website Preview` toggles + `Kaushik Mistry (Admin)` dropdown (no customer shopping bar).
+  * Employee: Workshop-only links (`Assigned Shop-Floor Jobs`, `Profile & Password`, `Logout`).
+
+3. TRUE PATTERN CRAFT BROWSE -> PRODUCT DETAIL -> INQUIRY FLOW
+--------------------------------------------------------------
+- Upgraded `frontend/src/components/VisitorPortal.jsx` pattern cards to display supported materials, dimensions & casting life, Admin-controlled pricing (`Price on Drawing & Size` or `Indicative From`), and `View Specs & Order Pattern`.
+- Rebuilt `frontend/src/components/ProductDetailPage.jsx` with zoomable multi-photo gallery + Lightbox, Full Technical Specifications, Manufacturing & QC Process, Customer Reviews tabs, Interactive Pattern Configuration & Booking Box (Order Type Standard/Custom, Material, L x W x H dimensions, Quantity, Foundry Technicals, CAD upload `.pdf/.dwg/.step/.igs/.stl/.png/.jpg`, Special Foundry Notes), `Place Pattern Order Inquiry / Get Official Quote` CTA (auto-resumes after login/registration in `frontend/src/App.jsx`), and pre-filled `Discuss on WhatsApp with Engineer` link (`+91 9979231737`).
+
+4. COMPLETE FACTORY LIFECYCLE & ORDER CANCELLATION RULE
+-------------------------------------------------------
+- `backend/app/models.py` & `frontend/src/constants.js`: Updated `PRODUCTION_STAGES` to real foundry pattern stages (`ORDER_CREATED`, `ORDER_CONFIRMED`, `CAD_CAM_LAYOUT`, `WOOD_CNC_MACHINING`, `CORE_BOX_DOWEL_ASSEMBLY`, `PUTTY_SANDING_PATTERN_COAT`, `DIMENSIONAL_QC_INSPECTION`, `READY_FOR_DISPATCH`, `SHIPPED_IN_TRANSIT`, `DELIVERED_ACCEPTED`, `ORDER_COMPLETED`).
+- `backend/app/routes/quotations.py` & `frontend/src/components/CustomerPortal.jsx`: Accept Quotation captures Advance Payment Mode, UPI/NEFT UTR Reference, Advance Amount, Billing GSTIN, and Delivery Factory Address, creating `CustomerOrder`, `ProductionJob`, `CustomerInvoice` (`HSN 8480`), and advance `Payment`.
+- `backend/app/routes/orders_production.py`: Added optional stock deduction during job assignment, Customer `POST /api/orders/{id}/confirm-delivery`, and `POST /api/orders/{id}/cancel` allowing Customer cancellation strictly BEFORE machining (`WOOD_CNC_MACHINING` and later blocked with HTTP 400).
+- `backend/app/routes/rfq.py`: Added `order_type` (`STANDARD`/`CUSTOM`), `.igs`/`.iges` support, and `POST /api/rfqs/{id}/cancel`.
+
+5. MANDATORY VERIFICATION PROOFS (EXECUTED AFTER FINAL EDITS)
+-------------------------------------------------------------
+1) Zero-Fake / Zero-Cart Grep Proof (`backend/app` and `frontend/src`):
+   - `FORBIDDEN_STRING_MATCHES: 0` for `Pravinbhai`, `🛒 Cart`, `Add to Cart`, `Gujarat Timber`, and `Aarav Alloys`.
+2) Backend Pytest Suite (`cd "d:\college 2\backend"; python -m pytest -v`):
+   - `9 passed, 1 warning in 19.21s` (all tests run against isolated `test_temp.db`).
+   - Verified `test_clean_seed_and_company_branding` (`Kaushik Mistry (Proprietor)`, `0` suppliers, `0` materials, `0` RFQs, `0` orders) and `test_full_pattern_factory_lifecycle_and_cancellation_and_user_delete` (Pattern Inquiry -> Quote -> Revision -> Accept w/ UTR & GSTIN -> Assign Employee w/ Stock Deduction -> Fabrication Stages + QC Photo -> Pre/Post-Machining Cancel Rule -> Balance Payment -> Confirm Delivery -> Review -> Material/Supplier Delete -> Admin Account Delete).
+3) Frontend Production Build (`cd "d:\college 2\frontend"; npm run build`):
+   - `vite v6.4.6` -> `51 modules transformed`, built in `2.01s`, 0 errors.

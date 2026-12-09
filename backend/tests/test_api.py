@@ -82,6 +82,12 @@ def test_clean_seed_and_company_branding(client: TestClient):
         "employee@khodelpattern.com": "EMPLOYEE",
         "customer@khodelpattern.com": "CUSTOMER",
     }
+    names = {u["email"]: u["full_name"] for u in users}
+    assert names["admin@khodelpattern.com"] == "Kaushik Mistry (Proprietor)"
+    assert names["employee@khodelpattern.com"] == "Workshop Staff"
+    assert names["customer@khodelpattern.com"] == "Customer Account"
+    assert client.get("/api/inventory/suppliers", headers=admin_hdr).json() == []
+    assert client.get("/api/inventory/materials", headers=admin_hdr).json() == []
     assert "db_env_detected" in r_health.json()
     assert "db_fallback_reason" in r_health.json()
 
@@ -268,15 +274,15 @@ def test_full_clean_b2b_e2e_workflow(client: TestClient):
         f"/api/orders/jobs/{job_id}/progress",
         headers=emp_hdr,
         data={
-            "stage": "QUALITY_INSPECTION_CMM",
-            "progress_percent": "75",
+            "stage": "DIMENSIONAL_QC_INSPECTION",
+            "progress_percent": "84",
             "remarks": "CMM inspection pass within +/- 0.05 mm tolerance",
         },
         files={"photo": ("cmm_check.png", io.BytesIO(b"\x89PNG\r\n\x1a\n"), "image/png")},
     )
     assert r_prog.status_code == 200, r_prog.text
-    assert r_prog.json()["stage"] == "QUALITY_INSPECTION_CMM"
-    assert r_prog.json()["progress_percent"] == 75
+    assert r_prog.json()["stage"] == "DIMENSIONAL_QC_INSPECTION"
+    assert r_prog.json()["progress_percent"] == 84
     photo_url = r_prog.json()["photo_path"]
     assert photo_url and photo_url.startswith("/api/orders/updates/")
     assert client.get(photo_url).status_code == 200
@@ -467,16 +473,57 @@ def test_foundry_rfq_cad_preview_quote_revision_and_auto_po(client: TestClient):
     assert r_rev.json()["revision_number"] == 2
     assert r_rev.json()["status"] == "SENT"
 
-    # Drop one material stock below reorder level -> verify Auto-PO creation
-    mats = client.get("/api/inventory/materials", headers=admin_hdr).json()
-    mat = mats[0]
-    r_adj = client.post(
-        f"/api/inventory/materials/{mat['id']}/adjust",
+    # Admin creates Supplier & Raw Material from clean 0-fake-data start, edits & triggers Auto-PO
+    assert client.get("/api/inventory/materials", headers=admin_hdr).json() == []
+    assert client.get("/api/inventory/suppliers", headers=admin_hdr).json() == []
+
+    r_sup = client.post(
+        "/api/inventory/suppliers",
         headers=admin_hdr,
-        json={"quantity_delta": -(mat["quantity_on_hand"] - 1.0)},
+        json={
+            "name": "Odhav Teak Traders",
+            "gstin": "24AABCO1122K1Z1",
+            "contact_person": "Maheshbhai",
+            "phone": "+91 9824000001",
+            "city": "Ahmedabad",
+        },
+    )
+    assert r_sup.status_code == 201, r_sup.text
+    sup_id = r_sup.json()["id"]
+
+    r_mat = client.post(
+        "/api/inventory/materials",
+        headers=admin_hdr,
+        json={
+            "code": "RM-TEAK-100",
+            "name": "Seasoned Burma Teak",
+            "category": "Timber",
+            "unit": "CFT",
+            "unit_cost_inr": 4200.0,
+            "reorder_level": 20.0,
+            "initial_quantity": 25.0,
+            "warehouse_location": "Odhav Unit-1 Bay A",
+            "supplier_id": sup_id,
+        },
+    )
+    assert r_mat.status_code == 201, r_mat.text
+    mat_id = r_mat.json()["id"]
+
+    r_mat_edit = client.put(
+        f"/api/inventory/materials/{mat_id}",
+        headers=admin_hdr,
+        json={"unit_cost_inr": 4350.0},
+    )
+    assert r_mat_edit.status_code == 200
+
+    # Drop stock below reorder level -> verify Auto-PO creation
+    r_adj = client.post(
+        f"/api/inventory/materials/{mat_id}/adjust",
+        headers=admin_hdr,
+        json={"quantity_delta": -20.0},
     )
     assert r_adj.status_code == 200, r_adj.text
-    r_autopo = client.post(f"/api/inventory/materials/{mat['id']}/auto-po", headers=admin_hdr)
+    r_autopo = client.post(f"/api/inventory/materials/{mat_id}/auto-po", headers=admin_hdr)
     assert r_autopo.status_code == 201, r_autopo.text
     assert r_autopo.json()["po_number"].startswith("PO-KPC-")
 
@@ -647,40 +694,241 @@ def test_supabase_url_normalization_and_sanitization():
     assert "****" in sanitized
 
 
-def test_direct_checkout_and_admin_delete_user(client: TestClient):
+def test_full_pattern_factory_lifecycle_and_cancellation_and_user_delete(client: TestClient):
     admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
     admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+
+    # Ensure seeded workshop employee has Emp@123 (prior password-reset test changes it)
+    emp_user = next(u for u in client.get("/api/admin/users", headers=admin_hdr).json() if u["email"] == "employee@khodelpattern.com")
+    assert client.patch(f"/api/admin/users/{emp_user['id']}/password", headers=admin_hdr, json={"new_password": "Emp@123"}).status_code == 200
+
+    emp_token = _login(client, "employee@khodelpattern.com", "Emp@123")
+    emp_hdr = {"Authorization": f"Bearer {emp_token}"}
     cust_token = _login(client, "customer@khodelpattern.com", "Cust@123")
     cust_hdr = {"Authorization": f"Bearer {cust_token}"}
 
-    # 1. Direct Buy Now / Cart Checkout creates CustomerOrder + OrderItem + ProductionJob + CustomerInvoice
+    # Ensure retail direct-checkout is completely removed (404/405)
+    assert client.post("/api/orders/direct-checkout", headers=cust_hdr, json={}).status_code in (404, 405)
+
     prods = client.get("/api/catalogue/products").json()
-    p0, p1 = prods[0], prods[1]
-    r_checkout = client.post(
-        "/api/orders/direct-checkout",
+    p0 = prods[0]
+
+    # 1. Customer submits Product Detail Pattern Order Inquiry
+    r_rfq = client.post(
+        "/api/rfqs",
         headers=cust_hdr,
-        json={
-            "items": [
-                {"product_id": p0["id"], "quantity": 2, "material_option": p0["material"], "remarks": "Standard bore"},
-                {"product_id": p1["id"], "quantity": 1},
-            ],
-            "shipping_address": "Plot 42, GIDC Odhav, Ahmedabad - 382415",
-            "contact_phone": "+91 9879144556",
-            "company_name": "Mehta Foundry Works Pvt. Ltd.",
-            "gstin": "24AABCM1234F1Z5",
-            "payment_method": "UPI / NEFT Bank Transfer",
+        data={
+            "product_id": str(p0["id"]),
+            "order_type": "STANDARD",
+            "title": f"{p0['name']} (Standard Reference)",
+            "pattern_type": p0["pattern_type"],
+            "material_preference": "Seasoned Burma Teak Wood",
+            "length_mm": "540",
+            "width_mm": "380",
+            "height_mm": "260",
+            "quantity": "1",
+            "casting_alloy": "Grey Cast Iron",
+            "shrinkage_allowance": "1.0%",
+            "draft_angle": "1.5°",
+            "core_box_required": "true",
+            "notes": "Urgent dispatch requested",
         },
     )
-    assert r_checkout.status_code == 201, r_checkout.text
-    order_data = r_checkout.json()
-    expected_sub = round(float(p0["base_price_inr"]) * 2 + float(p1["base_price_inr"]), 2)
-    assert order_data["subtotal_inr"] == pytest.approx(expected_sub, rel=1e-3)
-    assert order_data["gst_inr"] == pytest.approx(round(expected_sub * 0.18, 2), rel=1e-2)
-    assert len(order_data["items"]) == 2
-    assert len(order_data["jobs"]) == 1
-    assert order_data["invoice"]["invoice_number"].startswith("INV-KPC-26-")
+    assert r_rfq.status_code == 201, r_rfq.text
+    rfq = r_rfq.json()
+    assert rfq["order_type"] == "STANDARD"
 
-    # 2. Admin permanently deletes a newly created Employee and a newly registered Customer
+    # 2. Admin sends Itemised GST Quotation
+    r_q1 = client.post(
+        "/api/quotations",
+        headers=admin_hdr,
+        json={
+            "rfq_id": rfq["id"],
+            "lead_time_days": 14,
+            "payment_terms": "50% Advance, 50% Against Inspection Before Dispatch",
+            "remarks": "Itemised pattern + core box quote",
+            "items": [
+                {"description": f"{p0['name']} Tooling", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 35000},
+            ],
+        },
+    )
+    assert r_q1.status_code == 201, r_q1.text
+    quote_id = r_q1.json()["id"]
+
+    # 3. Customer requests Revision -> Admin sends V2 Quote
+    r_rev_req = client.post(
+        f"/api/quotations/{quote_id}/decision",
+        headers=cust_hdr,
+        json={"action": "REQUEST_MODIFICATION", "target_price_inr": 32500, "feedback": "Match benchmark price"},
+    )
+    assert r_rev_req.status_code == 200
+    r_q2 = client.put(
+        f"/api/quotations/{quote_id}/revise",
+        headers=admin_hdr,
+        json={
+            "lead_time_days": 12,
+            "remarks": "Revised to ₹32,500 + GST",
+            "items": [
+                {"description": f"{p0['name']} Tooling", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 32500},
+            ],
+        },
+    )
+    assert r_q2.status_code == 200
+    assert r_q2.json()["revision_number"] == 2
+    total_inr = float(r_q2.json()["total_inr"])
+    adv_amt = round(total_inr * 0.5, 2)
+
+    # 4. Customer Accepts Quote with Advance Payment UTR, Billing GSTIN & Shipping Address
+    r_acc = client.post(
+        f"/api/quotations/{quote_id}/decision",
+        headers=cust_hdr,
+        json={
+            "action": "ACCEPT",
+            "advance_payment_mode": "NEFT",
+            "advance_utr_ref": "UTR2026FACTORY01",
+            "advance_amount_inr": adv_amt,
+            "billing_gstin": "24AAEFK7650C1ZM",
+            "shipping_address": "Plot 99, GIDC Vatva, Ahmedabad - 382445",
+        },
+    )
+    assert r_acc.status_code == 200, r_acc.text
+    order_id = r_acc.json()["created_order"]["id"]
+    assert r_acc.json()["created_order"]["payment_status"] == "PARTIAL"
+
+    # 5. Admin creates Supplier + Raw Material -> Assigns Job with Stock Deduction
+    r_sup = client.post(
+        "/api/inventory/suppliers",
+        headers=admin_hdr,
+        json={"name": "Odhav Wood Supply", "phone": "+91 9825099881", "city": "Ahmedabad"},
+    )
+    sup_id = r_sup.json()["id"]
+    r_mat = client.post(
+        "/api/inventory/materials",
+        headers=admin_hdr,
+        json={
+            "code": "RM-TEAK-99",
+            "name": "Burma Teak Beam",
+            "category": "Timber",
+            "unit": "CFT",
+            "unit_cost_inr": 4000,
+            "reorder_level": 5,
+            "initial_quantity": 30,
+            "supplier_id": sup_id,
+        },
+    )
+    mat_id = r_mat.json()["id"]
+
+    emp_user = next(u for u in client.get("/api/admin/users", headers=admin_hdr).json() if u["email"] == "employee@khodelpattern.com")
+    r_assign = client.post(
+        "/api/orders/jobs/assign",
+        headers=admin_hdr,
+        json={
+            "order_id": order_id,
+            "assigned_employee_id": emp_user["id"],
+            "priority": "HIGH",
+            "workstation": "5-Axis CNC Bay",
+            "instructions": "Machine parting line & check dowels",
+            "deduct_material_id": mat_id,
+            "deduct_qty": 8.0,
+        },
+    )
+    assert r_assign.status_code == 200, r_assign.text
+    job_id = r_assign.json()["job_id"]
+    mats_now = client.get("/api/inventory/materials", headers=admin_hdr).json()
+    assert next(m for m in mats_now if m["id"] == mat_id)["quantity_on_hand"] == 22.0
+
+    # 6. Employee Fabrication Stages + QC Photo -> Verify Post-Machining Cancel Block
+    assert client.post(
+        f"/api/orders/jobs/{job_id}/progress",
+        headers=emp_hdr,
+        data={"stage": "WOOD_CNC_MACHINING", "progress_percent": "40", "remarks": "Machining started"},
+    ).status_code == 200
+
+    # Customer cannot cancel once machining starts!
+    r_block = client.post(
+        f"/api/orders/{order_id}/cancel",
+        headers=cust_hdr,
+        json={"reason": "Late change of mind"},
+    )
+    assert r_block.status_code == 400
+
+    # Complete CMM inspection + QC photo -> Ready for Dispatch
+    r_qc = client.post(
+        f"/api/orders/jobs/{job_id}/progress",
+        headers=emp_hdr,
+        data={"stage": "DIMENSIONAL_QC_INSPECTION", "progress_percent": "84", "remarks": "QC verified"},
+        files={"photo": ("qc_photo.png", io.BytesIO(b"\x89PNG\r\n\x1a\n"), "image/png")},
+    )
+    assert r_qc.status_code == 200
+    assert r_qc.json()["photo_path"]
+    assert client.post(
+        f"/api/orders/jobs/{job_id}/progress",
+        headers=emp_hdr,
+        data={"stage": "READY_FOR_DISPATCH", "progress_percent": "90", "remarks": "Packed for dispatch"},
+    ).status_code == 200
+
+    # 7. Customer pays remaining balance -> Confirm Delivery -> GST Invoice HSN 8480 -> Verified Review
+    inv = next(i for i in client.get("/api/billing/invoices", headers=cust_hdr).json() if i["order_id"] == order_id)
+    assert inv["hsn_sac_code"] == "8480"
+    assert inv["balance_due_inr"] > 0
+    r_bal = client.post(
+        "/api/billing/payments",
+        headers=cust_hdr,
+        json={"order_id": order_id, "amount_inr": inv["balance_due_inr"], "method": "UPI", "notes": "Final balance"},
+    )
+    assert r_bal.status_code == 201
+    assert r_bal.json()["payment_status"] == "PAID"
+
+    r_deliv = client.post(f"/api/orders/{order_id}/confirm-delivery", headers=cust_hdr)
+    assert r_deliv.status_code == 200
+    assert r_deliv.json()["status"] == "ORDER_COMPLETED"
+
+    r_rev = client.post(
+        "/api/catalogue/reviews",
+        headers=cust_hdr,
+        json={"product_id": p0["id"], "rating": 5, "title": "Exact CMM Accuracy", "comment": "Smooth sand release."},
+    )
+    assert r_rev.status_code == 201
+
+    # 8. Test Pre-Machining Order & Inquiry Cancellation + Raw Material/Supplier Delete CRUD + Admin Delete User
+    r_rfq2 = client.post("/api/rfqs", headers=cust_hdr, data={"title": "Cancel Test Pattern", "order_type": "CUSTOM"})
+    assert r_rfq2.status_code == 201
+    assert client.post(f"/api/rfqs/{r_rfq2.json()['id']}/cancel", headers=cust_hdr).json()["status"] == "CANCELLED"
+
+    # Pre-machining Order Cancellation succeeds when order is ORDER_CONFIRMED (before WOOD_CNC_MACHINING)
+    r_rfq3 = client.post("/api/rfqs", headers=cust_hdr, data={"title": "Pre-Machining Cancel Order", "order_type": "STANDARD"})
+    assert r_rfq3.status_code == 201
+    r_q3 = client.post(
+        "/api/quotations",
+        headers=admin_hdr,
+        json={
+            "rfq_id": r_rfq3.json()["id"],
+            "lead_time_days": 10,
+            "items": [{"description": "Cancel Check Tooling", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 25000}],
+        },
+    )
+    assert r_q3.status_code == 201
+    r_acc3 = client.post(
+        f"/api/quotations/{r_q3.json()['id']}/decision",
+        headers=cust_hdr,
+        json={"action": "ACCEPT", "shipping_address": "Odhav GIDC"},
+    )
+    assert r_acc3.status_code == 200
+    ord3_id = r_acc3.json()["created_order"]["id"]
+    r_can3 = client.post(f"/api/orders/{ord3_id}/cancel", headers=cust_hdr, json={"reason": "Design revision before machining"})
+    assert r_can3.status_code == 200
+    assert r_can3.json()["status"] == "CANCELLED"
+
+    # Admin Delete Material & Supplier CRUD (newly created unused items)
+    r_mat2 = client.post(
+        "/api/inventory/materials",
+        headers=admin_hdr,
+        json={"code": "RM-TEMP-01", "name": "Temp Resin", "category": "Resin", "unit": "Kg", "unit_cost_inr": 500, "reorder_level": 2, "initial_quantity": 5, "supplier_id": sup_id},
+    )
+    assert client.delete(f"/api/inventory/materials/{r_mat2.json()['id']}", headers=admin_hdr).status_code == 200
+    assert client.delete(f"/api/inventory/suppliers/{sup_id}", headers=admin_hdr).status_code == 200
+
+    # Admin permanently deletes temporary Employee & Customer accounts
     users_before = client.get("/api/admin/users", headers=admin_hdr).json()
     r_new_emp = client.post(
         "/api/admin/employees",
@@ -708,33 +956,12 @@ def test_direct_checkout_and_admin_delete_user(client: TestClient):
     )
     assert r_new_cust.status_code == 201, r_new_cust.text
     temp_cust_id = r_new_cust.json()["user"]["id"]
-    temp_cust_hdr = {"Authorization": f"Bearer {r_new_cust.json()['access_token']}"}
 
-    # Have the temporary customer place an order so cascade deletion is tested end-to-end
-    r_temp_order = client.post(
-        "/api/orders/direct-checkout",
-        headers=temp_cust_hdr,
-        json={
-            "items": [{"product_id": p0["id"], "quantity": 1}],
-            "shipping_address": "Vatva GIDC, Ahmedabad",
-            "contact_phone": "+91 9898000022",
-            "payment_method": "50% Advance / Pay on Dispatch",
-        },
-    )
-    assert r_temp_order.status_code == 201, r_temp_order.text
-
-    # Delete Employee -> 200 & login fails with 401
-    r_del_emp = client.delete(f"/api/admin/users/{temp_emp_id}", headers=admin_hdr)
-    assert r_del_emp.status_code == 200, r_del_emp.text
+    assert client.delete(f"/api/admin/users/{temp_emp_id}", headers=admin_hdr).status_code == 200
     assert client.post("/api/auth/login", json={"email": "tempstaff@khodelpattern.com", "password": "TempEmp@123"}).status_code == 401
-
-    # Delete Customer (with order + invoice + job + business profile) -> 200 & login fails with 401
-    r_del_cust = client.delete(f"/api/admin/users/{temp_cust_id}", headers=admin_hdr)
-    assert r_del_cust.status_code == 200, r_del_cust.text
+    assert client.delete(f"/api/admin/users/{temp_cust_id}", headers=admin_hdr).status_code == 200
     assert client.post("/api/auth/login", json={"email": "tempbuyer@example.com", "password": "TempCust@123"}).status_code == 401
-
-    users_after = client.get("/api/admin/users", headers=admin_hdr).json()
-    assert len(users_after) == len(users_before)
+    assert len(client.get("/api/admin/users", headers=admin_hdr).json()) == len(users_before)
 
     # Admin cannot self-delete
     admin_me = client.get("/api/auth/me", headers=admin_hdr).json()

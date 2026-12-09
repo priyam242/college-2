@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { formatINR } from '../constants';
+import { PRE_MACHINING_STAGES, STAGE_LABEL_MAP, formatINR } from '../constants';
 import { apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import ProductionTracker from './ProductionTracker';
@@ -20,6 +20,15 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
   const [previewDoc, setPreviewDoc] = useState(null);
   const [negModal, setNegModal] = useState(null);
   const [negForm, setNegForm] = useState({ target_price_inr: '', feedback: '' });
+  const [acceptModalQuote, setAcceptModalQuote] = useState(null);
+  const [acceptForm, setAcceptForm] = useState({
+    advance_payment_mode: 'UPI / QR',
+    advance_utr_ref: '',
+    advance_amount_inr: '',
+    billing_gstin: '',
+    shipping_address: '',
+    delivery_notes: '',
+  });
   const [feedback, setFeedback] = useState('');
   const [connError, setConnError] = useState(false);
 
@@ -154,12 +163,24 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
     }
   };
 
-  const handleQuoteDecision = async (quoteId, action, customFeedback = null, targetPrice = null) => {
+  const openAcceptQuoteModal = (q) => {
+    setAcceptModalQuote(q);
+    setAcceptForm({
+      advance_payment_mode: 'UPI / QR',
+      advance_utr_ref: '',
+      advance_amount_inr: String(Math.round(Number(q.total_inr || 0) * 0.5)),
+      billing_gstin: profileForm.gstin || '',
+      shipping_address: profileForm.shipping_address || profileForm.billing_address || '',
+      delivery_notes: '',
+    });
+  };
+
+  const handleQuoteDecision = async (quoteId, action, customFeedback = null, targetPrice = null, extraPayload = {}) => {
     const note =
       customFeedback ||
       (action === 'ACCEPT' ? 'Approved for immediate pattern fabrication' : action);
     try {
-      const payload = { action, feedback: note };
+      const payload = { action, feedback: note, ...extraPayload };
       if (targetPrice) payload.target_price_inr = Number(targetPrice);
       const res = await apiFetch(`/api/quotations/${quoteId}/decision`, {
         method: 'POST',
@@ -167,13 +188,53 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
       });
       realtimeBus.publishLocal('QUOTATION_DECISION', res);
       setNegModal(null);
+      setAcceptModalQuote(null);
       setFeedback(
         action === 'ACCEPT'
-          ? `Quotation Accepted! Order ${res.created_order?.order_number} & Production Job ${res.created_order?.job_code} created.`
+          ? `Quotation Accepted! Order ${res.created_order?.order_number} & Job ${res.created_order?.job_code} confirmed.`
           : `Quotation response recorded: ${res.status}`
       );
       await loadAll();
       if (action === 'ACCEPT') setTab('orders');
+    } catch (err) {
+      setFeedback(`Error: ${err.message}`);
+    }
+  };
+
+  const handleCancelRfq = async (rfqId) => {
+    if (!window.confirm('Cancel this Pattern Order Inquiry before quotation acceptance?')) return;
+    try {
+      const res = await apiFetch(`/api/rfqs/${rfqId}/cancel`, { method: 'POST' });
+      realtimeBus.publishLocal('RFQ_CANCELLED', res);
+      setFeedback(`Inquiry ${res.rfq_number} cancelled.`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Error: ${err.message}`);
+    }
+  };
+
+  const handleCancelOrder = async (orderId) => {
+    const reason = window.prompt('Reason for pre-machining order cancellation:', 'Specification / design revision needed');
+    if (reason === null) return;
+    try {
+      const res = await apiFetch(`/api/orders/${orderId}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+      realtimeBus.publishLocal('ORDER_CANCELLED', res);
+      setFeedback(`Order ${res.order_number} cancelled.`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Cancellation blocked: ${err.message}`);
+    }
+  };
+
+  const handleConfirmDelivery = async (orderId) => {
+    try {
+      const res = await apiFetch(`/api/orders/${orderId}/confirm-delivery`, { method: 'POST' });
+      realtimeBus.publishLocal('PRODUCTION_UPDATED', res);
+      setFeedback('Delivery confirmed & accepted! You can now download your final GST Tax Invoice and post a verified review.');
+      await loadAll();
     } catch (err) {
       setFeedback(`Error: ${err.message}`);
     }
@@ -289,28 +350,89 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
               No active orders yet. Submit an Engineering RFQ or accept a Quotation to start fabrication.
             </div>
           ) : (
-            orders.map((ord) => (
-              <div key={ord.id} className="kpc-card p-3">
-                <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
-                  <div>
-                    <span className="badge bg-kpc-slate me-2 fs-6 font-mono">{ord.order_number}</span>
-                    <span className="badge bg-kpc-cobalt me-2 font-mono">{ord.status}</span>
-                    <span className={`badge ${ord.payment_status === 'PAID' ? 'bg-success' : 'bg-warning text-dark'}`}>
-                      Payment: {ord.payment_status}
-                    </span>
+            orders.map((ord) => {
+              const currentStage = ord.jobs?.[0]?.current_stage || ord.status;
+              const canCancelBeforeMachining =
+                ord.status !== 'CANCELLED' && PRE_MACHINING_STAGES.includes(currentStage);
+              const canConfirmDelivery = ['READY_FOR_DISPATCH', 'SHIPPED_IN_TRANSIT'].includes(ord.status);
+              const canReview = ['DELIVERED_ACCEPTED', 'ORDER_COMPLETED'].includes(ord.status);
+              const matchingInv = invoices.find((inv) => inv.order_id === ord.id);
+
+              return (
+                <div key={ord.id} className="kpc-card p-3">
+                  <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                    <div>
+                      <span className="badge bg-kpc-slate me-2 fs-6 font-mono">{ord.order_number}</span>
+                      <span className="badge bg-kpc-cobalt me-2 font-mono">
+                        {STAGE_LABEL_MAP[ord.status] || ord.status}
+                      </span>
+                      <span className={`badge ${ord.payment_status === 'PAID' ? 'bg-success' : 'bg-warning text-dark'}`}>
+                        Payment: {ord.payment_status}
+                      </span>
+                    </div>
+                    <div className="text-end small font-mono">
+                      <strong>Total (incl. GST):</strong> {formatINR(ord.total_amount_inr)} |{' '}
+                      <strong>ETA:</strong> {ord.expected_delivery_date}
+                    </div>
                   </div>
-                  <div className="text-end small font-mono">
-                    <strong>Total (incl. GST):</strong> {formatINR(ord.total_amount_inr)} |{' '}
-                    <strong>ETA:</strong> {ord.expected_delivery_date}
+                  {ord.jobs && ord.jobs.length > 0 ? (
+                    ord.jobs.map((job) => <ProductionTracker key={job.id} job={job} />)
+                  ) : (
+                    <div className="small text-muted">Production job queued for scheduling.</div>
+                  )}
+
+                  <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top">
+                    <div className="small text-muted">
+                      {!canCancelBeforeMachining &&
+                        !['CANCELLED', 'DELIVERED_ACCEPTED', 'ORDER_COMPLETED'].includes(ord.status) && (
+                          <span>
+                            <i className="bi bi-shield-lock me-1"></i>
+                            Machining in progress — cancellation requires Admin approval
+                          </span>
+                        )}
+                    </div>
+                    <div className="d-flex flex-wrap gap-2">
+                      {matchingInv && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-kpc-slate"
+                          onClick={() => setSelectedInvoice(matchingInv)}
+                        >
+                          <i className="bi bi-printer me-1"></i>GST Invoice / Pay Balance
+                        </button>
+                      )}
+                      {canConfirmDelivery && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-success fw-semibold"
+                          onClick={() => handleConfirmDelivery(ord.id)}
+                        >
+                          <i className="bi bi-box-seam-check me-1"></i>Mark Delivered &amp; Accepted
+                        </button>
+                      )}
+                      {canReview && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-kpc-amber fw-semibold"
+                          onClick={() => setTab('support')}
+                        >
+                          <i className="bi bi-star-fill me-1"></i>Post Verified Review
+                        </button>
+                      )}
+                      {canCancelBeforeMachining && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-danger"
+                          onClick={() => handleCancelOrder(ord.id)}
+                        >
+                          Cancel Order (Pre-Machining)
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
-                {ord.jobs && ord.jobs.length > 0 ? (
-                  ord.jobs.map((job) => <ProductionTracker key={job.id} job={job} />)
-                ) : (
-                  <div className="small text-muted">Production job queued for scheduling.</div>
-                )}
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
@@ -594,7 +716,25 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
                               ))
                             : 'None'}
                         </td>
-                        <td><span className="badge bg-kpc-slate font-mono">{r.status}</span></td>
+                        <td>
+                          <div className="d-flex align-items-center gap-1 flex-wrap">
+                            <span className="badge bg-kpc-slate font-mono">{r.status}</span>
+                            {r.order_type && (
+                              <span className="badge bg-light text-dark border font-mono">
+                                {r.order_type === 'STANDARD' ? 'Standard' : 'Custom CAD'}
+                              </span>
+                            )}
+                            {!['ACCEPTED', 'IN_PRODUCTION', 'CANCELLED', 'CLOSED'].includes(r.status) && (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-danger py-0 px-2"
+                                onClick={() => handleCancelRfq(r.id)}
+                              >
+                                Cancel
+                              </button>
+                            )}
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -663,7 +803,7 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
                     <div className="d-flex flex-wrap gap-2">
                       <button
                         className="btn btn-sm btn-success"
-                        onClick={() => handleQuoteDecision(q.id, 'ACCEPT')}
+                        onClick={() => openAcceptQuoteModal(q)}
                       >
                         <i className="bi bi-check2-circle me-1"></i>Accept &amp; Confirm Order
                       </button>
@@ -948,6 +1088,124 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
           rfqTitle={previewDoc.title}
           onClose={() => setPreviewDoc(null)}
         />
+      )}
+
+      {/* Accept Quotation & Confirm Pattern Order Modal */}
+      {acceptModalQuote && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
+          <div className="modal-dialog modal-lg modal-dialog-centered">
+            <form
+              className="modal-content"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleQuoteDecision(acceptModalQuote.id, 'ACCEPT', 'Accepted & Advance Confirmed', null, {
+                  advance_payment_mode: acceptForm.advance_payment_mode,
+                  advance_utr_ref: acceptForm.advance_utr_ref,
+                  advance_amount_inr:
+                    Number(acceptForm.advance_amount_inr) > 0 ? Number(acceptForm.advance_amount_inr) : null,
+                  billing_gstin: acceptForm.billing_gstin,
+                  shipping_address: acceptForm.shipping_address,
+                  delivery_notes: acceptForm.delivery_notes,
+                });
+              }}
+            >
+              <div className="modal-header bg-success text-white">
+                <h5 className="modal-title fw-bold mb-0">
+                  Accept Quotation &amp; Confirm Order — <span className="font-mono">{acceptModalQuote.quote_number}</span>
+                </h5>
+                <button
+                  type="button"
+                  className="btn-close btn-close-white"
+                  onClick={() => setAcceptModalQuote(null)}
+                ></button>
+              </div>
+              <div className="modal-body">
+                <div className="alert alert-light border small mb-3">
+                  <strong>Quoted Total (incl. 18% GST):</strong>{' '}
+                  <span className="font-mono fw-bold text-kpc-slate">{formatINR(acceptModalQuote.total_inr)}</span> |{' '}
+                  <strong>Terms:</strong> {acceptModalQuote.payment_terms} |{' '}
+                  <strong>Lead Time:</strong> {acceptModalQuote.lead_time_days} Days
+                </div>
+
+                <div className="row g-3">
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold">Advance Payment Mode</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={acceptForm.advance_payment_mode}
+                      onChange={(e) => setAcceptForm({ ...acceptForm, advance_payment_mode: e.target.value })}
+                    >
+                      <option>UPI / QR</option>
+                      <option>NEFT / RTGS Bank Transfer</option>
+                      <option>IMPS / Cheque</option>
+                      <option>Proforma Confirmed (UTR Later)</option>
+                    </select>
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold">Advance Amount Paid (INR)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      className="form-control form-control-sm font-mono"
+                      value={acceptForm.advance_amount_inr}
+                      onChange={(e) => setAcceptForm({ ...acceptForm, advance_amount_inr: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small fw-semibold">UPI / NEFT UTR Reference</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="e.g. UTR202612090045"
+                      value={acceptForm.advance_utr_ref}
+                      onChange={(e) => setAcceptForm({ ...acceptForm, advance_utr_ref: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-5">
+                    <label className="form-label small fw-semibold">Billing GSTIN (Optional for B2B Credit)</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="e.g. 24AAEFK7650C1ZM"
+                      value={acceptForm.billing_gstin}
+                      onChange={(e) => setAcceptForm({ ...acceptForm, billing_gstin: e.target.value.toUpperCase() })}
+                    />
+                  </div>
+                  <div className="col-md-7">
+                    <label className="form-label small fw-semibold">Delivery Factory / Dispatch Address *</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="Full foundry/factory gate address with pincode"
+                      value={acceptForm.shipping_address}
+                      onChange={(e) => setAcceptForm({ ...acceptForm, shipping_address: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-12">
+                    <label className="form-label small fw-semibold">Dispatch / Transport Notes</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="Optional transport gate instructions or contact phone"
+                      value={acceptForm.delivery_notes}
+                      onChange={(e) => setAcceptForm({ ...acceptForm, delivery_notes: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setAcceptModalQuote(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-sm btn-success fw-bold px-3">
+                  <i className="bi bi-check2-circle me-1"></i>Confirm Order &amp; Queue Fabrication
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {/* Quotation Negotiation Modal */}

@@ -339,8 +339,8 @@ async def generate_ai_chat_response(prompt: str, context_summary: str) -> Tuple[
     elif any(k in q for k in ["stage", "track", "order", "delivery", "lead", "status", "progress"]):
         reply = (
             f"Current Live ERP Context: {context_summary}\n"
-            "Every order at KPC moves through 11 tracked stages from ORDER_CREATED -> CAD_CAM_PROGRAMMING -> "
-            "PATTERN_FABRICATION_MACHINING -> QUALITY_INSPECTION_CMM -> SHIPPED_IN_TRANSIT -> ORDER_COMPLETED with real-time updates."
+            "Every order at KPC moves through 11 tracked stages from ORDER_CREATED -> CAD_CAM_LAYOUT -> "
+            "WOOD_CNC_MACHINING -> DIMENSIONAL_QC_INSPECTION -> READY_FOR_DISPATCH -> ORDER_COMPLETED with real-time updates."
         )
     elif any(k in q for k in ["gst", "invoice", "address", "contact", "odhav", "khodel"]):
         reply = (

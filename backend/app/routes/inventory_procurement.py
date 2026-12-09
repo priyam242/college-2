@@ -15,8 +15,10 @@ from app.models import (
 from app.schemas import (
     PurchaseOrderCreate,
     RawMaterialCreate,
+    RawMaterialUpdate,
     StockAdjustRequest,
     SupplierCreate,
+    SupplierUpdate,
 )
 from app.ws_manager import record_audit_and_notification, ws_manager
 
@@ -91,6 +93,63 @@ async def create_raw_material(
     return {"id": mat.id, "code": mat.code, "name": mat.name}
 
 
+@router.put("/materials/{material_id}")
+async def update_raw_material(
+    material_id: int,
+    payload: RawMaterialUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    mat = (
+        db.query(RawMaterial)
+        .options(joinedload(RawMaterial.stock))
+        .filter(RawMaterial.id == material_id)
+        .first()
+    )
+    if not mat:
+        raise HTTPException(status_code=404, detail="Raw material not found")
+    data = payload.model_dump(exclude_unset=True)
+    new_qty = data.pop("quantity_on_hand", None)
+    new_loc = data.pop("warehouse_location", None)
+    if "code" in data and data["code"] != mat.code:
+        if db.query(RawMaterial).filter(RawMaterial.code == data["code"], RawMaterial.id != mat.id).first():
+            raise HTTPException(status_code=400, detail="Material code already exists")
+    for k, v in data.items():
+        setattr(mat, k, v)
+    if not mat.stock:
+        mat.stock = InventoryStock(
+            raw_material_id=mat.id,
+            quantity_on_hand=float(new_qty or 0.0),
+            warehouse_location=new_loc or "Odhav Unit-1",
+        )
+        db.add(mat.stock)
+    else:
+        if new_qty is not None:
+            mat.stock.quantity_on_hand = round(float(new_qty), 2)
+        if new_loc is not None:
+            mat.stock.warehouse_location = new_loc
+    db.commit()
+    await ws_manager.broadcast_event("INVENTORY_UPDATED", {"material_id": mat.id})
+    return {"id": mat.id, "code": mat.code, "name": mat.name}
+
+
+@router.delete("/materials/{material_id}")
+async def delete_raw_material(
+    material_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    mat = db.query(RawMaterial).filter(RawMaterial.id == material_id).first()
+    if not mat:
+        raise HTTPException(status_code=404, detail="Raw material not found")
+    if db.query(POItem).filter(POItem.raw_material_id == material_id).first():
+        raise HTTPException(status_code=400, detail="Cannot delete material linked to Purchase Orders")
+    db.delete(mat)
+    db.commit()
+    await ws_manager.broadcast_event("INVENTORY_UPDATED", {"deleted_material_id": material_id})
+    return {"deleted": True, "id": material_id}
+
+
 @router.post("/materials/{material_id}/adjust")
 async def adjust_stock(
     material_id: int,
@@ -160,6 +219,42 @@ async def create_supplier(
     db.commit()
     db.refresh(sup)
     return {"id": sup.id, "name": sup.name}
+
+
+@router.put("/suppliers/{supplier_id}")
+async def update_supplier(
+    supplier_id: int,
+    payload: SupplierUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(sup, k, v)
+    db.commit()
+    await ws_manager.broadcast_event("INVENTORY_UPDATED", {"supplier_id": sup.id})
+    return {"id": sup.id, "name": sup.name}
+
+
+@router.delete("/suppliers/{supplier_id}")
+async def delete_supplier(
+    supplier_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    if db.query(PurchaseOrder).filter(PurchaseOrder.supplier_id == supplier_id).first():
+        raise HTTPException(status_code=400, detail="Cannot delete supplier with Purchase Order history")
+    for mat in db.query(RawMaterial).filter(RawMaterial.supplier_id == supplier_id).all():
+        mat.supplier_id = None
+    db.delete(sup)
+    db.commit()
+    await ws_manager.broadcast_event("INVENTORY_UPDATED", {"deleted_supplier_id": supplier_id})
+    return {"deleted": True, "id": supplier_id}
 
 
 @router.get("/purchase-orders")

@@ -18,7 +18,6 @@ export default function VisitorPortal({
   onRequestCustomRFQ,
   onGoToPortal,
   onOpenProductDetail,
-  onAddToCart,
 }) {
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
@@ -384,52 +383,54 @@ export default function VisitorPortal({
                       <span className="badge bg-light text-kpc-cobalt border font-mono">{p.tolerance_grade}</span>
                     </div>
                     <h5 className="fw-bold text-kpc-slate mt-1 mb-1">{p.name}</h5>
-                    <div className="small text-muted mb-2">{p.material} • {p.dimensions_mm}</div>
+                    <div className="small text-muted mb-1">
+                      <strong>Materials:</strong> {p.material} / Burma Teak / Pine / Al 6061 / Cast Iron
+                    </div>
+                    <div className="small text-muted mb-2 font-mono" style={{ fontSize: '0.76rem' }}>
+                      {p.dimensions_mm} • High-Cycle Casting Life
+                    </div>
                     <p className="small text-muted flex-grow-1 mb-2">{p.description}</p>
 
                     <div className="border-top pt-2 mb-3">
                       <div className="d-flex justify-content-between align-items-baseline">
                         <div>
-                          <span className="fs-5 fw-bold text-kpc-slate font-mono">{formatINR(p.base_price_inr)}</span>
-                          <small className="text-muted ms-1">+ 18% GST</small>
+                          {showIndicativePrice ? (
+                            <>
+                              <span className="fs-6 fw-bold text-kpc-slate font-mono">
+                                Indicative From {formatINR(p.base_price_inr)}
+                              </span>
+                              <small className="text-muted ms-1">+ GST</small>
+                            </>
+                          ) : (
+                            <span className="fw-bold text-kpc-cobalt small">
+                              Price on Drawing &amp; Size
+                            </span>
+                          )}
                         </div>
                         <span className="small text-kpc-amber fw-semibold font-mono">
                           {p.avg_rating || '5.0'} ★
                         </span>
                       </div>
                       <div className="mt-1">
-                        <span className="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 font-mono" style={{ fontSize: '0.72rem' }}>
-                          <i className="bi bi-lightning-fill me-1"></i>Ready to Fabricate • Dispatch in {p.lead_time_days} Days
+                        <span
+                          className="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 font-mono"
+                          style={{ fontSize: '0.72rem' }}
+                        >
+                          <i className="bi bi-check2-circle me-1"></i>Custom B2B Quote • Typical {p.lead_time_days} Days
                         </span>
                       </div>
                     </div>
 
-                    <div className="d-flex gap-2">
+                    <div className="d-grid">
                       <button
                         type="button"
-                        className="btn btn-sm btn-kpc-amber flex-grow-1 fw-semibold"
+                        className="btn btn-sm btn-kpc-amber fw-semibold"
                         onClick={(e) => {
                           e.stopPropagation();
                           onOpenProductDetail?.(p);
                         }}
                       >
-                        View Details &amp; Buy
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-outline-kpc-cobalt fw-semibold"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onAddToCart?.({
-                            product: p,
-                            quantity: p.min_order_qty || 1,
-                            material_option: p.material,
-                            remarks: '',
-                          });
-                        }}
-                        title="Add to Cart"
-                      >
-                        <i className="bi bi-cart-plus me-1"></i>Add
+                        View Specs &amp; Order Pattern <i className="bi bi-arrow-right ms-1"></i>
                       </button>
                     </div>
                   </div>

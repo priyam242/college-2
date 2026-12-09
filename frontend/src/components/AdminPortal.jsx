@@ -56,6 +56,31 @@ export default function AdminPortal({ user, refreshTrigger, requestedTab }) {
     priority: 'HIGH',
     workstation: '5-Axis VMC Bay 1',
     instructions: '',
+    deduct_material_id: '',
+    deduct_qty: '',
+  });
+
+  const [editingMaterial, setEditingMaterial] = useState(null);
+  const [materialForm, setMaterialForm] = useState({
+    code: '',
+    name: '',
+    category: 'Timber',
+    unit: 'CFT',
+    unit_cost_inr: '',
+    reorder_level: '10',
+    initial_quantity: '',
+    warehouse_location: 'Odhav Unit-1 Timber Bay',
+    supplier_id: '',
+  });
+  const [editingSupplier, setEditingSupplier] = useState(null);
+  const [supplierForm, setSupplierForm] = useState({
+    name: '',
+    gstin: '',
+    contact_person: '',
+    phone: '',
+    email: '',
+    address: '',
+    city: 'Ahmedabad',
   });
 
   const [selectedInvoice, setSelectedInvoice] = useState(null);
@@ -266,18 +291,24 @@ export default function AdminPortal({ user, refreshTrigger, requestedTab }) {
   const handleAssignJob = async (e) => {
     e.preventDefault();
     try {
+      const payload = {
+        order_id: assignModalOrder.id,
+        assigned_employee_id: Number(assignForm.assigned_employee_id),
+        priority: assignForm.priority,
+        workstation: assignForm.workstation,
+        instructions: assignForm.instructions,
+      };
+      if (assignForm.deduct_material_id && Number(assignForm.deduct_qty) > 0) {
+        payload.deduct_material_id = Number(assignForm.deduct_material_id);
+        payload.deduct_qty = Number(assignForm.deduct_qty);
+      }
       const res = await apiFetch('/api/orders/jobs/assign', {
         method: 'POST',
-        body: JSON.stringify({
-          order_id: assignModalOrder.id,
-          assigned_employee_id: Number(assignForm.assigned_employee_id),
-          priority: assignForm.priority,
-          workstation: assignForm.workstation,
-          instructions: assignForm.instructions,
-        }),
+        body: JSON.stringify(payload),
       });
       realtimeBus.publishLocal('JOB_ASSIGNED', res);
       setAssignModalOrder(null);
+      setAssignForm((f) => ({ ...f, deduct_material_id: '', deduct_qty: '' }));
       setFeedback(`Job ${res.job_code} assigned to ${res.assigned_employee} — Employee portal updated live!`);
       await loadAll();
     } catch (err) {
@@ -566,6 +597,136 @@ export default function AdminPortal({ user, refreshTrigger, requestedTab }) {
     await loadAll();
   };
 
+  const resetMaterialForm = () => {
+    setEditingMaterial(null);
+    setMaterialForm({
+      code: '',
+      name: '',
+      category: 'Timber',
+      unit: 'CFT',
+      unit_cost_inr: '',
+      reorder_level: '10',
+      initial_quantity: '',
+      warehouse_location: 'Odhav Unit-1 Timber Bay',
+      supplier_id: '',
+    });
+  };
+
+  const handleSaveMaterial = async (e) => {
+    e.preventDefault();
+    try {
+      const base = {
+        code: materialForm.code.trim(),
+        name: materialForm.name.trim(),
+        category: materialForm.category.trim(),
+        unit: materialForm.unit.trim(),
+        unit_cost_inr: Number(materialForm.unit_cost_inr),
+        reorder_level: Number(materialForm.reorder_level || 0),
+        warehouse_location: materialForm.warehouse_location.trim() || 'Odhav Unit-1',
+        supplier_id: materialForm.supplier_id ? Number(materialForm.supplier_id) : null,
+      };
+      if (editingMaterial) {
+        await apiFetch(`/api/inventory/materials/${editingMaterial.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            ...base,
+            quantity_on_hand:
+              materialForm.initial_quantity !== '' ? Number(materialForm.initial_quantity) : undefined,
+          }),
+        });
+        setFeedback(`Raw material ${base.name} updated.`);
+      } else {
+        await apiFetch('/api/inventory/materials', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...base,
+            initial_quantity: Number(materialForm.initial_quantity || 0),
+          }),
+        });
+        setFeedback(`Raw material ${base.name} added to Odhav store.`);
+      }
+      resetMaterialForm();
+      realtimeBus.publishLocal('INVENTORY_UPDATED', {});
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Material Error: ${err.message}`);
+    }
+  };
+
+  const handleDeleteMaterial = async (matId) => {
+    if (!window.confirm('Delete this raw material record from store?')) return;
+    try {
+      await apiFetch(`/api/inventory/materials/${matId}`, { method: 'DELETE' });
+      setFeedback('Raw material removed.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Material Error: ${err.message}`);
+    }
+  };
+
+  const resetSupplierForm = () => {
+    setEditingSupplier(null);
+    setSupplierForm({
+      name: '',
+      gstin: '',
+      contact_person: '',
+      phone: '',
+      email: '',
+      address: '',
+      city: 'Ahmedabad',
+    });
+  };
+
+  const handleSaveSupplier = async (e) => {
+    e.preventDefault();
+    try {
+      if (editingSupplier) {
+        await apiFetch(`/api/inventory/suppliers/${editingSupplier.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(supplierForm),
+        });
+        setFeedback(`Supplier ${supplierForm.name} updated.`);
+      } else {
+        await apiFetch('/api/inventory/suppliers', {
+          method: 'POST',
+          body: JSON.stringify(supplierForm),
+        });
+        setFeedback(`Supplier ${supplierForm.name} added.`);
+      }
+      resetSupplierForm();
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Supplier Error: ${err.message}`);
+    }
+  };
+
+  const handleDeleteSupplier = async (supId) => {
+    if (!window.confirm('Delete this supplier from directory?')) return;
+    try {
+      await apiFetch(`/api/inventory/suppliers/${supId}`, { method: 'DELETE' });
+      setFeedback('Supplier removed.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Supplier Error: ${err.message}`);
+    }
+  };
+
+  const handleAdminCancelOrder = async (ordId) => {
+    const reason = window.prompt('Admin Order Cancellation Reason:', 'Cancelled by Proprietor');
+    if (reason === null) return;
+    try {
+      const res = await apiFetch(`/api/orders/${ordId}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+      realtimeBus.publishLocal('ORDER_CANCELLED', res);
+      setFeedback(`Order ${res.order_number} cancelled.`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Error: ${err.message}`);
+    }
+  };
+
   const handleDownloadCad = async (doc) => {
     const { token } = getTabAuth();
     const res = await fetch(`/api/rfqs/documents/${doc.id}/download`, {
@@ -795,6 +956,11 @@ export default function AdminPortal({ user, refreshTrigger, requestedTab }) {
                   <span className="badge bg-kpc-slate me-2 font-mono">{r.rfq_number}</span>
                   <strong className="text-kpc-slate">{r.title}</strong>
                   <span className="badge bg-kpc-cobalt ms-2 font-mono">{r.status}</span>
+                  {r.order_type && (
+                    <span className="badge bg-light text-dark border ms-2 font-mono">
+                      {r.order_type === 'STANDARD' ? 'Standard Reference' : 'Custom Drawing'}
+                    </span>
+                  )}
                   <div className="small text-muted mt-1">
                     Customer: <strong>{r.customer_company}</strong> ({r.customer_email}) |{' '}
                     {r.material_preference} | {r.pattern_type} |{' '}
@@ -907,20 +1073,34 @@ export default function AdminPortal({ user, refreshTrigger, requestedTab }) {
                   <span className="badge bg-kpc-slate font-mono me-2">{ord.order_number}</span>
                   <strong>{ord.customer_company}</strong>
                   <span className="badge bg-kpc-cobalt font-mono ms-2">{ord.status}</span>
+                  <span className={`badge ms-2 ${ord.payment_status === 'PAID' ? 'bg-success' : 'bg-warning text-dark'}`}>
+                    Pay: {ord.payment_status}
+                  </span>
+                  {ord.notes && <div className="small text-muted mt-1">{ord.notes}</div>}
                 </div>
-                <div className="d-flex gap-2">
-                  <button
-                    className="btn btn-sm btn-kpc-slate"
-                    onClick={() => setAssignModalOrder(ord)}
-                  >
-                    <i className="bi bi-person-gear me-1"></i>Assign / Reassign Job
-                  </button>
-                  <button
-                    className="btn btn-sm btn-outline-kpc-cobalt"
-                    onClick={() => handleDispatchOrder(ord.id)}
-                  >
-                    <i className="bi bi-truck me-1"></i>Dispatch Delivery
-                  </button>
+                <div className="d-flex flex-wrap gap-2">
+                  {ord.status !== 'CANCELLED' && (
+                    <>
+                      <button
+                        className="btn btn-sm btn-kpc-slate"
+                        onClick={() => setAssignModalOrder(ord)}
+                      >
+                        <i className="bi bi-person-gear me-1"></i>Assign / Reassign Job
+                      </button>
+                      <button
+                        className="btn btn-sm btn-outline-kpc-cobalt"
+                        onClick={() => handleDispatchOrder(ord.id)}
+                      >
+                        <i className="bi bi-truck me-1"></i>Dispatch Delivery
+                      </button>
+                      <button
+                        className="btn btn-sm btn-outline-danger"
+                        onClick={() => handleAdminCancelOrder(ord.id)}
+                      >
+                        Cancel Order
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1234,52 +1414,363 @@ export default function AdminPortal({ user, refreshTrigger, requestedTab }) {
       {/* 5. Inventory & Smart Procurement POs */}
       {tab === 'inventory' && (
         <div className="d-grid gap-4">
-          <div className="kpc-card p-3">
-            <h6 className="fw-bold text-kpc-slate mb-2">Raw Material &amp; Inventory Stock (Odhav Store)</h6>
-            <div className="table-responsive">
-              <table className="table table-sm align-middle small mb-0">
-                <thead className="table-light">
-                  <tr>
-                    <th>Code</th>
-                    <th>Material</th>
-                    <th>On Hand</th>
-                    <th>Reorder Level</th>
-                    <th>Supplier</th>
-                    <th>Alert / Smart PO</th>
-                    <th>Quick Adjust</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {materials.map((m) => (
-                    <tr key={m.id}>
-                      <td className="fw-bold font-mono">{m.code}</td>
-                      <td>{m.name}</td>
-                      <td className="font-mono">{m.quantity_on_hand} {m.unit}</td>
-                      <td className="font-mono">{m.reorder_level} {m.unit}</td>
-                      <td>{m.supplier_name}</td>
-                      <td>
-                        {m.is_low_stock ? (
-                          <div className="d-flex align-items-center gap-2">
-                            <span className="badge bg-danger font-mono">LOW STOCK</span>
-                            <button
-                              className="btn btn-sm btn-kpc-amber py-0"
-                              onClick={() => handleAutoCreatePO(m.id)}
-                            >
-                              <i className="bi bi-lightning-fill me-1"></i>Auto-Create PO
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="badge bg-success">OK</span>
-                        )}
-                      </td>
-                      <td className="d-flex gap-1">
-                        <button className="btn btn-sm btn-outline-success py-0" onClick={() => handleAdjustStock(m.id, 10)}>+10</button>
-                        <button className="btn btn-sm btn-outline-danger py-0" onClick={() => handleAdjustStock(m.id, -5)}>-5</button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {/* Add / Edit Raw Material & Raw Material Stock Table */}
+          <div className="row g-4">
+            <div className="col-lg-4">
+              <form onSubmit={handleSaveMaterial} className="kpc-card p-3 h-100">
+                <div className="d-flex justify-content-between align-items-center mb-2">
+                  <h6 className="fw-bold text-kpc-slate mb-0">
+                    {editingMaterial ? `Edit Material (${editingMaterial.code})` : 'Add Raw Material'}
+                  </h6>
+                  {editingMaterial && (
+                    <button type="button" className="btn btn-sm btn-link p-0" onClick={resetMaterialForm}>
+                      Cancel
+                    </button>
+                  )}
+                </div>
+                <div className="row g-2">
+                  <div className="col-5">
+                    <label className="form-label small mb-0">Code *</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="RM-TEAK-01"
+                      value={materialForm.code}
+                      onChange={(e) => setMaterialForm({ ...materialForm, code: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-7">
+                    <label className="form-label small mb-0">Name *</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="Burma Teak / Al 6061"
+                      value={materialForm.name}
+                      onChange={(e) => setMaterialForm({ ...materialForm, name: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small mb-0">Category *</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={materialForm.category}
+                      onChange={(e) => setMaterialForm({ ...materialForm, category: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small mb-0">Unit *</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="CFT / Kg / Ltr"
+                      value={materialForm.unit}
+                      onChange={(e) => setMaterialForm({ ...materialForm, unit: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-4">
+                    <label className="form-label small mb-0">Rate (₹) *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="0.01"
+                      className="form-control form-control-sm font-mono"
+                      value={materialForm.unit_cost_inr}
+                      onChange={(e) => setMaterialForm({ ...materialForm, unit_cost_inr: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-4">
+                    <label className="form-label small mb-0">Qty On Hand</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      className="form-control form-control-sm font-mono"
+                      value={materialForm.initial_quantity}
+                      onChange={(e) => setMaterialForm({ ...materialForm, initial_quantity: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-4">
+                    <label className="form-label small mb-0">Reorder At</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      className="form-control form-control-sm font-mono"
+                      value={materialForm.reorder_level}
+                      onChange={(e) => setMaterialForm({ ...materialForm, reorder_level: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small mb-0">Bay / Location</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={materialForm.warehouse_location}
+                      onChange={(e) => setMaterialForm({ ...materialForm, warehouse_location: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small mb-0">Supplier</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={materialForm.supplier_id}
+                      onChange={(e) => setMaterialForm({ ...materialForm, supplier_id: e.target.value })}
+                    >
+                      <option value="">Direct Purchase</option>
+                      {suppliers.map((s) => (
+                        <option key={s.id} value={s.id}>{s.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt w-100 mt-3 fw-semibold">
+                  {editingMaterial ? 'Save Raw Material Changes' : 'Add Raw Material'}
+                </button>
+              </form>
+            </div>
+
+            <div className="col-lg-8">
+              <div className="kpc-card p-3 h-100">
+                <h6 className="fw-bold text-kpc-slate mb-2">Raw Material &amp; Inventory Stock (Odhav Store)</h6>
+                {materials.length === 0 ? (
+                  <div className="text-muted small py-4 text-center">
+                    No raw materials added yet. Add shop-floor timber, alloy blocks, or resin stock using the form.
+                  </div>
+                ) : (
+                  <div className="table-responsive">
+                    <table className="table table-sm align-middle small mb-0">
+                      <thead className="table-light">
+                        <tr>
+                          <th>Code</th>
+                          <th>Material</th>
+                          <th>On Hand</th>
+                          <th>Rate</th>
+                          <th>Supplier</th>
+                          <th>Status</th>
+                          <th>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {materials.map((m) => (
+                          <tr key={m.id}>
+                            <td className="fw-bold font-mono">{m.code}</td>
+                            <td>
+                              <div>{m.name}</div>
+                              <small className="text-muted">{m.warehouse_location}</small>
+                            </td>
+                            <td className="font-mono">{m.quantity_on_hand} {m.unit}</td>
+                            <td className="font-mono">{formatINR(m.unit_cost_inr)}</td>
+                            <td>{m.supplier_name}</td>
+                            <td>
+                              {m.is_low_stock ? (
+                                <div className="d-flex align-items-center gap-1 flex-wrap">
+                                  <span className="badge bg-danger font-mono">LOW</span>
+                                  <button
+                                    className="btn btn-sm btn-kpc-amber py-0"
+                                    onClick={() => handleAutoCreatePO(m.id)}
+                                  >
+                                    Auto-PO
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="badge bg-success">OK</span>
+                              )}
+                            </td>
+                            <td>
+                              <div className="d-flex gap-1 flex-wrap">
+                                <button className="btn btn-sm btn-outline-success py-0" onClick={() => handleAdjustStock(m.id, 10)}>+10</button>
+                                <button className="btn btn-sm btn-outline-danger py-0" onClick={() => handleAdjustStock(m.id, -5)}>-5</button>
+                                <button
+                                  className="btn btn-sm btn-outline-kpc-cobalt py-0"
+                                  onClick={() => {
+                                    setEditingMaterial(m);
+                                    setMaterialForm({
+                                      code: m.code,
+                                      name: m.name,
+                                      category: m.category,
+                                      unit: m.unit,
+                                      unit_cost_inr: String(m.unit_cost_inr),
+                                      reorder_level: String(m.reorder_level),
+                                      initial_quantity: String(m.quantity_on_hand),
+                                      warehouse_location: m.warehouse_location || 'Odhav Unit-1',
+                                      supplier_id: m.supplier_id ? String(m.supplier_id) : '',
+                                    });
+                                  }}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  className="btn btn-sm btn-outline-danger py-0"
+                                  onClick={() => handleDeleteMaterial(m.id)}
+                                >
+                                  Del
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Suppliers Directory CRUD */}
+          <div className="row g-4">
+            <div className="col-lg-4">
+              <form onSubmit={handleSaveSupplier} className="kpc-card p-3 h-100">
+                <div className="d-flex justify-content-between align-items-center mb-2">
+                  <h6 className="fw-bold text-kpc-slate mb-0">
+                    {editingSupplier ? `Edit Supplier` : 'Add Raw Material Supplier'}
+                  </h6>
+                  {editingSupplier && (
+                    <button type="button" className="btn btn-sm btn-link p-0" onClick={resetSupplierForm}>
+                      Cancel
+                    </button>
+                  )}
+                </div>
+                <div className="row g-2">
+                  <div className="col-12">
+                    <label className="form-label small mb-0">Supplier Company Name *</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={supplierForm.name}
+                      onChange={(e) => setSupplierForm({ ...supplierForm, name: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small mb-0">Phone *</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={supplierForm.phone}
+                      onChange={(e) => setSupplierForm({ ...supplierForm, phone: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small mb-0">Contact Person</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={supplierForm.contact_person}
+                      onChange={(e) => setSupplierForm({ ...supplierForm, contact_person: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small mb-0">GSTIN</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={supplierForm.gstin}
+                      onChange={(e) => setSupplierForm({ ...supplierForm, gstin: e.target.value.toUpperCase() })}
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small mb-0">City</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={supplierForm.city}
+                      onChange={(e) => setSupplierForm({ ...supplierForm, city: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-12">
+                    <label className="form-label small mb-0">Email</label>
+                    <input
+                      type="email"
+                      className="form-control form-control-sm"
+                      value={supplierForm.email}
+                      onChange={(e) => setSupplierForm({ ...supplierForm, email: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-12">
+                    <label className="form-label small mb-0">Address</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={supplierForm.address}
+                      onChange={(e) => setSupplierForm({ ...supplierForm, address: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <button type="submit" className="btn btn-sm btn-kpc-slate w-100 mt-3 fw-semibold">
+                  {editingSupplier ? 'Save Supplier Changes' : 'Add Supplier'}
+                </button>
+              </form>
+            </div>
+
+            <div className="col-lg-8">
+              <div className="kpc-card p-3 h-100">
+                <h6 className="fw-bold text-kpc-slate mb-2">Verified Suppliers Directory ({suppliers.length})</h6>
+                {suppliers.length === 0 ? (
+                  <div className="text-muted small py-4 text-center">
+                    No suppliers configured yet. Add your timber, CNC billet, or foundry coating vendors here.
+                  </div>
+                ) : (
+                  <div className="table-responsive">
+                    <table className="table table-sm align-middle small mb-0">
+                      <thead className="table-light">
+                        <tr>
+                          <th>Supplier</th>
+                          <th>Contact</th>
+                          <th>GSTIN</th>
+                          <th>City</th>
+                          <th>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {suppliers.map((s) => (
+                          <tr key={s.id}>
+                            <td className="fw-semibold">{s.name}</td>
+                            <td>
+                              <div>{s.contact_person || '—'}</div>
+                              <small className="text-muted font-mono">{s.phone}</small>
+                            </td>
+                            <td className="font-mono">{s.gstin || '—'}</td>
+                            <td>{s.city}</td>
+                            <td className="d-flex gap-1">
+                              <button
+                                className="btn btn-sm btn-outline-kpc-cobalt py-0"
+                                onClick={() => {
+                                  setEditingSupplier(s);
+                                  setSupplierForm({
+                                    name: s.name || '',
+                                    gstin: s.gstin || '',
+                                    contact_person: s.contact_person || '',
+                                    phone: s.phone || '',
+                                    email: s.email || '',
+                                    address: s.address || '',
+                                    city: s.city || 'Ahmedabad',
+                                  });
+                                }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                className="btn btn-sm btn-outline-danger py-0"
+                                onClick={() => handleDeleteSupplier(s.id)}
+                              >
+                                Delete
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -2144,6 +2635,37 @@ export default function AdminPortal({ user, refreshTrigger, requestedTab }) {
                     placeholder="Specify shrinkage allowance, dowel pins, CMM check points..."
                   ></textarea>
                 </div>
+                {materials.length > 0 && (
+                  <div className="row g-2 border-top pt-2 mt-2">
+                    <div className="col-8">
+                      <label className="form-label small mb-0">Allocate / Deduct Raw Material (Optional)</label>
+                      <select
+                        className="form-select form-select-sm"
+                        value={assignForm.deduct_material_id}
+                        onChange={(e) => setAssignForm({ ...assignForm, deduct_material_id: e.target.value })}
+                      >
+                        <option value="">None (No store deduction now)</option>
+                        {materials.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name} ({m.quantity_on_hand} {m.unit} avail.)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="col-4">
+                      <label className="form-label small mb-0">Qty</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="0"
+                        value={assignForm.deduct_qty}
+                        onChange={(e) => setAssignForm({ ...assignForm, deduct_qty: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="modal-footer">
                 <button type="button" className="btn btn-sm btn-secondary" onClick={() => setAssignModalOrder(null)}>

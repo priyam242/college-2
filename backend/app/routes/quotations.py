@@ -1,12 +1,15 @@
+import uuid
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_roles
 from app.database import get_db_session
 from app.models import (
+    BusinessProfile,
     CustomerInvoice,
     CustomerOrder,
     OrderItem,
+    Payment,
     ProductionJob,
     ProductionUpdate,
     Quotation,
@@ -203,6 +206,44 @@ async def decide_quotation(
         expected_date = (
             datetime.now(timezone.utc) + timedelta(days=quote.lead_time_days)
         ).strftime("%Y-%m-%d")
+
+        # Update buyer GSTIN / Delivery Factory Address if supplied during confirmation
+        cust_bp = (
+            db.query(BusinessProfile)
+            .filter(BusinessProfile.user_id == quote.customer_id)
+            .first()
+        )
+        if not cust_bp and (payload.billing_gstin or payload.shipping_address):
+            cust_bp = BusinessProfile(
+                user_id=quote.customer_id,
+                company_name=quote.customer.full_name if quote.customer else "Customer Account",
+            )
+            db.add(cust_bp)
+            db.flush()
+        if cust_bp:
+            if payload.billing_gstin and payload.billing_gstin.strip():
+                cust_bp.gstin = payload.billing_gstin.strip().upper()
+            if payload.shipping_address and payload.shipping_address.strip():
+                cust_bp.shipping_address = payload.shipping_address.strip()
+                if not cust_bp.billing_address:
+                    cust_bp.billing_address = payload.shipping_address.strip()
+
+        adv_mode = (payload.advance_payment_mode or "").strip()
+        adv_utr = (payload.advance_utr_ref or "").strip()
+        ship_addr = (payload.shipping_address or (cust_bp.shipping_address if cust_bp else "") or "").strip()
+        gstin_val = (payload.billing_gstin or (cust_bp.gstin if cust_bp else "") or "").strip()
+        deliv_note = (payload.delivery_notes or "").strip()
+
+        order_notes_parts = [f"Confirmed from Quotation {quote.quote_number}"]
+        if gstin_val:
+            order_notes_parts.append(f"GSTIN: {gstin_val}")
+        if ship_addr:
+            order_notes_parts.append(f"Dispatch To: {ship_addr}")
+        if adv_mode or adv_utr:
+            order_notes_parts.append(f"Advance: {adv_mode or 'Bank Transfer'} (Ref: {adv_utr or 'Submitted'})")
+        if deliv_note:
+            order_notes_parts.append(f"Delivery Note: {deliv_note}")
+
         order = CustomerOrder(
             order_number=ord_num,
             customer_id=quote.customer_id,
@@ -213,7 +254,7 @@ async def decide_quotation(
             total_amount_inr=quote.total_inr,
             payment_status="PENDING",
             expected_delivery_date=expected_date,
-            notes=f"Auto-created from accepted quotation {quote.quote_number}",
+            notes=" | ".join(order_notes_parts),
         )
         db.add(order)
         db.flush()
@@ -232,6 +273,7 @@ async def decide_quotation(
             )
 
         job_num = f"JOB-KPC-{100 + db.query(ProductionJob).count() + 1}"
+        rfq_notes_clean = (quote.rfq.notes or "").replace("[[TYPE:STANDARD]]", "").replace("[[TYPE:CUSTOM]]", "").strip() if quote.rfq else ""
         job = ProductionJob(
             job_code=job_num,
             order_id=order.id,
@@ -241,7 +283,7 @@ async def decide_quotation(
             progress_percent=10,
             priority="NORMAL",
             workstation="Unassigned (Pending Shop Allocation)",
-            instructions=quote.rfq.notes if quote.rfq else quote.remarks,
+            instructions=rfq_notes_clean or quote.remarks,
             status="ACTIVE",
             target_end_date=expected_date,
         )
@@ -253,26 +295,55 @@ async def decide_quotation(
                 updated_by_id=current_user.id,
                 stage="ORDER_CONFIRMED",
                 progress_percent=10,
-                remarks=f"Customer accepted {quote.quote_number}; order confirmed and queued for job assignment.",
+                remarks=f"Customer accepted {quote.quote_number}; order confirmed and queued for workshop assignment.",
             )
         )
 
         inv_num = f"INV-KPC-26-{db.query(CustomerInvoice).count() + 1:03d}"
-        db.add(
-            CustomerInvoice(
-                invoice_number=inv_num,
-                order_id=order.id,
-                customer_id=quote.customer_id,
-                subtotal_inr=quote.subtotal_inr,
-                cgst_inr=quote.cgst_inr,
-                sgst_inr=quote.sgst_inr,
-                igst_inr=0,
-                total_amount_inr=quote.total_inr,
-                hsn_sac_code="8480",
-                status="ISSUED",
-            )
+        invoice = CustomerInvoice(
+            invoice_number=inv_num,
+            order_id=order.id,
+            customer_id=quote.customer_id,
+            subtotal_inr=quote.subtotal_inr,
+            cgst_inr=quote.cgst_inr,
+            sgst_inr=quote.sgst_inr,
+            igst_inr=0,
+            total_amount_inr=quote.total_inr,
+            hsn_sac_code="8480",
+            status="ISSUED",
         )
-        created_order = {"id": order.id, "order_number": ord_num, "job_code": job_num, "invoice_number": inv_num}
+        db.add(invoice)
+        db.flush()
+
+        # Record Advance Booking Payment if buyer submitted UTR / advance payment details
+        if payload.advance_amount_inr or adv_utr:
+            adv_amt = round(float(payload.advance_amount_inr or round(float(quote.total_inr) * 0.5, 2)), 2)
+            pay_ref = adv_utr if adv_utr else f"KPC-ADV-{uuid.uuid4().hex[:6].upper()}"
+            db.add(
+                Payment(
+                    payment_ref=pay_ref,
+                    order_id=order.id,
+                    invoice_id=invoice.id,
+                    amount_inr=adv_amt,
+                    method=adv_mode or "UPI / NEFT",
+                    status="SUCCESS",
+                    notes=f"Advance Booking Payment against {quote.quote_number}",
+                )
+            )
+            if adv_amt >= float(quote.total_inr) - 1.0:
+                order.payment_status = "PAID"
+                invoice.status = "PAID"
+            else:
+                order.payment_status = "PARTIAL"
+                invoice.status = "PARTIALLY_PAID"
+
+        created_order = {
+            "id": order.id,
+            "order_number": ord_num,
+            "job_code": job_num,
+            "invoice_number": inv_num,
+            "payment_status": order.payment_status,
+        }
     elif action == "REJECT":
         quote.status = "REJECTED"
         if quote.rfq:

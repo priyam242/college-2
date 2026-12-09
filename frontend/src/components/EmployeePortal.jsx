@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { PRODUCTION_STAGES } from '../constants';
+import { PRODUCTION_STAGES, STAGE_LABEL_MAP } from '../constants';
 import { apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import ProductionTracker from './ProductionTracker';
@@ -11,7 +11,7 @@ export default function EmployeePortal({ user, refreshTrigger, requestedTab }) {
   const [jobs, setJobs] = useState([]);
   const [materials, setMaterials] = useState([]);
   const [selectedJob, setSelectedJob] = useState(null);
-  const [stage, setStage] = useState('PATTERN_FABRICATION_MACHINING');
+  const [stage, setStage] = useState('WOOD_CNC_MACHINING');
   const [progress, setProgress] = useState(50);
   const [remarks, setRemarks] = useState('');
   const [photo, setPhoto] = useState(null);
@@ -211,7 +211,7 @@ export default function EmployeePortal({ user, refreshTrigger, requestedTab }) {
                         {j.order_number} | {j.customer_company}
                       </div>
                       <div style={{ fontSize: '0.72rem', opacity: 0.8 }}>
-                        Stage: {j.current_stage}
+                        Stage: {STAGE_LABEL_MAP[j.current_stage] || j.current_stage}
                       </div>
                     </button>
                   ))}

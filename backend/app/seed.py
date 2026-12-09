@@ -105,7 +105,7 @@ def seed_database(db: Session) -> None:
     # 3. Clean Initial Role Accounts (1 Admin, 1 Employee, 1 Customer — zero fake orders/RFQs)
     admin_user = User(
         role_id=role_admin.id,
-        full_name="Pravinbhai Patel (Director)",
+        full_name="Kaushik Mistry (Proprietor)",
         email="admin@khodelpattern.com",
         phone="+91 9979231737",
         password_hash=get_password_hash("Admin@123"),
@@ -114,7 +114,7 @@ def seed_database(db: Session) -> None:
     )
     employee_user = User(
         role_id=role_emp.id,
-        full_name="Ramesh Prajapati",
+        full_name="Workshop Staff",
         email="employee@khodelpattern.com",
         phone="+91 9825011223",
         password_hash=get_password_hash("Emp@123"),
@@ -123,7 +123,7 @@ def seed_database(db: Session) -> None:
     )
     customer_user = User(
         role_id=role_cust.id,
-        full_name="Rajesh Mehta",
+        full_name="Customer Account",
         email="customer@khodelpattern.com",
         phone="+91 9879144556",
         password_hash=get_password_hash("Cust@123"),
@@ -136,15 +136,15 @@ def seed_database(db: Session) -> None:
     db.add(
         BusinessProfile(
             user_id=customer_user.id,
-            company_name="Mehta Foundry Works Pvt. Ltd.",
-            gstin="24AABCM1234F1Z5",
+            company_name="Customer Account",
+            gstin="",
             industry_type="Foundry & Engineering",
-            billing_address="Plot 42, Phase II, G.I.D.C. Estate, Odhav, Ahmedabad - 382415",
-            shipping_address="Plot 42, Phase II, G.I.D.C. Estate, Odhav, Ahmedabad - 382415",
+            billing_address="G.I.D.C. Estate, Odhav, Ahmedabad - 382415",
+            shipping_address="G.I.D.C. Estate, Odhav, Ahmedabad - 382415",
             city="Ahmedabad",
             state="Gujarat",
             pincode="382415",
-            contact_person="Rajesh Mehta",
+            contact_person="Customer Account",
         )
     )
     db.flush()
@@ -249,46 +249,8 @@ def seed_database(db: Session) -> None:
         if img_bytes:
             img_row.image_url = f"/api/catalogue/images/db/{img_row.id}"
 
-    # 6. Clean Master Raw Material Catalog (Zero POs, Zero Supplier Invoices)
-    sup_timber = Supplier(
-        name="Gujarat Timber & Teak Impex",
-        gstin="24AABCG1122K1Z9",
-        contact_person="Maheshbhai Patel",
-        phone="+91 9824055112",
-        email="sales@gujarattimber.in",
-        address="B-14 Timber Market, Naroda Road, Ahmedabad",
-        city="Ahmedabad",
-    )
-    sup_metal = Supplier(
-        name="Aarav Alloys & Metal Corporation",
-        gstin="24AABCA9988L1Z2",
-        contact_person="Ketan Desai",
-        phone="+91 9825122334",
-        email="orders@aaravalloys.com",
-        address="Plot 88, G.I.D.C. Kathwada, Ahmedabad",
-        city="Ahmedabad",
-    )
-    db.add_all([sup_timber, sup_metal])
-    db.flush()
-
-    master_materials = [
-        ("RM-TEAK-01", "Seasoned Burma Teak", "Timber", "CFT", 4200.0, 20.0, 48.0, "Odhav Unit-1 Timber Bay", sup_timber.id),
-        ("RM-AL6061-02", "Aluminium 6061-T6 Block", "Non-Ferrous Metal", "Kg", 415.0, 100.0, 320.0, "Odhav Unit-1 Metal Rack", sup_metal.id),
-        ("RM-CI260-03", "Cast Iron Billet FG-260", "Ferrous Metal", "Kg", 168.0, 150.0, 420.0, "Odhav Unit-1 Metal Rack", sup_metal.id),
-    ]
-    for code, name, cat_name, unit, cost, reorder, on_hand, loc, sup_id in master_materials:
-        mat = RawMaterial(
-            code=code,
-            name=name,
-            category=cat_name,
-            unit=unit,
-            unit_cost_inr=cost,
-            reorder_level=reorder,
-            supplier_id=sup_id,
-        )
-        db.add(mat)
-        db.flush()
-        db.add(InventoryStock(raw_material_id=mat.id, quantity_on_hand=on_hand, warehouse_location=loc))
+    # 6. Clean Start: Zero Fake Suppliers, Zero Fake Raw Materials, Zero POs
+    # Admin adds real shop-floor suppliers and raw material stock from Inventory & POs.
 
     # 7. Essential System Configuration & Initial Boot Log
     db.add_all([

@@ -1,9 +1,10 @@
 import React from 'react';
-import { PRODUCTION_STAGES } from '../constants';
+import { PRODUCTION_STAGES, STAGE_LABEL_MAP } from '../constants';
 
 export default function ProductionTracker({ job }) {
   if (!job) return null;
   const currentIdx = PRODUCTION_STAGES.findIndex((s) => s.key === job.current_stage);
+  const currentStageLabel = STAGE_LABEL_MAP[job.current_stage] || job.current_stage;
 
   return (
     <div className="p-3 border rounded bg-white">
@@ -12,12 +13,12 @@ export default function ProductionTracker({ job }) {
           <span className="badge bg-kpc-navy me-2">{job.job_code}</span>
           <strong className="text-kpc-navy">{job.title}</strong>
           <div className="small text-muted">
-            Engineer: <strong>{job.assigned_employee_name}</strong> | Workstation: {job.workstation}
+            Engineer: <strong>{job.assigned_employee_name || 'Pending Shop Allocation'}</strong> | Workstation: {job.workstation}
           </div>
         </div>
         <div className="text-end">
           <div className="fw-bold text-kpc-cobalt font-mono fs-5">{job.progress_percent}%</div>
-          <span className="badge bg-light text-dark border font-mono">{job.current_stage}</span>
+          <span className="badge bg-light text-dark border font-mono">{currentStageLabel}</span>
         </div>
       </div>
 
@@ -60,7 +61,9 @@ export default function ProductionTracker({ job }) {
             {job.updates.map((u) => (
               <div key={u.id} className="d-flex justify-content-between align-items-start small py-1 border-bottom">
                 <div>
-                  <span className="badge bg-light text-kpc-navy border me-1">{u.stage}</span>
+                  <span className="badge bg-light text-kpc-navy border me-1">
+                    {STAGE_LABEL_MAP[u.stage] || u.stage}
+                  </span>
                   <span>{u.remarks}</span>
                   {u.photo_path && (
                     <a

@@ -9,9 +9,8 @@ from app.models import (
     CustomerInvoice,
     CustomerOrder,
     Delivery,
-    OrderItem,
+    InventoryStock,
     PRODUCTION_STAGES,
-    Product,
     ProductionIssue,
     ProductionJob,
     ProductionUpdate,
@@ -21,8 +20,8 @@ from app.models import (
 )
 from app.schemas import (
     DeliveryCreate,
-    DirectCheckoutRequest,
     JobAssignRequest,
+    OrderCancelRequest,
     ProductionIssueCreate,
     ProductionIssueResolve,
 )
@@ -215,9 +214,9 @@ async def assign_production_job(
         if payload.target_end_date:
             job.target_end_date = payload.target_end_date
         if job.current_stage in ("ORDER_CREATED", "ORDER_CONFIRMED"):
-            job.current_stage = "PRE_PRODUCTION_PLANNING"
+            job.current_stage = "CAD_CAM_LAYOUT"
             job.progress_percent = max(job.progress_percent, 15)
-            order.status = "PRE_PRODUCTION_PLANNING"
+            order.status = "CAD_CAM_LAYOUT"
     else:
         job_num = f"JOB-KPC-{100 + db.query(ProductionJob).count() + 1}"
         job = ProductionJob(
@@ -225,7 +224,7 @@ async def assign_production_job(
             order_id=order.id,
             assigned_employee_id=emp.id,
             title=payload.title or f"Pattern Job for {order.order_number}",
-            current_stage="PRE_PRODUCTION_PLANNING",
+            current_stage="CAD_CAM_LAYOUT",
             progress_percent=15,
             priority=payload.priority,
             workstation=payload.workstation,
@@ -234,7 +233,18 @@ async def assign_production_job(
         )
         db.add(job)
         db.flush()
-        order.status = "PRE_PRODUCTION_PLANNING"
+        order.status = "CAD_CAM_LAYOUT"
+
+    mat_note = ""
+    if payload.deduct_material_id and payload.deduct_qty:
+        stock = (
+            db.query(InventoryStock)
+            .filter(InventoryStock.raw_material_id == payload.deduct_material_id)
+            .first()
+        )
+        if stock:
+            stock.quantity_on_hand = max(0.0, round(stock.quantity_on_hand - float(payload.deduct_qty), 2))
+            mat_note = f" | Material allocated: -{payload.deduct_qty} units (ID #{payload.deduct_material_id})"
 
     db.add(
         ProductionUpdate(
@@ -242,10 +252,12 @@ async def assign_production_job(
             updated_by_id=current_user.id,
             stage=job.current_stage,
             progress_percent=job.progress_percent,
-            remarks=f"Assigned to {emp.full_name} at {job.workstation}.",
+            remarks=f"Assigned to {emp.full_name} at {job.workstation}.{mat_note}",
         )
     )
     db.commit()
+    if mat_note:
+        await ws_manager.broadcast_event("INVENTORY_UPDATED", {"material_id": payload.deduct_material_id})
 
     record_audit_and_notification(
         db=db,
@@ -500,186 +512,137 @@ async def create_delivery(
     return {"id": delivery.id, "status": delivery.status}
 
 
-@router.post("/direct-checkout", status_code=status.HTTP_201_CREATED)
-async def create_direct_checkout_order(
-    payload: DirectCheckoutRequest,
+PRE_MACHINING_STAGES = {"ORDER_CREATED", "ORDER_CONFIRMED", "CAD_CAM_LAYOUT"}
+
+
+@router.post("/{order_id}/cancel")
+async def cancel_order(
+    order_id: int,
+    payload: OrderCancelRequest,
     current_user: User = Depends(require_roles("CUSTOMER", "ADMIN")),
     db: Session = Depends(get_db_session),
 ):
-    """Amazon/Flipkart-style instant Buy Now or Multi-Item Cart checkout creating Order + Job + GST Invoice."""
-    if not payload.items:
-        raise HTTPException(status_code=400, detail="Checkout cart cannot be empty")
+    """Customer can cancel an order strictly BEFORE fabrication machining begins; afterwards requires Admin."""
+    order = (
+        db.query(CustomerOrder)
+        .options(joinedload(CustomerOrder.production_jobs))
+        .filter(CustomerOrder.id == order_id)
+        .first()
+    )
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    role_name = current_user.role.name if current_user.role else "CUSTOMER"
+    if role_name == "CUSTOMER" and order.customer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Unauthorized for this order")
+    if order.status == "CANCELLED":
+        return {"order_id": order.id, "order_number": order.order_number, "status": "CANCELLED"}
 
-    resolved_items = []
-    subtotal_inr = 0.0
-    max_lead_days = 5
+    active_job = order.production_jobs[0] if order.production_jobs else None
+    current_stage = active_job.current_stage if active_job else order.status
 
-    for entry in payload.items:
-        product = db.query(Product).filter(Product.id == entry.product_id).first()
-        if not product:
-            raise HTTPException(status_code=404, detail=f"Product #{entry.product_id} not found")
-        unit_price = round(float(product.base_price_inr), 2)
-        line_total = round(unit_price * entry.quantity, 2)
-        subtotal_inr += line_total
-        max_lead_days = max(max_lead_days, int(product.lead_time_days or 7))
-        material_label = (entry.material_option or product.material or "Standard Grade").strip()
-        note_suffix = f" ({entry.remarks.strip()})" if entry.remarks and entry.remarks.strip() else ""
-        resolved_items.append(
-            {
-                "product": product,
-                "quantity": entry.quantity,
-                "material": material_label,
-                "item_name": f"{product.name}{note_suffix}",
-                "unit_price": unit_price,
-                "line_total": line_total,
-            }
+    if role_name == "CUSTOMER" and current_stage not in PRE_MACHINING_STAGES:
+        raise HTTPException(
+            status_code=400,
+            detail="Fabrication machining has already started; cancellation now requires Admin approval.",
         )
 
-    subtotal_inr = round(subtotal_inr, 2)
-    cgst_inr = round(subtotal_inr * 0.09, 2)
-    sgst_inr = round(subtotal_inr * 0.09, 2)
-    gst_inr = round(cgst_inr + sgst_inr, 2)
-    total_inr = round(subtotal_inr + gst_inr, 2)
-
-    next_order_seq = (db.query(func.coalesce(func.max(CustomerOrder.id), 0)).scalar() or 0) + 1
-    ord_num = f"ORD-KPC-{2600 + next_order_seq}"
-    expected_date = (datetime.now(timezone.utc) + timedelta(days=max_lead_days)).strftime("%Y-%m-%d")
-
-    company_tag = payload.company_name.strip() if payload.company_name else (
-        current_user.business_profile.company_name if current_user.business_profile else current_user.full_name
-    )
-    gstin_tag = f" | GSTIN: {payload.gstin.strip()}" if payload.gstin and payload.gstin.strip() else ""
-    user_notes = f" | Buyer Note: {payload.notes.strip()}" if payload.notes and payload.notes.strip() else ""
-    order_notes = (
-        f"Direct E-Commerce Checkout | Buyer: {company_tag}{gstin_tag} | "
-        f"Phone: {payload.contact_phone.strip()} | Dispatch To: {payload.shipping_address.strip()} | "
-        f"Payment: {payload.payment_method}{user_notes}"
-    )
-
-    order = CustomerOrder(
-        order_number=ord_num,
-        customer_id=current_user.id,
-        quotation_id=None,
-        status="ORDER_CREATED",
-        subtotal_inr=subtotal_inr,
-        gst_inr=gst_inr,
-        total_amount_inr=total_inr,
-        payment_status="PENDING",
-        expected_delivery_date=expected_date,
-        notes=order_notes,
-    )
-    db.add(order)
-    db.flush()
-
-    for item in resolved_items:
+    order.status = "CANCELLED"
+    if active_job:
+        active_job.status = "CANCELLED"
         db.add(
-            OrderItem(
-                order_id=order.id,
-                product_id=item["product"].id,
-                item_name=item["item_name"],
-                material=item["material"],
-                quantity=item["quantity"],
-                unit_price_inr=item["unit_price"],
-                line_total_inr=item["line_total"],
+            ProductionUpdate(
+                job_id=active_job.id,
+                updated_by_id=current_user.id,
+                stage=active_job.current_stage,
+                progress_percent=active_job.progress_percent,
+                remarks=f"Order cancelled by {role_name}: {payload.reason or 'Pre-machining cancellation'}",
             )
         )
-
-    next_job_seq = (db.query(func.coalesce(func.max(ProductionJob.id), 0)).scalar() or 0) + 1
-    job_num = f"JOB-KPC-{100 + next_job_seq}"
-    first_title = resolved_items[0]["product"].name
-    title_summary = first_title if len(resolved_items) == 1 else f"{first_title} + {len(resolved_items) - 1} more"
-
-    job = ProductionJob(
-        job_code=job_num,
-        order_id=order.id,
-        assigned_employee_id=None,
-        title=title_summary[:150],
-        current_stage="ORDER_CREATED",
-        progress_percent=5,
-        priority="NORMAL",
-        workstation="Unassigned (Pending Shop Allocation)",
-        instructions=order_notes,
-        status="ACTIVE",
-        target_end_date=expected_date,
-    )
-    db.add(job)
-    db.flush()
-
-    db.add(
-        ProductionUpdate(
-            job_id=job.id,
-            updated_by_id=current_user.id,
-            stage="ORDER_CREATED",
-            progress_percent=5,
-            remarks=f"Direct online order {ord_num} placed via Store Checkout ({payload.payment_method}).",
-        )
-    )
-
-    next_inv_seq = (db.query(func.coalesce(func.max(CustomerInvoice.id), 0)).scalar() or 0) + 1
-    inv_num = f"INV-KPC-26-{next_inv_seq:03d}"
-    invoice = CustomerInvoice(
-        invoice_number=inv_num,
-        order_id=order.id,
-        customer_id=current_user.id,
-        subtotal_inr=subtotal_inr,
-        cgst_inr=cgst_inr,
-        sgst_inr=sgst_inr,
-        igst_inr=0,
-        total_amount_inr=total_inr,
-        hsn_sac_code="8480",
-        status="ISSUED",
-    )
-    db.add(invoice)
-    db.flush()
+    db.commit()
 
     record_audit_and_notification(
         db=db,
         actor_id=current_user.id,
         actor_email=current_user.email,
-        actor_role=current_user.role.name if current_user.role else "CUSTOMER",
-        action="DIRECT_CHECKOUT_ORDER",
+        actor_role=role_name,
+        action="ORDER_CANCELLED",
         entity_type="ORDER",
         entity_id=str(order.id),
-        details={
-            "order_number": ord_num,
-            "invoice_number": inv_num,
-            "total_amount_inr": total_inr,
-            "items_count": len(resolved_items),
-        },
-        notify_role="ADMIN",
-        notify_title=f"New Online Order {ord_num}",
-        notify_message=f"{company_tag} placed direct order {ord_num} (INR {total_inr:,.2f} incl. GST).",
+        details={"order_number": order.order_number, "reason": payload.reason},
+        notify_role="ADMIN" if role_name == "CUSTOMER" else "CUSTOMER",
+        notify_user_id=None if role_name == "CUSTOMER" else order.customer_id,
+        notify_title=f"Order {order.order_number} Cancelled",
+        notify_message=f"{order.order_number} was cancelled ({payload.reason or 'Pre-machining'}).",
         link_tab="orders",
     )
-    db.commit()
+    await ws_manager.broadcast_event(
+        "ORDER_CANCELLED",
+        {"order_id": order.id, "order_number": order.order_number},
+        target_roles=["ADMIN", "CUSTOMER", "EMPLOYEE"],
+    )
+    return {"order_id": order.id, "order_number": order.order_number, "status": "CANCELLED"}
 
-    refreshed = (
+
+@router.post("/{order_id}/confirm-delivery")
+async def confirm_order_delivery(
+    order_id: int,
+    current_user: User = Depends(require_roles("CUSTOMER", "ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    """Customer confirms pattern receipt & dimensional acceptance, marking order delivered/completed."""
+    order = (
         db.query(CustomerOrder)
-        .options(
-            joinedload(CustomerOrder.customer).joinedload(User.business_profile),
-            joinedload(CustomerOrder.items),
-            joinedload(CustomerOrder.deliveries),
-            joinedload(CustomerOrder.production_jobs).joinedload(ProductionJob.assigned_employee),
-            joinedload(CustomerOrder.production_jobs).joinedload(ProductionJob.updates).joinedload(ProductionUpdate.updated_by),
-            joinedload(CustomerOrder.production_jobs).joinedload(ProductionJob.issues).joinedload(ProductionIssue.reported_by),
-        )
-        .filter(CustomerOrder.id == order.id)
+        .options(joinedload(CustomerOrder.production_jobs), joinedload(CustomerOrder.deliveries))
+        .filter(CustomerOrder.id == order_id)
         .first()
     )
-    serialized = _serialize_order(refreshed)
-    serialized["invoice"] = {
-        "id": invoice.id,
-        "invoice_number": invoice.invoice_number,
-        "subtotal_inr": float(invoice.subtotal_inr),
-        "cgst_inr": float(invoice.cgst_inr),
-        "sgst_inr": float(invoice.sgst_inr),
-        "total_amount_inr": float(invoice.total_amount_inr),
-        "status": invoice.status,
-    }
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    role_name = current_user.role.name if current_user.role else "CUSTOMER"
+    if role_name == "CUSTOMER" and order.customer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Unauthorized for this order")
 
-    await ws_manager.broadcast_event(
-        "ORDER_CREATED",
-        {"order_id": order.id, "order_number": ord_num},
-        target_roles=["ADMIN", "CUSTOMER"],
+    final_stage = "ORDER_COMPLETED" if order.payment_status == "PAID" else "DELIVERED_ACCEPTED"
+    final_pct = 100 if final_stage == "ORDER_COMPLETED" else 97
+    order.status = final_stage
+    for d in order.deliveries:
+        d.status = "DELIVERED"
+        d.delivered_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    for job in order.production_jobs:
+        job.current_stage = final_stage
+        job.progress_percent = final_pct
+        if final_stage == "ORDER_COMPLETED":
+            job.status = "COMPLETED"
+            job.completed_at = datetime.now(timezone.utc)
+        db.add(
+            ProductionUpdate(
+                job_id=job.id,
+                updated_by_id=current_user.id,
+                stage=final_stage,
+                progress_percent=final_pct,
+                remarks="Customer confirmed pattern delivery & acceptance.",
+            )
+        )
+    db.commit()
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role=role_name,
+        action="DELIVERY_CONFIRMED",
+        entity_type="ORDER",
+        entity_id=str(order.id),
+        details={"order_number": order.order_number, "stage": final_stage},
+        notify_role="ADMIN",
+        notify_title=f"Delivery Accepted: {order.order_number}",
+        notify_message=f"Customer confirmed receipt of {order.order_number} ({final_stage}).",
+        link_tab="orders",
     )
-    return serialized
+    await ws_manager.broadcast_event(
+        "PRODUCTION_UPDATED",
+        {"order_id": order.id, "stage": final_stage, "progress_percent": final_pct},
+        target_roles=["ADMIN", "CUSTOMER", "EMPLOYEE"],
+    )
+    return {"order_id": order.id, "status": order.status, "progress_percent": final_pct}

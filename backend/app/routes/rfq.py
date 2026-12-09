@@ -8,9 +8,9 @@ from app.database import get_db_session
 from app.models import AIPriceEstimate, RFQ, RFQDocument, User
 from app.ws_manager import record_audit_and_notification, ws_manager
 
-router = APIRouter(prefix="/api/rfqs", tags=["RFQs & AI Estimation"])
+router = APIRouter(prefix="/api/rfqs", tags=["Pattern Order Inquiries & RFQs"])
 
-ALLOWED_CAD_EXTS = {".step", ".stp", ".stl", ".dwg", ".dxf", ".pdf", ".png", ".jpg", ".jpeg", ".svg"}
+ALLOWED_CAD_EXTS = {".step", ".stp", ".stl", ".dwg", ".dxf", ".igs", ".iges", ".pdf", ".png", ".jpg", ".jpeg", ".svg"}
 
 MIME_BY_CAD_EXT = {
     ".pdf": "application/pdf",
@@ -21,8 +21,18 @@ MIME_BY_CAD_EXT = {
 }
 
 
+def _extract_order_type_and_notes(raw_notes: Optional[str]) -> tuple[str, str]:
+    text_val = raw_notes or ""
+    if text_val.startswith("[[TYPE:STANDARD]]"):
+        return "STANDARD", text_val.replace("[[TYPE:STANDARD]]", "", 1).strip()
+    if text_val.startswith("[[TYPE:CUSTOM]]"):
+        return "CUSTOM", text_val.replace("[[TYPE:CUSTOM]]", "", 1).strip()
+    return "CUSTOM", text_val
+
+
 def _serialize_rfq(rfq: RFQ) -> dict:
     latest_est = sorted(rfq.ai_estimates, key=lambda x: x.id, reverse=True)
+    order_type, clean_notes = _extract_order_type_and_notes(rfq.notes)
     cust_company = (
         rfq.customer.business_profile.company_name
         if rfq.customer and rfq.customer.business_profile
@@ -36,6 +46,7 @@ def _serialize_rfq(rfq: RFQ) -> dict:
         "customer_company": cust_company,
         "customer_email": rfq.customer.email if rfq.customer else "",
         "product_id": rfq.product_id,
+        "order_type": order_type,
         "title": rfq.title,
         "pattern_type": rfq.pattern_type,
         "material_preference": rfq.material_preference,
@@ -51,7 +62,7 @@ def _serialize_rfq(rfq: RFQ) -> dict:
         "draft_angle": rfq.draft_angle,
         "core_box_required": rfq.core_box_required,
         "application_industry": rfq.application_industry,
-        "notes": rfq.notes,
+        "notes": clean_notes,
         "target_delivery_date": rfq.target_delivery_date,
         "status": rfq.status,
         "created_at": rfq.created_at.isoformat(),
@@ -119,11 +130,14 @@ async def submit_rfq(
     notes: Optional[str] = Form(""),
     target_delivery_date: Optional[str] = Form(None),
     product_id: Optional[int] = Form(None),
+    order_type: Optional[str] = Form("CUSTOM"),
     files: List[UploadFile] = File(default=[]),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
     rfq_num = f"RFQ-KPC-{2600 + db.query(RFQ).count() + 1}"
+    norm_type = "STANDARD" if (order_type or "").strip().upper() == "STANDARD" else "CUSTOM"
+    stored_notes = f"[[TYPE:{norm_type}]] {(notes or '').strip()}".strip()
     rfq = RFQ(
         rfq_number=rfq_num,
         customer_id=current_user.id,
@@ -143,7 +157,7 @@ async def submit_rfq(
         draft_angle=draft_angle,
         core_box_required=core_box_required,
         application_industry=application_industry,
-        notes=notes,
+        notes=stored_notes,
         target_delivery_date=target_delivery_date,
         status="SUBMITTED",
     )
@@ -304,3 +318,58 @@ def download_rfq_document(
             headers={"Content-Disposition": f'{disposition}; filename="{doc.file_name}"'},
         )
     raise HTTPException(status_code=404, detail="Document payload missing in database")
+
+
+@router.post("/{rfq_id}/cancel")
+async def cancel_rfq_inquiry(
+    rfq_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    """Cancel a Pattern Order Inquiry (RFQ) before an order enters fabrication."""
+    rfq = (
+        db.query(RFQ)
+        .options(joinedload(RFQ.quotations))
+        .filter(RFQ.id == rfq_id)
+        .first()
+    )
+    if not rfq:
+        raise HTTPException(status_code=404, detail="RFQ inquiry not found")
+    role_name = current_user.role.name if current_user.role else "CUSTOMER"
+    if role_name == "CUSTOMER" and rfq.customer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Unauthorized to cancel this RFQ")
+    if rfq.status in ("ACCEPTED", "IN_PRODUCTION", "COMPLETED"):
+        raise HTTPException(
+            status_code=400,
+            detail="Quotation already accepted into a Production Order; use Order cancellation before machining begins.",
+        )
+    if rfq.status == "CANCELLED":
+        return {"id": rfq.id, "rfq_number": rfq.rfq_number, "status": "CANCELLED"}
+
+    rfq.status = "CANCELLED"
+    for q in rfq.quotations:
+        if q.status in ("SENT", "MODIFICATION_REQUESTED"):
+            q.status = "CANCELLED"
+    db.commit()
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role=role_name,
+        action="RFQ_CANCELLED",
+        entity_type="RFQ",
+        entity_id=str(rfq.id),
+        details={"rfq_number": rfq.rfq_number},
+        notify_role="ADMIN" if role_name == "CUSTOMER" else "CUSTOMER",
+        notify_user_id=None if role_name == "CUSTOMER" else rfq.customer_id,
+        notify_title=f"Inquiry {rfq.rfq_number} Cancelled",
+        notify_message=f"Pattern inquiry {rfq.rfq_number} ({rfq.title}) was cancelled before production.",
+        link_tab="rfqs",
+    )
+    await ws_manager.broadcast_event(
+        "RFQ_CANCELLED",
+        {"rfq_id": rfq.id, "rfq_number": rfq.rfq_number},
+        target_roles=["ADMIN", "CUSTOMER"],
+    )
+    return {"id": rfq.id, "rfq_number": rfq.rfq_number, "status": "CANCELLED"}

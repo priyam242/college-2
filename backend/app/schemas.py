@@ -142,6 +142,12 @@ class QuotationDecision(BaseModel):
     action: str = Field(..., pattern="^(ACCEPT|REJECT|REQUEST_MODIFICATION)$")
     feedback: Optional[str] = None
     target_price_inr: Optional[float] = Field(None, gt=0)
+    advance_payment_mode: Optional[str] = Field(None, max_length=60)
+    advance_utr_ref: Optional[str] = Field(None, max_length=100)
+    advance_amount_inr: Optional[float] = Field(None, gt=0)
+    billing_gstin: Optional[str] = Field(None, max_length=50)
+    shipping_address: Optional[str] = None
+    delivery_notes: Optional[str] = None
 
 
 class QuotationRevise(BaseModel):
@@ -160,6 +166,8 @@ class JobAssignRequest(BaseModel):
     workstation: str = "CNC-VMC Bay 1"
     instructions: Optional[str] = None
     target_end_date: Optional[str] = None
+    deduct_material_id: Optional[int] = None
+    deduct_qty: Optional[float] = Field(None, gt=0)
 
 
 class ProductionIssueCreate(BaseModel):
@@ -195,6 +203,18 @@ class RawMaterialCreate(BaseModel):
     supplier_id: Optional[int] = None
 
 
+class RawMaterialUpdate(BaseModel):
+    code: Optional[str] = None
+    name: Optional[str] = None
+    category: Optional[str] = None
+    unit: Optional[str] = None
+    unit_cost_inr: Optional[float] = Field(None, gt=0)
+    reorder_level: Optional[float] = Field(None, ge=0)
+    quantity_on_hand: Optional[float] = Field(None, ge=0)
+    warehouse_location: Optional[str] = None
+    supplier_id: Optional[int] = None
+
+
 class StockAdjustRequest(BaseModel):
     quantity_delta: float
     warehouse_location: Optional[str] = None
@@ -208,6 +228,17 @@ class SupplierCreate(BaseModel):
     email: Optional[str] = None
     address: Optional[str] = None
     city: str = "Ahmedabad"
+
+
+class SupplierUpdate(BaseModel):
+    name: Optional[str] = None
+    gstin: Optional[str] = None
+    contact_person: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
+    city: Optional[str] = None
+    status: Optional[str] = None
 
 
 class POItemIn(BaseModel):
@@ -285,21 +316,8 @@ class SystemSettingUpdate(BaseModel):
     description: Optional[str] = Field(None, max_length=255)
 
 
-class DirectCheckoutItem(BaseModel):
-    product_id: int
-    quantity: int = Field(1, ge=1, le=500)
-    material_option: Optional[str] = Field(None, max_length=120)
-    remarks: Optional[str] = Field(None, max_length=255)
-
-
-class DirectCheckoutRequest(BaseModel):
-    items: List[DirectCheckoutItem] = Field(..., min_length=1)
-    shipping_address: str = Field(..., min_length=5, max_length=500)
-    contact_phone: str = Field(..., min_length=6, max_length=50)
-    company_name: Optional[str] = Field(None, max_length=150)
-    gstin: Optional[str] = Field(None, max_length=50)
-    payment_method: str = Field("UPI / NEFT Bank Transfer", max_length=80)
-    notes: Optional[str] = Field(None, max_length=500)
+class OrderCancelRequest(BaseModel):
+    reason: Optional[str] = Field("Cancelled by user before fabrication", max_length=300)
 
 
 class SiteMediaAssetOut(BaseModel):
