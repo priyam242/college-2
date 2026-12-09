@@ -1,124 +1,55 @@
-KHODEL PATTERN CRAFT (KPC) B2B ERP — SECURITY & MICRO-UX PRODUCTION PASS VERIFICATION
-========================================================================================
-Verified Commit (code): 07a6eb6d5b59a694ea4acba9e08250f0309ebe71 (origin/main)
-Live Production URL: https://khodal-pattern.vercel.app
+================================================================================
+KHODEL PATTERN CRAFT — SMART 2-DOOR AUTH GATE, SPEEDUP & CUSTOMER UI FIX PROOF
+================================================================================
 
-1. IMPLEMENTED SECURITY, ROUTING, CAROUSEL & MICRO-UX FIXES
-- Public Login Hardening (frontend/src/components/AuthModal.jsx):
-  * Removed the Admin role tab completely from the public Sign-In modal; only 2 equal-width tabs remain ("Customer" | "Workshop Staff").
-  * Removed admin@khodelpattern.com placeholders/labels from public modal while backend POST /api/auth/login still routes valid admin logins cleanly.
-- Dedicated Executive Admin Route (frontend/src/components/AdminLoginPage.jsx & App.jsx):
-  * Added /admin-login (also /?view=admin-login / ?admin=login) SPA view for executive sign-in.
-  * Fixed handleAuthSuccess to always reset fresh logins to the role overview tab ("dashboard" for ADMIN, "jobs" for EMPLOYEE, "overview" for CUSTOMER) and clear stale ?tab=... or /admin-login URLs.
-- Brute-Force Rate Limiting (backend/app/routes/auth.py):
-  * Sliding-window limiter (MAX_FAILED_LOGIN_ATTEMPTS = 8 per 60s window per client IP + email) returning HTTP 429 Too Many Requests on excess failures and resetting on valid login.
-- Multi-Image Carousels & Horizontal Sliders:
-  * VisitorPortal.jsx: Auto-switching HERO_BANNER carousel (4.5s, hover pause, < / > arrows, dot pills), ProductCard multi-photo < / > + dot switcher, and shared HorizontalMediaSlider (<- / -> arrows + 5s auto-advance paused on hover) when Infrastructure or Portfolio > 3 items.
-  * ProductDetailPage.jsx: Multi-photo gallery < / > navigation, indicator dots, and hover-paused auto-cycle.
-  * AdminMediaHub.jsx: + Add Hero Slide multi-slide controls, POST /api/media/reorder (<- / -> card order swap), staged multi-file "+ Add Photo" compressed KB previews, "1 Photo" / "N Photos" labels, explicit "Public Catalogue Price Display:" heading, dropdown Bay Tag selector, and Order defaulting cleanly to max + 1.
-- Collapsed Sidebar & Compact Breadcrumbs:
-  * Sidebar.jsx + kpc.css: Replaced clipped "ADM" badge in collapsed icon-rail mode with centered icon emblem and hover tooltips.
-  * AdminPortal.jsx, CustomerPortal.jsx, EmployeePortal.jsx: Replaced tall ~130px repeated header cards with compact single-row breadcrumb bars.
-- Live Supabase Image Deduplication (backend/app/main.py & seed.py):
-  * Bumped DB_SCHEMA_VERSION = "2026.12.v6" and extended repair_seeded_media_duplicates_and_order() so KPC-WD-101, #2 Woodworking (/images/portfolio-pump-impeller.jpg), and #1 Wooden Tooling (/images/wooden-valve-portfolio.jpg) render distinct visuals.
+1. 2-DOOR ROLE-LOCKED LOGIN GATE & 1-TRIP INLINE BOOTSTRAP
+   - AuthModal.jsx keeps ONLY 2 equal segmented tabs: Customer | Workshop Staff
+     (no Admin tab in public login modal; /admin-login preserved as optional alias).
+   - POST /api/auth/login enforces strict login_portal separation:
+     * Door 1 (login_portal="CUSTOMER"): Allows ONLY CUSTOMER. ADMIN & EMPLOYEE
+       are rejected with HTTP 403 ("Invalid Customer account credentials.").
+     * Door 2 (login_portal="EMPLOYEE"): Allows BOTH EMPLOYEE and ADMIN (routes
+       EMPLOYEE -> Assigned Shop-Floor Jobs; ADMIN -> Overview & KPIs). CUSTOMER
+       is rejected with HTTP 403 ("Customer accounts must sign in using the Customer tab.").
+   - TokenResponse returns "initial_bootstrap" computed in the same DB session on
+     /api/auth/login & /api/auth/register; AdminPortal, CustomerPortal, and
+     EmployeePortal hydrate synchronously in 0ms without a second /api/bootstrap/* call.
+   - AuthModal silently pre-warms /api/health when opened.
 
-2. BACKEND PYTEST SUITE PROOF (isolated SQLite test_temp.db, PRAGMA foreign_keys=ON)
-Command: python -m pytest -v (in d:\college 2\backend)
-Result: 18 passed, 1 warning in 14.95s
-Tests verified:
-- test_clean_seed_and_company_branding PASSED
-- test_catalogue_seed_and_filter PASSED
-- test_full_clean_b2b_e2e_workflow PASSED
-- test_admin_photo_upload_set_primary_delete_and_catalogue_crud PASSED
-- test_foundry_rfq_cad_preview_quote_revision_and_auto_po PASSED
-- test_central_media_hub_and_product_images PASSED
-- test_password_change_and_admin_reset PASSED
-- test_supabase_url_normalization_and_sanitization PASSED
-- test_full_pattern_factory_lifecycle_and_cancellation_and_user_delete PASSED
-- test_home_bundle_speed_and_cache_headers PASSED
-- test_schema_auto_migration_and_legacy_owner_repair PASSED
-- test_strict_fk_user_delete_and_legacy_cleanup PASSED
-- test_ca_grade_gst_interstate_vs_intrastate_and_storage PASSED
-- test_phase2_backup_export_employee_confidentiality_and_media_uniqueness PASSED
-- test_schema_version_short_circuit_and_fast_login_benchmark PASSED
-- test_single_trip_portal_bootstrap_and_upload_limits PASSED
-- test_native_bcrypt_and_dynamic_schema_migration_v4 PASSED
-- test_login_rate_limit_hero_carousel_and_wood_deduplication_v6 PASSED
+2. VERCEL + SUPABASE LATENCY OPTIMIZATIONS
+   - Removed @app.middleware("http") lazy_bootstrap_guard; DB initialization runs
+     once per worker via database.register_init_callback(ensure_database_initialized).
+   - Bumped DB_SCHEMA_VERSION = "2026.12.v9" and migrated legacy seeded ProductImage
+     rows (/api/catalogue/images/db/* without ?v=) to static Vercel CDN URLs:
+     /images/wooden-pattern.jpg, /images/metallic-cnc-pattern.jpg, /images/corebox-pattern.jpg.
+   - Deferred BackupLog.snapshot_json, capped AuditLog query to 25 rows, disabled
+     redundant pool_pre_ping SELECT 1 on warm pool (pool_recycle=45s on Vercel).
+   - /api/sync/version uses zero-SQL in-memory ws_manager.get_sync_snapshot(),
+     and frontend polls every 15000ms (paused when document.hidden).
+   - Homepage /api/catalogue/home-bundle cached in localStorage (kpc_home_bundle_v9).
 
-3. FRONTEND PRODUCTION BUILD PROOF
-Command: cd "d:\college 2\frontend"; npm run build
-Result: vite v6.4.6 built in 3.01s, 0 errors (55 modules transformed)
+3. CUSTOMER PORTAL UI FIXES
+   - CustomerPortal.jsx: Filtered out empty/"NONE"/"N/A" company strings so
+     "Buyer Portal / Overview • NON" never appears.
+   - CustomerPortal.jsx & Sidebar.jsx: Replaced duplicate "CUSTOMER WORKSPACE"
+     heading with "NAVIGATION", removed count badge from "New Custom CAD Inquiry",
+     and hid all "0" sidebar pill badges when count === 0.
 
-4. PLAYWRIGHT LIVE CHROMIUM AUDIT (1366x768)
-Command: python verify_ui.py
-Result: PLAYWRIGHT_PERF_AND_PHASE2_CHECKS_PASSED
-Details observed:
-- Navbar: bg=rgb(11, 19, 43), height=68, zIndex=1050
-- Home images unique: 7/7 distinct images
-- AuthModal: ONLY 2 public role tabs (Customer, Workshop Staff); Admin tab count = 0; 0 admin@khodelpattern.com hints
-- /admin-login dedicated sign-in: Fresh login from ?portal=admin&tab=rfqs landed cleanly on tab=dashboard (Overview & KPIs), compact breadcrumb height < 65px
-- Admin bootstrap: Single /api/bootstrap/admin trip, 0 Backend API temporarily unreachable banners, 9 sidebar tabs fit without clipping (sidebar_overflow_px: 0)
-- Collapsed icon-rail: 0 clipped "ADM" badge text
-- Media Hub: "Public Catalogue Price Display:" present, "1 Photo" rendered ("photo(s)" count = 0), no redundant "Bulk Manager", Order defaults to max+1 (4 and 6), Hero 2-slide carousel upload/switch/delete verified live
-- E2E Inquiry -> CFT/Weight Quote -> Accept GST Order -> Assign Job -> Printable Job Card (0 rupee pricing leak)
-- Console errors: 0 | Server 500s: 0
+4. VERIFICATION RESULTS (ALL REAL EXECUTED OUTPUTS)
+   - Pytest Suite (backend/tests/test_api.py): 20 passed, 1 warning in 37.35s (100% PASSED).
+   - Frontend Production Build (npm run build): vite build succeeded in 1.59s (0 errors).
+   - Playwright Desktop (1366x768) & Mobile (390x844) Audit: PLAYWRIGHT_DESKTOP_AND_MOBILE_AUDIT_PASSED
+     * Verified Admin blocked on Customer tab (403), Admin succeeds on Workshop Staff
+       tab -> tab=dashboard in 1 single /api/auth/login call (0 post-login /api/bootstrap/admin calls).
+     * Verified Customer Portal has 0 "• NON", 0 duplicate "CUSTOMER WORKSPACE", 0 "0" badges.
 
-5. LIVE VERCEL PRODUCTION CHECKS (Post-Push)
-- GET https://khodal-pattern.vercel.app -> HTTP 200
-- GET https://khodal-pattern.vercel.app/admin-login -> HTTP 200
-- GET https://khodal-pattern.vercel.app/api/health -> HTTP 200
-  {"status":"OK","service":"Khodel Pattern Craft B2B ERP","database_backend":"postgresql","db_env_detected":true,"db_fallback_reason":null,"gstin":"24AAEFK7650C1ZM"}
-- GET https://khodal-pattern.vercel.app/api/catalogue/home-bundle -> HTTP 200
-  Confirmed distinct live URLs on Supabase:
-  * KPC-WD-101: /api/catalogue/images/db/1
-  * INFRASTRUCTURE #2 (Seasoned Burma Teak & Pine Pattern Shop): /images/portfolio-pump-impeller.jpg
-  * PORTFOLIO_GALLERY #1 (Split Burma Teak Valve Body Master Pattern): /images/wooden-valve-portfolio.jpg
-
-
-========================================================================================
-KHODEL PATTERN CRAFT (KPC) B2B ERP — SENIOR-ARCHITECT PRODUCTION PASS VERIFICATION
-========================================================================================
-Verified Code Commit: 8bb802a32cb3910a534728ac2571639751c3ca7f (origin/main)
-Live Production URL: https://khodal-pattern.vercel.app
-
-1. IMPLEMENTED SECURITY, FACTORY WORKFLOW & MOBILE RESPONSIVENESS
-- Pillar 1 — Auth Security, Validation & Session Revocation:
-  * Indian 10-digit phone validator (`^[6-9]\d{9}$`, stripping +91/spaces) & email validation in `backend/app/schemas.py` (`UserRegisterRequest`, `EmployeeCreate`, `DeliveryCreate.driver_phone`) and `frontend/src/utils/validators.js` (`AuthModal.jsx`, `AdminPortal.jsx`).
-  * Immediate deactivated/deleted-user JWT revocation in `backend/app/auth.py` (`get_current_user` returns HTTP 403/401 when inactive/deleted; `get_optional_user` ignores inactive accounts).
-  * Frontend `kpc:session-revoked` listener in `frontend/src/services/api.js` and `frontend/src/App.jsx` immediately signs out open tabs when an admin revokes or deletes an account.
-- Pillar 2 — Micro-UX, Empty Search CTA & Mobile (`<= 768px`) Polish:
-  * Bumped `DB_SCHEMA_VERSION = "2026.12.v7"` (`backend/app/main.py`) so dynamic column migrations (`production_updates.consumed_*`, `deliveries.challan_number/driver_phone/dispatch_notes`) apply idempotently on Supabase PostgreSQL.
-  * Smart Empty Search UX (`VisitorPortal.jsx`): displays 1-click "Can't find this standard pattern? Upload Custom CAD Drawing ->" alongside "Reset Filters".
-  * Mobile overflow polish (`kpc.css`, `AdminPortal.jsx`, `CustomerPortal.jsx`): `.table-responsive` wrapped around all Portal tables and `@media (max-width: 767.98px)` overflow guards ensure 0 horizontal scroll.
-- Pillar 3 — Complete Odhav GIDC Factory Business Logic:
-  * Printable A4 Official GST Quotation (`Valid for 15 Days`): defaulted `validity_days = 15` across `schemas.py` & `AdminPortal.jsx`, serialized RFQ pattern technical specs in `quotations.py`, and rendered explicit 15-day validity date + specs in `InvoiceModal.jsx`.
-  * 1-Click Repeat Pattern Order (`POST /api/rfqs/{rfq_id}/repeat` in `backend/app/routes/rfq.py` + `CustomerPortal.jsx` on Order & RFQ cards): clones dimensions, material, shrinkage, tolerance, core-box flags, and CAD drawings/cloud links into a fresh active RFQ.
-  * Shop-Floor Raw Material Consumption (`POST /api/orders/jobs/{job_id}/progress` + `EmployeePortal.jsx` + `ProductionTracker.jsx`): logs raw material + quantity consumed, deducts `InventoryStock.quantity_on_hand`, rejects over-consumption (HTTP 400), and sends `Low Stock Alert` Admin notification when stock drops `<= reorder_level`.
-  * Dispatch Transport LR Bilty, Balance UTR & Printable Delivery Challan (`ChallanModal.jsx` + `AdminPortal.jsx` + `CustomerPortal.jsx` + `orders_production.py` + `billing.py`): records Transporter/Tempo Name, Vehicle No., LR/Bilty No., Driver Phone, auto-generates `DC-KPC-...` Challan numbers, enables UTR balance settlement, and prints A4 Delivery Challan / Factory Gate Pass.
-  * Supabase Storage Orphan Cleanup (`backend/app/storage.py` -> `delete_asset_from_supabase`, invoked in `routes/media.py` & `routes/catalogue.py` on asset replace/delete).
-
-2. BACKEND PYTEST SUITE PROOF (isolated SQLite test DB, PRAGMA foreign_keys=ON)
-Command: cd "d:\college 2\backend"; python -m pytest tests/test_api.py -v
-Result: 19 passed, 1 warning in 15.28s
-New Test Added & Passing:
-- test_19_senior_architect_production_pass PASSED (Indian phone validation + normalization, immediate 403 revocation on deactivated employee, 1-click Repeat Order cloning CAD + specs, Employee Raw Material consumption stock deduction + low-stock notification + over-consumption 400 check, Dispatch LR/Challan + Balance UTR PAID settlement, Supabase Storage orphan DELETE hook)
-All 18 baseline tests PASSED.
-
-3. FRONTEND PRODUCTION BUILD PROOF
-Command: cd "d:\college 2\frontend"; npm run build
-Result: vite v6.4.6 built in 1.64s, 0 errors (57 modules transformed)
-
-4. PLAYWRIGHT DESKTOP (1366x768) & MOBILE (390x844) AUDIT PROOF
-Result: PLAYWRIGHT_DESKTOP_AND_MOBILE_AUDIT_PASSED
-Checks verified:
-- Desktop (1366x768): Public AuthModal has 0 Admin tabs; Smart Empty Search CTA present; /admin-login signs in cleanly to tab=dashboard (Overview & KPIs); Customer RFQ -> 1-Click Repeat -> Admin Quotation -> A4 Quote shows "Valid for 15 Days" -> Customer Accept -> Admin Assign Job + Dispatch & LR Bilty Modal -> Printable Delivery Challan ("DELIVERY CHALLAN / GATE PASS") -> Employee Portal "Raw Material Consumed" stock selector rendered.
-- Mobile (390x844): scrollWidth <= innerWidth (0 horizontal overflow) on both Public Home and logged-in Customer Portal; mobile sidebar drawer toggle and backdrop close verified.
-- Console errors: 0 | Server 500s: 0
-
-5. LIVE VERCEL PRODUCTION CHECKS (Post-Push on commit 8bb802a32cb3910a534728ac2571639751c3ca7f)
-- GET https://khodal-pattern.vercel.app -> HTTP 200
-- GET https://khodal-pattern.vercel.app/admin-login -> HTTP 200
-- GET https://khodal-pattern.vercel.app/api/health -> HTTP 200
-  {"status":"OK","service":"Khodel Pattern Craft B2B ERP","database_backend":"postgresql","db_env_detected":true,"db_fallback_reason":null,"gstin":"24AAEFK7650C1ZM"}
-- GET https://khodal-pattern.vercel.app/api/catalogue/home-bundle -> HTTP 200 (products: 3)
-- POST https://khodal-pattern.vercel.app/api/auth/login -> HTTP 200 (Kaushik Mistry (Proprietor))
+5. LIVE VERCEL PRODUCTION PROBE (https://khodal-pattern.vercel.app)
+   - GET  /api/health                -> 200 (database_backend: postgresql, db_env_detected: True, db_fallback_reason: None)
+   - GET  /api/catalogue/home-bundle -> 200 (718ms)
+     [('KPC-WD-101', '/images/wooden-pattern.jpg'),
+      ('KPC-AL-201', '/images/metallic-cnc-pattern.jpg'),
+      ('KPC-CB-301', '/images/corebox-pattern.jpg')]
+   - POST /api/auth/login (Admin on CUSTOMER) -> 403 Invalid Customer account credentials.
+   - POST /api/auth/login (Admin on EMPLOYEE) -> 200 role=ADMIN has_bootstrap=True
+   - POST /api/auth/login (Customer on EMPLOYEE) -> 403 Customer accounts must sign in using the Customer tab.
+   - GET  /api/sync/version          -> 200 {'version': 1, 'last_event': 'INIT'}
