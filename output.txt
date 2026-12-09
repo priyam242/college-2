@@ -1,59 +1,74 @@
-# KHODEL PATTERN CRAFT (KPC) — PRODUCTION PHASE 1 VERIFICATION OUTPUT
-Date: 2026-12-09
+========================================================================
+KHODEL PATTERN CRAFT — PRODUCTION PHASE 2 POLISH & WORKSHOP TOOLS REPORT
+========================================================================
 
-## 1. DELIVERED CHANGES
-1. Ultra-Clean 4-Block Executive Home Page & Dedicated Sub-Views (`frontend/src/components/VisitorPortal.jsx`, `frontend/src/App.jsx`):
-   - Home (`storeSection === 'home'`) renders strictly 4 blocks:
-     1) Clean Executive Hero (`Precision Wooden & Metallic Foundry Patterns` + ONLY 2 buttons: `Explore Pattern Catalogue` and `Upload Custom CAD Drawing` + single framed workshop showcase photo)
-     2) Pattern Solutions grid (`#catalogue` with single-row category filter pills and equal-height cards linking to `ProductDetailPage`)
-     3) Compact 3-Column Shop-Floor Capabilities Strip (`5-Axis CNC & VMC Bay`, `Seasoned Burma Teak Pattern Shop`, `CMM Inspection & Pattern Coating`) with `View Full Work Gallery ->`
-     4) Clean Industrial Footer (`L/564, G.I.D.C. Estate, Odhav, Ahmedabad - 382415`, `079-22971570 | +91 9979231737`, `GSTIN: 24AAEFK7650C1ZM`)
-   - Work Gallery (`portfolio`), All Pattern Solutions (`all_products`), Infrastructure (`infrastructure`), and Contact Inquiry (`contact`) render cleanly as dedicated views.
+1. UI & UX ROUGH EDGES RESOLVED
+------------------------------------------------------------------------
+- Admin Left Sidebar Fit & Dark Scrollbar (1366x768):
+  * Compacted .kpc-sidebar-header, .kpc-sidebar-body, .kpc-sidebar-item, and
+    .kpc-sidebar-footer in frontend/src/styles/kpc.css; added thin dark
+    scrollbar styling (#334155).
+  * Shortened label "Raw Materials & Suppliers" -> "Materials & Suppliers".
+  * Verified all 9 Admin tabs fit above 768px fold (sidebar_overflow_px: 0).
+- Public Sidebar Alignment & Location Header:
+  * Enforced text-align: left !important on .kpc-sidebar-item / .kpc-sidebar-subitem.
+  * Updated header tag to "G.I.D.C. ODHAV • AHMEDABAD" in Sidebar.jsx.
+- Zero Duplicate Home Images & Sequential Gallery Order:
+  * Switched "Seasoned Burma Teak & Pine Pattern Shop" capability card image
+    from /images/wooden-pattern.jpg to /images/portfolio-pump-impeller.jpg
+    in backend/app/seed.py, VisitorPortal.jsx, and idempotent migration
+    repair_seeded_media_duplicates_and_order() in backend/app/main.py.
+  * Normalized PORTFOLIO_GALLERY to sequential display_order 1..5.
+- Form Labels & Duplicate Password Card Removal (AdminPortal.jsx):
+  * Added explicit labels above every input in Add Pattern Product form.
+  * Removed duplicate ChangePasswordCard from Team & User Accounts tab,
+    retaining it strictly in Audit & Settings.
+- Humanized Settings & Real JSON Backup Export:
+  * Mapped gst_rate_percent / catalogue_price_mode / odhav_shift_hours to
+    human-readable plant labels in Audit & Settings + Plant GSTIN display.
+  * Added GET /api/admin/backups/{id}/download and full sanitized snapshot_json
+    download (kpc-backup-YYYY-MM-DD_YYYYMMDD_HHMMSS.json) in admin_ai.py.
+- Footer Link Contrast & AuthModal Branding:
+  * Added .kpc-footer-link (#CBD5E1, hover #F59E0B) in kpc.css & VisitorPortal.jsx.
+  * Rendered <KPCLogo size={36} /> in AuthModal.jsx header and replaced subtitle
+    with "Foundry Pattern Ordering, Custom CAD RFQs & Workshop ERP".
+- Browser Back/Forward URL Routing Sync (App.jsx):
+  * Synced /, /?view=catalogue|portfolio|infrastructure|contact, /?product=<id>,
+    and /?portal=<role>&tab=<tab> via window.history.pushState & popstate.
 
-2. CA-Grade Indian B2B GST Engine (`backend/app/gst_utils.py`, `models.py`, `schemas.py`, `routes/auth.py`, `routes/quotations.py`, `routes/billing.py`, `routes/orders_production.py`, `frontend/src/constants.js`, `InvoiceModal.jsx`, `CustomerPortal.jsx`, `AdminPortal.jsx`):
-   - Full 15-character Indian GSTIN regex validation (HTTP 422 on invalid GSTIN) + 36 Indian state/UT GST codes + automatic Place of Supply derivation from GSTIN first 2 digits.
-   - Intra-State Supply (`24 - Gujarat`): CGST 9% + SGST 9% (IGST 0%).
-   - Inter-State Supply (all other states, e.g., `27 - Maharashtra`): IGST 18% (CGST 0%, SGST 0%).
-   - Official Printable A4 Tax Invoice & A4 Quotation modal displaying Supplier GSTIN (`24AAEFK7650C1ZM`), Buyer GSTIN / `Unregistered / B2B`, Place of Supply (`State Name (Code)`), HSN `8480`, dynamic tax rows (`CGST 9% + SGST 9%` OR `IGST 18%`), Grand Total in INR & words, recorded Advance UTR payments, Balance Due, and Authorised Signatory (`For Khodel Pattern Craft`).
+2. PRODUCTION FOUNDRY ENGINEERING & CONFIDENTIALITY FEATURES
+------------------------------------------------------------------------
+- Foundry Material & Machining Cost Helper (AdminPortal.jsx):
+  * Interactive CFT volume (+cutting allowance %), billet weight (Al 2.70,
+    CI/Steel 7.20, Wood 0.65/0.55 g/cm3), shrinkage-adjusted master dimensions,
+    machining hours & core box/coating breakdown with 1-click Quote fill.
+- Printable A4 Shop-Floor Job Card (JobCardModal.jsx):
+  * Renders Workshop Traveller with Job #, Order #, Workstation, Craftsman,
+    raw vs shrinkage-adjusted dimensions, CAD files, and 11-Stage QC Sign-Off
+    table with ZERO customer pricing/GST/invoice figures.
+  * Restricted GET /api/quotations, GET /api/billing/invoices, and GET /api/orders
+    away from EMPLOYEE role (HTTP 403), while enriching GET /api/orders/jobs
+    with engineering geometry specs only.
+- Optional SMTP Email Service (backend/app/notifications_service.py) & WhatsApp:
+  * Non-blocking SMTP HTML mailer when SMTP_HOST/SMTP_USER/SMTP_PASS are set
+    (safe no-op otherwise); 1-click WhatsApp Alert links on Admin Quotes/Orders.
 
-3. Warm DB Pooling & Supabase Storage Adapter (`backend/app/database.py`, `backend/app/storage.py`, `routes/rfq.py`, `routes/catalogue.py`, `routes/media.py`, `routes/orders_production.py`):
-   - Removed `NullPool` completely; PostgreSQL uses `QueuePool(pool_size=1, max_overflow=2, pool_timeout=10, pool_recycle=180, pool_pre_ping=True)` with `db.rollback()` on unhandled errors.
-   - Added `upload_asset_to_supabase()` targeting `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` bucket `kpc-assets` with `external_url` persistence and clean DB/static fallback when env vars are unset.
+3. VERIFICATION RESULTS (ALL CHECKS PASSED)
+------------------------------------------------------------------------
+- Frontend Build (cd frontend && npm run build):
+  * vite v6.4.6 built 53 modules in 1.52s — 0 errors.
+- Backend Pytest Suite (cd backend && python -m pytest -v, PRAGMA foreign_keys=ON):
+  * 14 passed, 0 failed in 27.68s (including test_phase2_backup_export_employee_confidentiality_and_media_uniqueness).
+- Headless Playwright Audit (1366x768, isolated test_temp_ui.db):
+  * PLAYWRIGHT_PHASE2_ALL_CHECKS_PASSED
+    {'nav': {'bg': 'rgb(11, 19, 43)', 'height': 68, 'zIndex': '1050'},
+     'home_imgs_unique': 7,
+     'admin_sidebar_tabs_visible_at_768px': 9,
+     'sidebar_overflow_px': 0,
+     'console_errors': 0,
+     'server_500s': 0}
+- Local Database Cleanliness (backend/kpc_erp.db):
+  * {'users': 3, 'products': 3, 'site_media_assets': 10, 'rfqs': 0,
+     'quotations': 0, 'customer_orders': 0, 'raw_materials': 0, 'suppliers': 0}
 
-## 2. VERIFICATION PROOFS (EXECUTED & OBSERVED)
-
-### A. Backend Pytest Suite (13 / 13 PASSED)
-tests/test_api.py::test_clean_seed_and_company_branding PASSED
-tests/test_api.py::test_catalogue_seed_and_filter PASSED
-tests/test_api.py::test_full_clean_b2b_e2e_workflow PASSED
-tests/test_api.py::test_admin_photo_upload_set_primary_delete_and_catalogue_crud PASSED
-tests/test_api.py::test_foundry_rfq_cad_preview_quote_revision_and_auto_po PASSED
-tests/test_api.py::test_central_media_hub_and_product_images PASSED
-tests/test_api.py::test_password_change_and_admin_reset PASSED
-tests/test_api.py::test_supabase_url_normalization_and_sanitization PASSED
-tests/test_api.py::test_full_pattern_factory_lifecycle_and_cancellation_and_user_delete PASSED
-tests/test_api.py::test_home_bundle_speed_and_cache_headers PASSED
-tests/test_api.py::test_schema_auto_migration_and_legacy_owner_repair PASSED
-tests/test_api.py::test_strict_fk_user_delete_and_legacy_cleanup PASSED
-tests/test_api.py::test_ca_grade_gst_interstate_vs_intrastate_and_storage PASSED
-======================= 13 passed, 1 warning in 28.83s ========================
-
-### B. Frontend Production Build (0 Errors)
-> kpc-b2b-erp-frontend@2.0.0 build
-> vite build
-52 modules transformed.
-dist/index.html 1.42 kB
-dist/assets/index-CiYkuLaK.css 322.57 kB
-dist/assets/index-I_TyfA_k.js 555.25 kB
-built in 1.84s
-
-### C. Live Playwright Browser Audit (1366x768 & 1440x900)
-PLAYWRIGHT_ALL_CHECKS_PASSED {'nav': {'bg': 'rgb(11, 19, 43)', 'height': 68, 'zIndex': '1050'}, 'post_logo_click': {'hash': '', 'scrollY': 0, 'heroVisible': True}, 'console_errors': 0, 'server_500s': 0}
-
-### D. Local Database Cleanliness
-{'users': 3, 'rfqs': 0, 'quotations': 0, 'customer_orders': 0, 'raw_materials': 0, 'suppliers': 0}
-
-## 3. DEFAULT LOGIN ACCOUNTS
-- Admin (Proprietor - Kaushik Mistry): admin@khodelpattern.com / Admin@123
-- Employee (Workshop Staff): employee@khodelpattern.com / Emp@123
-- Customer (Customer Account): customer@khodelpattern.com / Cust@123
+Theme: Light engineering base (#F8FAFC) with Deep Industrial Navy (#0B132B) and Foundry Amber (#F59E0B) / Cobalt (#0284C7) accents, matching Industrial Precision Foundry Tooling.

@@ -30,15 +30,68 @@ function readInitialHomeBundle() {
   return null;
 }
 
+function parseInitialRoute(savedUser) {
+  const params = new URLSearchParams(window.location.search);
+  const prodParam = params.get('product');
+  if (prodParam) {
+    return { viewMode: 'product', productId: Number(prodParam), portalTab: null };
+  }
+  const portalParam = params.get('portal');
+  const tabParam = params.get('tab');
+  if (portalParam && savedUser) {
+    return { viewMode: 'portal', productId: null, portalTab: tabParam || null };
+  }
+  const viewParam = params.get('view');
+  if (viewParam) {
+    const mapped =
+      viewParam === 'catalogue'
+        ? 'all_products'
+        : viewParam === 'gallery'
+        ? 'portfolio'
+        : viewParam;
+    return { viewMode: mapped, productId: null, portalTab: null };
+  }
+  return {
+    viewMode: savedUser?.role_name === 'ADMIN' || savedUser?.role_name === 'EMPLOYEE' ? 'portal' : 'home',
+    productId: null,
+    portalTab: null,
+  };
+}
+
+function buildUrlForState(nextViewMode, productId = null, portalTab = null, activeUser = null) {
+  const basePath = window.location.pathname || '/';
+  if (nextViewMode === 'product' && productId) {
+    return `${basePath}?product=${productId}`;
+  }
+  if (nextViewMode === 'portal') {
+    const roleSlug = (activeUser?.role_name || 'customer').toLowerCase();
+    return portalTab
+      ? `${basePath}?portal=${roleSlug}&tab=${encodeURIComponent(portalTab)}`
+      : `${basePath}?portal=${roleSlug}`;
+  }
+  if (nextViewMode && nextViewMode !== 'home') {
+    const viewSlug = nextViewMode === 'all_products' ? 'catalogue' : nextViewMode;
+    return `${basePath}?view=${encodeURIComponent(viewSlug)}`;
+  }
+  return basePath;
+}
+
 export default function App() {
   const initialBundle = useMemo(() => readInitialHomeBundle(), []);
-  const [user, setUser] = useState(() => getTabAuth().user || null);
-  const [viewMode, setViewMode] = useState(() => {
-    const saved = getTabAuth().user;
-    return saved?.role_name === 'ADMIN' || saved?.role_name === 'EMPLOYEE' ? 'portal' : 'home';
+  const initialUser = useMemo(() => getTabAuth().user || null, []);
+  const initialRoute = useMemo(() => parseInitialRoute(initialUser), [initialUser]);
+  const [user, setUser] = useState(() => initialUser);
+  const [viewMode, setViewMode] = useState(() => initialRoute.viewMode);
+  const [requestedPortalTab, setRequestedPortalTab] = useState(() =>
+    initialRoute.portalTab ? { tab: initialRoute.portalTab, ts: Date.now() } : null
+  );
+  const [selectedProduct, setSelectedProduct] = useState(() => {
+    if (initialRoute.productId && initialBundle?.products) {
+      return initialBundle.products.find((p) => Number(p.id) === Number(initialRoute.productId)) || null;
+    }
+    return null;
   });
-  const [requestedPortalTab, setRequestedPortalTab] = useState(null);
-  const [selectedProduct, setSelectedProduct] = useState(null);
+  const [pendingRouteProductId, setPendingRouteProductId] = useState(() => initialRoute.productId);
   const [scrollSeq, setScrollSeq] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
   const [publicCategory, setPublicCategory] = useState('ALL');
@@ -76,12 +129,56 @@ export default function App() {
       }
       setCompanyInfo(bundle.company || null);
       setCategories(Array.isArray(bundle.categories) ? bundle.categories : []);
-      setProducts(Array.isArray(bundle.products) ? bundle.products : []);
+      const loadedProducts = Array.isArray(bundle.products) ? bundle.products : [];
+      setProducts(loadedProducts);
       setSiteMedia(Array.isArray(bundle.media_assets) ? bundle.media_assets : []);
+      if (pendingRouteProductId && loadedProducts.length > 0) {
+        const matched = loadedProducts.find((p) => Number(p.id) === Number(pendingRouteProductId));
+        if (matched) {
+          setSelectedProduct(matched);
+          setViewMode('product');
+        }
+        setPendingRouteProductId(null);
+      }
     } catch {
       // Keep cached / current UI responsive during background refresh retries
     }
-  }, []);
+  }, [pendingRouteProductId]);
+
+  const pushRouteState = useCallback(
+    (nextViewMode, productId = null, portalTab = null, replace = false, explicitUser = null) => {
+      const targetUrl = buildUrlForState(nextViewMode, productId, portalTab, explicitUser ?? user);
+      const currentFull = `${window.location.pathname}${window.location.search}`;
+      if (currentFull === targetUrl) return;
+      if (replace) {
+        window.history.replaceState({ viewMode: nextViewMode, productId, portalTab }, '', targetUrl);
+      } else {
+        window.history.pushState({ viewMode: nextViewMode, productId, portalTab }, '', targetUrl);
+      }
+    },
+    [user]
+  );
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const parsed = parseInitialRoute(getTabAuth().user || user);
+      if (parsed.viewMode === 'product' && parsed.productId) {
+        const matched = products.find((p) => Number(p.id) === Number(parsed.productId));
+        setSelectedProduct(matched || null);
+        setPendingRouteProductId(matched ? null : parsed.productId);
+        setViewMode('product');
+      } else {
+        setSelectedProduct(null);
+        setPendingRouteProductId(null);
+        setViewMode(parsed.viewMode);
+        if (parsed.portalTab) {
+          setRequestedPortalTab({ tab: parsed.portalTab, ts: Date.now() });
+        }
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [products, user]);
 
   const loadCustomerSummary = useCallback(async (activeUser) => {
     if (!activeUser || activeUser.role_name !== 'CUSTOMER') {
@@ -219,17 +316,18 @@ export default function App() {
 
     notifyToast(`Welcome, ${loggedInUser.full_name}`, 'success');
     if (loggedInUser.role_name === 'ADMIN' || loggedInUser.role_name === 'EMPLOYEE') {
+      const defTab = loggedInUser.role_name === 'ADMIN' ? 'rfqs' : 'jobs';
       setViewMode('portal');
-      setRequestedPortalTab({
-        tab: loggedInUser.role_name === 'ADMIN' ? 'rfqs' : 'jobs',
-        ts: Date.now(),
-      });
+      setRequestedPortalTab({ tab: defTab, ts: Date.now() });
+      pushRouteState('portal', null, defTab, false, loggedInUser);
     } else if (viewMode === 'custom_rfq') {
       setRequestedPortalTab({ tab: 'rfq', ts: Date.now() });
       setViewMode('portal');
+      pushRouteState('portal', null, 'rfq', false, loggedInUser);
     } else {
       setRequestedPortalTab({ tab: 'orders', ts: Date.now() });
       setViewMode('portal');
+      pushRouteState('portal', null, 'orders', false, loggedInUser);
     }
   };
 
@@ -270,18 +368,18 @@ export default function App() {
     setMobileSidebarOpen(false);
     setPublicCategory('ALL');
     setViewMode('home');
+    pushRouteState('home', null, null, false, null);
     notifyToast('Signed out successfully', 'info');
   };
 
   const handleLogoGoHome = () => {
     setMobileSidebarOpen(false);
     setSelectedProduct(null);
+    setPendingRouteProductId(null);
     setSearchTerm('');
     setPublicCategory('ALL');
     setViewMode('home');
-    if (window.location.hash || window.location.search) {
-      window.history.replaceState(null, '', window.location.pathname);
-    }
+    pushRouteState('home', null, null, false);
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
@@ -304,8 +402,10 @@ export default function App() {
       return;
     }
     setSelectedProduct(null);
+    setPendingRouteProductId(null);
     setViewMode(nextView);
     setScrollSeq((s) => s + 1);
+    pushRouteState(nextView, null, null, false);
     if (nextView === 'home') {
       setSearchTerm('');
       setPublicCategory('ALL');
@@ -318,24 +418,31 @@ export default function App() {
   const handleSelectPublicCategory = (catKey) => {
     setPublicCategory(catKey);
     setSelectedProduct(null);
+    setPendingRouteProductId(null);
     setViewMode('all_products');
     setScrollSeq((s) => s + 1);
+    pushRouteState('all_products', null, null, false);
   };
 
   const handleNavigatePortalTab = (tabKey) => {
     setRequestedPortalTab({ tab: tabKey, ts: Date.now() });
     setViewMode('portal');
+    pushRouteState('portal', null, tabKey, false);
   };
 
   const handleSearchSubmit = () => {
     setSelectedProduct(null);
+    setPendingRouteProductId(null);
     setViewMode('all_products');
     setScrollSeq((s) => s + 1);
+    pushRouteState('all_products', null, null, false);
   };
 
   const handleOpenProductDetail = (prod) => {
     setSelectedProduct(prod);
+    setPendingRouteProductId(prod.id);
     setViewMode('product');
+    pushRouteState('product', prod.id, null, false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -396,7 +503,10 @@ export default function App() {
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onGoPublicHome={handleLogoGoHome}
-          onGoDashboard={() => setViewMode('portal')}
+          onGoDashboard={() => {
+            setViewMode('portal');
+            pushRouteState('portal', null, null, false);
+          }}
           onOpenAuth={(defaultRole = 'CUSTOMER') =>
             setAuthModal({ open: true, tab: 'login', defaultRole })
           }
@@ -406,8 +516,10 @@ export default function App() {
           onSelectPublicCategory={handleSelectPublicCategory}
           onNavigateSection={(secKey) => {
             setSelectedProduct(null);
+            setPendingRouteProductId(null);
             setViewMode(secKey);
             setScrollSeq((s) => s + 1);
+            pushRouteState(secKey, null, null, false);
           }}
           onOpenCustomRfq={() => handleRequestCustomRfq(null)}
         />
@@ -433,6 +545,7 @@ export default function App() {
               user={user}
               refreshTrigger={refreshTrigger}
               requestedTab={requestedPortalTab}
+              onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
               sidebarCollapsed={sidebarCollapsed}
               mobileSidebarOpen={mobileSidebarOpen}
               onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
@@ -444,6 +557,7 @@ export default function App() {
               user={user}
               refreshTrigger={refreshTrigger}
               requestedTab={requestedPortalTab}
+              onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
               sidebarCollapsed={sidebarCollapsed}
               mobileSidebarOpen={mobileSidebarOpen}
               onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
@@ -457,6 +571,7 @@ export default function App() {
               prefilledProduct={prefilledRfqProduct}
               onClearPrefill={() => setPrefilledRfqProduct(null)}
               requestedTab={requestedPortalTab}
+              onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
               sidebarCollapsed={sidebarCollapsed}
               mobileSidebarOpen={mobileSidebarOpen}
               onCloseMobileSidebar={() => setMobileSidebarOpen(false)}

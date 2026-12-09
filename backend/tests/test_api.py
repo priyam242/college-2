@@ -1408,6 +1408,116 @@ def test_ca_grade_gst_interstate_vs_intrastate_and_storage(client):
     assert asyncio.run(storage.upload_asset_to_supabase("test", "part.step", b"STEP", "application/octet-stream")) is None
 
 
+def test_phase2_backup_export_employee_confidentiality_and_media_uniqueness(client: TestClient):
+    from app import notifications_service
+
+    admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
+    emp_token = _login(client, "employee@khodelpattern.com", "Emp@123")
+    cust_token = _login(client, "customer@khodelpattern.com", "Cust@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+    emp_hdr = {"Authorization": f"Bearer {emp_token}"}
+    cust_hdr = {"Authorization": f"Bearer {cust_token}"}
+
+    # 1. Zero duplicate image between Catalogue Card #1 and Wood Pattern Capability card, plus sequential 1..N gallery order
+    bundle = client.get("/api/catalogue/home-bundle").json()
+    prod_img_urls = {p["image_url"] for p in bundle["products"]}
+    infra_assets = [m for m in bundle["media_assets"] if m["section_key"] == "INFRASTRUCTURE"]
+    wood_shop = next(m for m in infra_assets if "Teak" in m["title"])
+    assert wood_shop["image_url"] not in prod_img_urls, f"Duplicate home image found: {wood_shop['image_url']}"
+
+    gallery_assets = sorted(
+        [m for m in bundle["media_assets"] if m["section_key"] == "PORTFOLIO_GALLERY" and m["is_active"]],
+        key=lambda x: x["display_order"],
+    )
+    assert [g["display_order"] for g in gallery_assets] == list(range(1, len(gallery_assets) + 1))
+
+    # 2. Backup JSON snapshot export + attachment download (zero password_hash leaked)
+    r_bk = client.post("/api/admin/backup", headers=admin_hdr)
+    assert r_bk.status_code == 200, r_bk.text
+    bk = r_bk.json()
+    assert bk["backup_name"].startswith("kpc-backup-") and bk["backup_name"].endswith(".json")
+    assert "snapshot_json" in bk
+    assert bk["snapshot_json"]["counts"]["users"] >= 3
+    for u in bk["snapshot_json"]["users"]:
+        assert "password_hash" not in u
+
+    r_dl = client.get(bk["download_url"], headers=admin_hdr)
+    assert r_dl.status_code == 200
+    assert "attachment;" in r_dl.headers.get("content-disposition", "")
+    assert r_dl.json()["gstin"] == "24AAEFK7650C1ZM"
+
+    # 3. Create RFQ -> Quote -> Accept Order -> Assign Employee -> Verify Job Card Engineering Specs + Zero Price Leak
+    r_rfq = client.post(
+        "/api/rfqs",
+        headers=cust_hdr,
+        data={
+            "title": "Confidential Valve Pattern",
+            "pattern_type": "Split Pattern",
+            "material_preference": "Seasoned Burma Teak",
+            "casting_alloy": "Grey Cast Iron",
+            "shrinkage_allowance": "1.5%",
+            "draft_angle": "2.0 deg",
+            "core_box_required": "true",
+            "core_boxes_count": "2",
+            "length_mm": "400",
+            "width_mm": "300",
+            "height_mm": "200",
+            "quantity": "1",
+        },
+    )
+    assert r_rfq.status_code == 201, r_rfq.text
+    rfq_id = r_rfq.json()["id"]
+
+    r_q = client.post(
+        "/api/quotations",
+        headers=admin_hdr,
+        json={
+            "rfq_id": rfq_id,
+            "lead_time_days": 14,
+            "items": [{"description": "Valve Pattern", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 52000}],
+        },
+    )
+    assert r_q.status_code == 201, r_q.text
+    q_id = r_q.json()["id"]
+
+    r_acc = client.post(
+        f"/api/quotations/{q_id}/decision",
+        headers=cust_hdr,
+        json={"action": "ACCEPT", "shipping_address": "Odhav GIDC"},
+    )
+    assert r_acc.status_code == 200, r_acc.text
+    order_id = r_acc.json()["created_order"]["id"]
+
+    emps = client.get("/api/admin/employees", headers=admin_hdr).json()
+    emp_id = next(e["id"] for e in emps if e["email"] == "employee@khodelpattern.com")
+    r_assign = client.post(
+        "/api/orders/jobs/assign",
+        headers=admin_hdr,
+        json={"order_id": order_id, "assigned_employee_id": emp_id, "workstation": "Wood Bay 1"},
+    )
+    assert r_assign.status_code == 200, r_assign.text
+
+    # Employee is blocked from financial endpoints
+    assert client.get("/api/quotations", headers=emp_hdr).status_code == 403
+    assert client.get("/api/billing/invoices", headers=emp_hdr).status_code == 403
+    assert client.get("/api/orders", headers=emp_hdr).status_code == 403
+
+    # Employee Job Card payload includes shrinkage & dimensions, zero monetary keys
+    emp_jobs = client.get("/api/orders/jobs", headers=emp_hdr).json()
+    assert len(emp_jobs) >= 1
+    job = emp_jobs[0]
+    assert job["length_mm"] == 400.0
+    assert job["shrinkage_allowance"] == "1.5%"
+    assert job["core_box_required"] is True
+    for forbidden_key in ("total_inr", "subtotal_inr", "total_amount_inr", "unit_price_inr", "gst_inr", "cgst_inr", "igst_inr"):
+        assert forbidden_key not in job
+
+    # 4. SMTP Optional Notification Service safe no-op when unconfigured
+    assert notifications_service.is_smtp_configured() is False
+    assert notifications_service.send_transactional_email("test@example.com", "Subject", "<p>Hi</p>") is False
+
+
+
 
 
 

@@ -27,7 +27,7 @@ router = APIRouter(prefix="/api/billing", tags=["Invoices, Payments & Support"])
 
 @router.get("/invoices")
 def list_invoices(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles("ADMIN", "CUSTOMER")),
     db: Session = Depends(get_db_session),
 ):
     query = db.query(CustomerInvoice).options(

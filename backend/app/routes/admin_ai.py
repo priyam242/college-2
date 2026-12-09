@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session, joinedload
 from app.ai_estimator import generate_ai_chat_response
 from app.auth import get_current_user, get_password_hash, require_roles
@@ -11,6 +11,7 @@ from app.models import (
     AIInteraction,
     AuditLog,
     BackupLog,
+    Category,
     Complaint,
     CustomerInvoice,
     CustomerOrder,
@@ -29,6 +30,7 @@ from app.models import (
     Review,
     RFQ,
     Role,
+    Supplier,
     SystemSetting,
     User,
 )
@@ -468,19 +470,151 @@ def create_backup_snapshot(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db_session),
 ):
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    backup_name = f"kpc_erp_snapshot_{ts}.json"
+    now_utc = datetime.now(timezone.utc)
+    ts = now_utc.strftime("%Y%m%d_%H%M%S")
+    backup_name = f"kpc-backup-{now_utc.strftime('%Y-%m-%d')}_{ts}.json"
+
+    users_rows = db.query(User).options(joinedload(User.role)).order_by(User.id.asc()).all()
+    categories_rows = db.query(Category).order_by(Category.id.asc()).all()
+    products_rows = db.query(Product).order_by(Product.id.asc()).all()
+    rfqs_rows = db.query(RFQ).order_by(RFQ.id.asc()).all()
+    quotes_rows = db.query(Quotation).order_by(Quotation.id.asc()).all()
+    orders_rows = db.query(CustomerOrder).order_by(CustomerOrder.id.asc()).all()
+    invoices_rows = db.query(CustomerInvoice).order_by(CustomerInvoice.id.asc()).all()
+    jobs_rows = db.query(ProductionJob).order_by(ProductionJob.id.asc()).all()
+    materials_rows = db.query(RawMaterial).options(joinedload(RawMaterial.stock)).order_by(RawMaterial.id.asc()).all()
+    suppliers_rows = db.query(Supplier).order_by(Supplier.id.asc()).all()
+    settings_rows = db.query(SystemSetting).order_by(SystemSetting.key.asc()).all()
 
     payload = {
-        "generated_at": ts,
+        "snapshot_version": "2.0",
+        "company": "Khodel Pattern Craft (Odhav G.I.D.C., Ahmedabad)",
+        "gstin": "24AAEFK7650C1ZM",
+        "generated_at_utc": now_utc.isoformat(),
+        "generated_by": current_user.email,
         "database_backend": ACTIVE_DB_BACKEND,
         "counts": {
-            "products": db.query(Product).count(),
-            "rfqs": db.query(RFQ).count(),
-            "quotations": db.query(Quotation).count(),
-            "orders": db.query(CustomerOrder).count(),
-            "jobs": db.query(ProductionJob).count(),
+            "users": len(users_rows),
+            "categories": len(categories_rows),
+            "products": len(products_rows),
+            "rfqs": len(rfqs_rows),
+            "quotations": len(quotes_rows),
+            "orders": len(orders_rows),
+            "invoices": len(invoices_rows),
+            "jobs": len(jobs_rows),
+            "raw_materials": len(materials_rows),
+            "suppliers": len(suppliers_rows),
         },
+        "system_settings": [
+            {"key": s.key, "value": s.value, "description": s.description}
+            for s in settings_rows
+        ],
+        "users": [
+            {
+                "id": u.id,
+                "full_name": u.full_name,
+                "email": u.email,
+                "phone": u.phone,
+                "role": u.role.name if u.role else "CUSTOMER",
+                "department": u.department,
+                "status": u.status,
+            }
+            for u in users_rows
+        ],
+        "products": [
+            {
+                "id": p.id,
+                "sku": p.sku,
+                "name": p.name,
+                "pattern_type": p.pattern_type,
+                "material": p.material,
+                "dimensions_mm": p.dimensions_mm,
+                "tolerance_grade": p.tolerance_grade,
+                "base_price_inr": float(p.base_price_inr),
+                "lead_time_days": p.lead_time_days,
+            }
+            for p in products_rows
+        ],
+        "rfqs": [
+            {
+                "id": r.id,
+                "rfq_number": r.rfq_number,
+                "title": r.title,
+                "pattern_type": r.pattern_type,
+                "material_preference": r.material_preference,
+                "dimensions_mm": f"{r.length_mm}x{r.width_mm}x{r.height_mm}",
+                "quantity": r.quantity,
+                "status": r.status,
+            }
+            for r in rfqs_rows
+        ],
+        "quotations": [
+            {
+                "id": q.id,
+                "quote_number": q.quote_number,
+                "subtotal_inr": float(q.subtotal_inr),
+                "cgst_inr": float(q.cgst_inr or 0),
+                "sgst_inr": float(q.sgst_inr or 0),
+                "igst_inr": float(q.igst_inr or 0),
+                "total_inr": float(q.total_inr),
+                "place_of_supply_code": q.place_of_supply_code,
+                "place_of_supply_state": q.place_of_supply_state,
+                "status": q.status,
+            }
+            for q in quotes_rows
+        ],
+        "orders": [
+            {
+                "id": o.id,
+                "order_number": o.order_number,
+                "status": o.status,
+                "payment_status": o.payment_status,
+                "total_amount_inr": float(o.total_amount_inr),
+                "expected_delivery_date": o.expected_delivery_date,
+            }
+            for o in orders_rows
+        ],
+        "invoices": [
+            {
+                "id": inv.id,
+                "invoice_number": inv.invoice_number,
+                "hsn_sac_code": inv.hsn_sac_code,
+                "subtotal_inr": float(inv.subtotal_inr),
+                "cgst_inr": float(inv.cgst_inr or 0),
+                "sgst_inr": float(inv.sgst_inr or 0),
+                "igst_inr": float(inv.igst_inr or 0),
+                "total_amount_inr": float(inv.total_amount_inr),
+                "status": inv.status,
+            }
+            for inv in invoices_rows
+        ],
+        "production_jobs": [
+            {
+                "id": j.id,
+                "job_code": j.job_code,
+                "order_id": j.order_id,
+                "title": j.title,
+                "current_stage": j.current_stage,
+                "progress_percent": j.progress_percent,
+                "status": j.status,
+            }
+            for j in jobs_rows
+        ],
+        "suppliers": [
+            {"id": s.id, "name": s.name, "gstin": s.gstin, "phone": s.phone, "email": s.email}
+            for s in suppliers_rows
+        ],
+        "raw_materials": [
+            {
+                "id": m.id,
+                "code": m.code,
+                "name": m.name,
+                "unit": m.unit,
+                "unit_cost_inr": float(m.unit_cost_inr),
+                "quantity_on_hand": float(m.stock.quantity_on_hand) if m.stock else 0.0,
+            }
+            for m in materials_rows
+        ],
     }
     raw = json.dumps(payload, indent=2)
 
@@ -495,7 +629,32 @@ def create_backup_snapshot(
     db.add(b_log)
     db.commit()
     db.refresh(b_log)
-    return {"id": b_log.id, "backup_name": backup_name, "size_bytes": b_log.size_bytes, "status": "COMPLETED"}
+    return {
+        "id": b_log.id,
+        "backup_name": backup_name,
+        "size_bytes": b_log.size_bytes,
+        "status": "COMPLETED",
+        "download_url": f"/api/admin/backups/{b_log.id}/download",
+        "snapshot_json": payload,
+    }
+
+
+@router.get("/backups/{backup_id}/download")
+def download_backup_snapshot(
+    backup_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    b_log = db.query(BackupLog).filter(BackupLog.id == backup_id).first()
+    if not b_log:
+        raise HTTPException(status_code=404, detail="Backup snapshot not found")
+    content = json.dumps(b_log.snapshot_json or {}, indent=2)
+    filename = b_log.backup_name if b_log.backup_name.endswith(".json") else f"{b_log.backup_name}.json"
+    return Response(
+        content=content,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.post("/ai-chat")

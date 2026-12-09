@@ -27,14 +27,16 @@ from app.schemas import (
     ProductionIssueCreate,
     ProductionIssueResolve,
 )
+from app.notifications_service import notify_ready_for_dispatch
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/orders", tags=["Orders & Production Tracking"])
 
 
 def _serialize_job(job: ProductionJob) -> dict:
+    rfq = job.order.quotation.rfq if (job.order and job.order.quotation) else None
     rfq_docs = []
-    if job.order and job.order.quotation and job.order.quotation.rfq:
+    if rfq:
         rfq_docs = [
             {
                 "id": d.id,
@@ -42,8 +44,10 @@ def _serialize_job(job: ProductionJob) -> dict:
                 "file_path": d.file_path,
                 "file_ext": d.file_ext,
             }
-            for d in job.order.quotation.rfq.documents
+            for d in rfq.documents
         ]
+    raw_notes = (rfq.notes or "") if rfq else ""
+    clean_notes = raw_notes.replace("[[TYPE:STANDARD]]", "").replace("[[TYPE:CUSTOM]]", "").strip()
     return {
         "id": job.id,
         "job_code": job.job_code,
@@ -64,6 +68,20 @@ def _serialize_job(job: ProductionJob) -> dict:
         "instructions": job.instructions,
         "status": job.status,
         "target_end_date": job.target_end_date,
+        "rfq_number": rfq.rfq_number if rfq else None,
+        "pattern_type": rfq.pattern_type if rfq else None,
+        "material_preference": rfq.material_preference if rfq else None,
+        "casting_alloy": rfq.casting_alloy if rfq else None,
+        "length_mm": float(rfq.length_mm) if rfq and rfq.length_mm is not None else None,
+        "width_mm": float(rfq.width_mm) if rfq and rfq.width_mm is not None else None,
+        "height_mm": float(rfq.height_mm) if rfq and rfq.height_mm is not None else None,
+        "shrinkage_allowance": rfq.shrinkage_allowance if rfq else None,
+        "draft_angle": rfq.draft_angle if rfq else None,
+        "core_box_required": bool(rfq.core_box_required) if rfq else False,
+        "core_boxes_count": rfq.core_boxes_count if rfq else 0,
+        "quantity": rfq.quantity if rfq else 1,
+        "tolerance_spec": rfq.tolerance_spec if rfq else "ISO 2768-f (±0.05 mm)",
+        "rfq_notes": clean_notes or None,
         "rfq_documents": rfq_docs,
         "updates": [
             {
@@ -100,6 +118,7 @@ def _serialize_order(o: CustomerOrder) -> dict:
         "order_number": o.order_number,
         "customer_id": o.customer_id,
         "customer_name": o.customer.full_name if o.customer else "",
+        "customer_phone": o.customer.phone if o.customer else None,
         "customer_company": (
             o.customer.business_profile.company_name
             if o.customer and o.customer.business_profile
@@ -156,7 +175,7 @@ def get_production_stages():
 
 @router.get("")
 def list_orders(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles("ADMIN", "CUSTOMER")),
     db: Session = Depends(get_db_session),
 ):
     query = db.query(CustomerOrder).options(
@@ -398,6 +417,14 @@ async def update_job_progress(
         },
         target_roles=["ADMIN", "CUSTOMER", "EMPLOYEE"],
     )
+    if stage in ("READY_FOR_DISPATCH", "ORDER_COMPLETED") and job.order and job.order.customer:
+        notify_ready_for_dispatch(
+            order_number=job.order.order_number,
+            job_code=job.job_code,
+            title=job.title,
+            customer_email=job.order.customer.email,
+            customer_name=job.order.customer.full_name,
+        )
 
     return {
         "job_id": job.id,
@@ -531,6 +558,16 @@ async def create_delivery(
         {"order_id": order.id, "stage": "SHIPPED_IN_TRANSIT", "progress_percent": 85},
         target_roles=["ADMIN", "CUSTOMER", "EMPLOYEE"],
     )
+    if order.customer:
+        notify_ready_for_dispatch(
+            order_number=order.order_number,
+            job_code=job.job_code if job else order.order_number,
+            title=job.title if job else order.order_number,
+            customer_email=order.customer.email,
+            customer_name=order.customer.full_name,
+            transporter=payload.transporter_name,
+            lr_number=payload.lr_number,
+        )
     return {"id": delivery.id, "status": delivery.status}
 
 

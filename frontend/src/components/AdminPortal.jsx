@@ -14,12 +14,57 @@ import CADPreviewModal from './CADPreviewModal';
 import PasswordInput from './PasswordInput';
 import ChangePasswordCard from './ChangePasswordCard';
 import AdminMediaHub from './AdminMediaHub';
+import JobCardModal from './JobCardModal';
 import Sidebar from './Sidebar';
+
+const SETTING_DISPLAY_LABELS = {
+  gst_rate_percent: 'Standard GST Slab (HSN 8480)',
+  catalogue_price_mode: 'Public Catalogue Pricing Display',
+  odhav_shift_hours: 'Odhav G.I.D.C. Workshop Operating Hours',
+};
+
+function formatSettingDisplay(setting) {
+  if (setting.key === 'gst_rate_percent') {
+    return `${setting.value}% (Intra-State Gujarat 9%+9% CGST/SGST | Inter-State 18% IGST)`;
+  }
+  if (setting.key === 'catalogue_price_mode') {
+    return setting.value === 'INDICATIVE_REF'
+      ? 'Show Indicative Starting Reference Prices'
+      : 'Custom B2B Quotation Only (Hide Reference Prices)';
+  }
+  return setting.value;
+}
+
+function buildWhatsAppHref(phoneRaw, messageText) {
+  const digits = String(phoneRaw || '919979231737').replace(/\D/g, '');
+  const normalized = digits.length === 10 ? `91${digits}` : digits || '919979231737';
+  return `https://wa.me/${normalized}?text=${encodeURIComponent(messageText)}`;
+}
+
+function inferMaterialProfile(materialName) {
+  const m = String(materialName || '').toLowerCase();
+  if (m.includes('alum')) {
+    return { mode: 'METAL', unit: 'Kg', density: 2.7, defaultRate: 620, defaultShrink: 1.3 };
+  }
+  if (m.includes('cast iron') || m.includes('sg iron') || m.includes('steel')) {
+    return { mode: 'METAL', unit: 'Kg', density: 7.2, defaultRate: 340, defaultShrink: 1.0 };
+  }
+  if (m.includes('pine')) {
+    return { mode: 'WOOD', unit: 'CFT', density: 0.55, defaultRate: 1650, defaultShrink: 1.0 };
+  }
+  return { mode: 'WOOD', unit: 'CFT', density: 0.65, defaultRate: 4200, defaultShrink: 1.0 };
+}
+
+function parseShrinkPct(val) {
+  const m = String(val || '1.0').match(/([0-9]+(?:\.[0-9]+)?)/);
+  return m ? parseFloat(m[1]) : 1.0;
+}
 
 export default function AdminPortal({
   user,
   refreshTrigger,
   requestedTab,
+  onTabChange,
   sidebarCollapsed = false,
   mobileSidebarOpen = false,
   onCloseMobileSidebar,
@@ -27,6 +72,27 @@ export default function AdminPortal({
   onLogout,
 }) {
   const [tab, setTab] = useState(requestedTab?.tab || 'dashboard');
+  const [jobCardModalJob, setJobCardModalJob] = useState(null);
+  const [calcOpen, setCalcOpen] = useState(true);
+  const [calcParams, setCalcParams] = useState({
+    length_mm: 500,
+    width_mm: 360,
+    height_mm: 240,
+    qty: 1,
+    material: 'Seasoned Burma Teak',
+    allowancePct: 20,
+    shrinkagePct: 1.0,
+    materialRate: 4200,
+    machiningHours: 14,
+    hourlyRate: 1100,
+    coreBoxCost: 6500,
+    coatingQcCost: 3500,
+  });
+
+  const handleSelectTab = (nextTab) => {
+    setTab(nextTab);
+    onTabChange?.(nextTab);
+  };
   const [kpis, setKpis] = useState(null);
   const [rfqs, setRfqs] = useState([]);
   const [quotes, setQuotes] = useState([]);
@@ -235,6 +301,23 @@ export default function AdminPortal({
     setReviseQuote(null);
     setQuoteModalRfq(rfq);
     setQuoteLeadDays(14);
+    const prof = inferMaterialProfile(rfq.material_preference);
+    const shrinkPct = parseShrinkPct(rfq.shrinkage_allowance) || prof.defaultShrink;
+    setCalcOpen(true);
+    setCalcParams({
+      length_mm: Number(rfq.length_mm || 450),
+      width_mm: Number(rfq.width_mm || 320),
+      height_mm: Number(rfq.height_mm || 220),
+      qty: Number(rfq.quantity || 1),
+      material: rfq.material_preference || 'Seasoned Burma Teak',
+      allowancePct: prof.mode === 'WOOD' ? 20 : 12,
+      shrinkagePct: shrinkPct,
+      materialRate: prof.defaultRate,
+      machiningHours: 14,
+      hourlyRate: 1100,
+      coreBoxCost: rfq.core_box_required ? 6500 : 0,
+      coatingQcCost: 3500,
+    });
     const custUser = usersList.find((u) => u.id === rfq.customer_id);
     const bp = custUser?.business_profile;
     const pos = resolvePlaceOfSupplyClient(
@@ -261,6 +344,23 @@ export default function AdminPortal({
     setReviseQuote(quote);
     setQuoteLeadDays(quote.lead_time_days);
     setQuoteRemarks(quote.remarks || 'Revised pricing aligned with customer negotiation target.');
+    const linkedRfq = rfqs.find((r) => r.id === quote.rfq_id);
+    const prof = inferMaterialProfile(linkedRfq?.material_preference);
+    setCalcOpen(false);
+    setCalcParams({
+      length_mm: Number(linkedRfq?.length_mm || 450),
+      width_mm: Number(linkedRfq?.width_mm || 320),
+      height_mm: Number(linkedRfq?.height_mm || 220),
+      qty: Number(linkedRfq?.quantity || 1),
+      material: linkedRfq?.material_preference || 'Seasoned Burma Teak',
+      allowancePct: prof.mode === 'WOOD' ? 20 : 12,
+      shrinkagePct: parseShrinkPct(linkedRfq?.shrinkage_allowance) || prof.defaultShrink,
+      materialRate: prof.defaultRate,
+      machiningHours: 14,
+      hourlyRate: 1100,
+      coreBoxCost: linkedRfq?.core_box_required ? 6500 : 0,
+      coatingQcCost: 3500,
+    });
     const pos = resolvePlaceOfSupplyClient(
       quote.buyer_gstin || quote.customer_gstin,
       quote.place_of_supply_code || '24',
@@ -801,9 +901,41 @@ export default function AdminPortal({
   };
 
   const handleTriggerBackup = async () => {
-    const res = await apiFetch('/api/admin/backup', { method: 'POST' });
-    setFeedback(`System Backup Snapshot ${res.backup_name} (${res.size_bytes} bytes) completed.`);
-    await loadAll();
+    try {
+      const res = await apiFetch('/api/admin/backup', { method: 'POST' });
+      const blob = new Blob([JSON.stringify(res.snapshot_json || res, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.backup_name || `kpc-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setFeedback(`System Backup Snapshot ${res.backup_name} (${res.size_bytes} bytes) downloaded & logged.`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Backup Error: ${err.message}`);
+    }
+  };
+
+  const handleDownloadBackup = async (backup) => {
+    try {
+      const { token } = getTabAuth();
+      const res = await fetch(`/api/admin/backups/${backup.id}/download`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error('Snapshot download failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = backup.backup_name || `kpc-backup-${backup.id}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setFeedback(`Backup Download Error: ${err.message}`);
+    }
   };
 
   const handleCreateEmployee = async (e) => {
@@ -889,7 +1021,7 @@ export default function AdminPortal({
       heading: 'PLANT & PEOPLE',
       items: [
         { key: 'users', label: 'Team & User Accounts', icon: 'bi-people', badge: usersList.length },
-        { key: 'inventory', label: 'Raw Materials & Suppliers', icon: 'bi-boxes', badge: materials.length },
+        { key: 'inventory', label: 'Materials & Suppliers', icon: 'bi-boxes', badge: materials.length },
         { key: 'billing', label: 'GST Invoices & Support', icon: 'bi-receipt', badge: invoices.length },
         { key: 'audit', label: 'Audit & Settings', icon: 'bi-shield-check' },
       ],
@@ -903,7 +1035,7 @@ export default function AdminPortal({
         role="ADMIN"
         user={user}
         activeKey={tab}
-        onSelect={setTab}
+        onSelect={handleSelectTab}
         groups={adminSidebarGroups}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileSidebarOpen}
@@ -987,7 +1119,7 @@ export default function AdminPortal({
                   </span>
                 ))}
               </div>
-              <button className="btn btn-sm btn-kpc-amber" onClick={() => setTab('inventory')}>
+              <button className="btn btn-sm btn-kpc-amber" onClick={() => handleSelectTab('inventory')}>
                 Open Smart Procurement
               </button>
             </div>
@@ -1135,6 +1267,17 @@ export default function AdminPortal({
                                 <i className="bi bi-pencil-square me-1"></i>Revise &amp; Resend
                               </button>
                             )}
+                            <a
+                              href={buildWhatsAppHref(
+                                q.customer_phone,
+                                `Hello ${q.customer_company || 'Sir/Madam'}, Khodel Pattern Craft has issued Official GST Quotation ${q.quote_number} for ${q.rfq_title || q.rfq_number} (Grand Total: INR ${Number(q.total_inr || 0).toLocaleString('en-IN')}). Sign in on our portal to review & confirm.`
+                              )}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="btn btn-sm btn-success py-0"
+                            >
+                              <i className="bi bi-whatsapp me-1"></i>WhatsApp
+                            </a>
                           </div>
                         </td>
                       </tr>
@@ -1177,6 +1320,17 @@ export default function AdminPortal({
                       >
                         <i className="bi bi-truck me-1"></i>Dispatch Delivery
                       </button>
+                      <a
+                        href={buildWhatsAppHref(
+                          ord.customer_phone,
+                          `Hello ${ord.customer_company || 'Sir/Madam'}, update on Khodel Pattern Craft Order ${ord.order_number} (Status: ${ord.status}). Track live progress & download your GST Invoice on our portal.`
+                        )}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-sm btn-success"
+                      >
+                        <i className="bi bi-whatsapp me-1"></i>WhatsApp Alert
+                      </a>
                       <button
                         className="btn btn-sm btn-outline-danger"
                         onClick={() => handleAdminCancelOrder(ord.id)}
@@ -1190,6 +1344,15 @@ export default function AdminPortal({
 
               {ord.jobs.map((job) => (
                 <div key={job.id} className="mb-2">
+                  <div className="d-flex justify-content-end mb-1">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-kpc-slate py-0"
+                      onClick={() => setJobCardModalJob(job)}
+                    >
+                      <i className="bi bi-printer me-1"></i>Print Shop-Floor Job Card ({job.job_code})
+                    </button>
+                  </div>
                   <ProductionTracker job={job} />
                   {job.issues && job.issues.length > 0 && (
                     <div className="mt-2 p-2 border rounded bg-light small">
@@ -1231,7 +1394,7 @@ export default function AdminPortal({
                 Manage Company Logo, Hero Banner, Product Photos, Infrastructure Bays &amp; Portfolio Gallery in one place.
               </small>
             </div>
-            <button type="button" className="btn btn-sm btn-kpc-cobalt" onClick={() => setTab('media')}>
+            <button type="button" className="btn btn-sm btn-kpc-cobalt" onClick={() => handleSelectTab('media')}>
               <i className="bi bi-collection me-1"></i>Open Media &amp; Image Hub
             </button>
           </div>
@@ -1244,7 +1407,7 @@ export default function AdminPortal({
                   <i className="bi bi-plus-square text-kpc-cobalt me-2"></i>Add Pattern Product
                 </h6>
                 <div className="mb-2">
-                  <label className="form-label small fw-semibold">Category</label>
+                  <label className="form-label small fw-semibold mb-1">Category *</label>
                   <select
                     className="form-select form-select-sm"
                     value={newProd.category_id}
@@ -1257,20 +1420,22 @@ export default function AdminPortal({
                 </div>
                 <div className="row g-2 mb-2">
                   <div className="col-5">
+                    <label className="form-label small fw-semibold mb-1">SKU Code *</label>
                     <input
                       type="text"
                       className="form-control form-control-sm font-mono"
-                      placeholder="SKU (KPC-AL-707)"
+                      placeholder="e.g. KPC-AL-707"
                       value={newProd.sku}
                       onChange={(e) => setNewProd({ ...newProd, sku: e.target.value })}
                       required
                     />
                   </div>
                   <div className="col-7">
+                    <label className="form-label small fw-semibold mb-1">Pattern Title *</label>
                     <input
                       type="text"
                       className="form-control form-control-sm"
-                      placeholder="Pattern Name"
+                      placeholder="e.g. Pump Casing Pattern"
                       value={newProd.name}
                       onChange={(e) => setNewProd({ ...newProd, name: e.target.value })}
                       required
@@ -1279,20 +1444,22 @@ export default function AdminPortal({
                 </div>
                 <div className="row g-2 mb-2">
                   <div className="col-6">
+                    <label className="form-label small fw-semibold mb-1">Pattern Type *</label>
                     <input
                       type="text"
                       className="form-control form-control-sm"
-                      placeholder="Pattern Type"
+                      placeholder="Split / Match Plate"
                       value={newProd.pattern_type}
                       onChange={(e) => setNewProd({ ...newProd, pattern_type: e.target.value })}
                       required
                     />
                   </div>
                   <div className="col-6">
+                    <label className="form-label small fw-semibold mb-1">Primary Material *</label>
                     <input
                       type="text"
                       className="form-control form-control-sm"
-                      placeholder="Material"
+                      placeholder="Burma Teak / Al 6061"
                       value={newProd.material}
                       onChange={(e) => setNewProd({ ...newProd, material: e.target.value })}
                       required
@@ -1301,20 +1468,22 @@ export default function AdminPortal({
                 </div>
                 <div className="row g-2 mb-2">
                   <div className="col-6">
+                    <label className="form-label small fw-semibold mb-1">Indicative Price (₹) *</label>
                     <input
                       type="number"
                       className="form-control form-control-sm font-mono"
-                      placeholder="Base Price (INR)"
+                      placeholder="45000"
                       value={newProd.base_price_inr}
                       onChange={(e) => setNewProd({ ...newProd, base_price_inr: e.target.value })}
                       required
                     />
                   </div>
                   <div className="col-6">
+                    <label className="form-label small fw-semibold mb-1">Lead Time (Days) *</label>
                     <input
                       type="number"
                       className="form-control form-control-sm font-mono"
-                      placeholder="Lead Days"
+                      placeholder="15"
                       value={newProd.lead_time_days}
                       onChange={(e) => setNewProd({ ...newProd, lead_time_days: e.target.value })}
                       required
@@ -1322,10 +1491,11 @@ export default function AdminPortal({
                   </div>
                 </div>
                 <div className="mb-2">
+                  <label className="form-label small fw-semibold mb-1">Technical Specifications *</label>
                   <textarea
                     rows="2"
                     className="form-control form-control-sm"
-                    placeholder="Technical description..."
+                    placeholder="Tolerance grade, surface coating, core print details..."
                     value={newProd.description}
                     onChange={(e) => setNewProd({ ...newProd, description: e.target.value })}
                     required
@@ -2082,22 +2252,41 @@ export default function AdminPortal({
                   Create Backup
                 </button>
               </div>
-              <div className="small mb-3">
-                Odhav G.I.D.C. Unit Status: <span className="badge bg-success font-mono">OPERATIONAL</span>
+              <div className="small mb-2 d-flex justify-content-between align-items-center">
+                <span>Odhav G.I.D.C. Unit Status:</span>
+                <span className="badge bg-success font-mono">OPERATIONAL</span>
+              </div>
+              <div className="small border-bottom py-1 d-flex justify-content-between gap-2">
+                <strong>Plant GSTIN:</strong>
+                <span className="font-mono">{companyInfo?.gstin || '24AAEFK7650C1ZM'} (Gujarat - 24)</span>
               </div>
               {sysInfo.settings
                 .filter((s) => !s.key.toLowerCase().includes('ai'))
                 .map((s) => (
                   <div key={s.key} className="small border-bottom py-1">
-                    <strong>{s.key}:</strong> <span className="font-mono">{s.value}</span>
+                    <strong>{SETTING_DISPLAY_LABELS[s.key] || s.key}:</strong>{' '}
+                    <span className="text-muted">{formatSettingDisplay(s)}</span>
                   </div>
                 ))}
-              <h6 className="fw-bold text-kpc-slate mt-3 small">Recent Snapshots</h6>
-              {sysInfo.backups.map((b) => (
-                <div key={b.id} className="small text-muted border-bottom py-1 font-mono">
-                  {b.backup_name} ({b.size_bytes} B)
-                </div>
-              ))}
+              <h6 className="fw-bold text-kpc-slate mt-3 small">Recent ERP JSON Snapshots</h6>
+              {sysInfo.backups.length === 0 ? (
+                <div className="small text-muted">No snapshots generated yet. Click Create Backup above.</div>
+              ) : (
+                sysInfo.backups.map((b) => (
+                  <div key={b.id} className="d-flex justify-content-between align-items-center small border-bottom py-1 gap-2">
+                    <span className="text-muted font-mono text-truncate">
+                      {b.backup_name} ({b.size_bytes} B)
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2"
+                      onClick={() => handleDownloadBackup(b)}
+                    >
+                      <i className="bi bi-download me-1"></i>JSON
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -2191,7 +2380,6 @@ export default function AdminPortal({
                 </button>
               </form>
             </div>
-            <ChangePasswordCard compact />
           </div>
           <div className="col-lg-8">
             <div className="kpc-card p-3">
@@ -2354,7 +2542,7 @@ export default function AdminPortal({
                   }}
                 ></button>
               </div>
-              <div className="modal-body">
+              <div className="modal-body" style={{ maxHeight: '78vh', overflowY: 'auto' }}>
                 {reviseQuote?.customer_feedback && (
                   <div className="alert alert-warning py-2 small">
                     <strong>Customer Negotiation Request:</strong> {reviseQuote.customer_feedback}{' '}
@@ -2363,6 +2551,210 @@ export default function AdminPortal({
                     )}
                   </div>
                 )}
+
+                {/* Collapsible Foundry Engineering Material & Machining Cost Helper */}
+                <div className="border rounded mb-3 bg-light">
+                  <button
+                    type="button"
+                    className="btn btn-sm w-100 d-flex justify-content-between align-items-center fw-bold text-kpc-slate px-3 py-2"
+                    onClick={() => setCalcOpen((o) => !o)}
+                  >
+                    <span>
+                      <i className="bi bi-calculator me-2 text-kpc-cobalt"></i>
+                      Foundry Material &amp; Machining Cost Helper (CFT / Billet Weight / Shrinkage)
+                    </span>
+                    <i className={`bi ${calcOpen ? 'bi-chevron-up' : 'bi-chevron-down'}`}></i>
+                  </button>
+                  {calcOpen && (() => {
+                    const prof = inferMaterialProfile(calcParams.material);
+                    const L = Math.max(0, Number(calcParams.length_mm || 0));
+                    const W = Math.max(0, Number(calcParams.width_mm || 0));
+                    const H = Math.max(0, Number(calcParams.height_mm || 0));
+                    const qtyN = Math.max(1, Number(calcParams.qty || 1));
+                    const allowFactor = 1 + Math.max(0, Number(calcParams.allowancePct || 0)) / 100;
+                    const shrinkFactor = 1 + Math.max(0, Number(calcParams.shrinkagePct || 0)) / 100;
+                    const volCm3 = (L * W * H) / 1000;
+                    const rawCft = (L * W * H) / 28316846.6;
+                    const billedCft = rawCft * allowFactor;
+                    const rawWeightKg = (volCm3 * prof.density) / 1000;
+                    const billedWeightKg = rawWeightKg * allowFactor;
+                    const matUnitCost =
+                      prof.mode === 'WOOD'
+                        ? Math.round(billedCft * Number(calcParams.materialRate || 0))
+                        : Math.round(billedWeightKg * Number(calcParams.materialRate || 0));
+                    const machiningCost = Math.round(
+                      Number(calcParams.machiningHours || 0) * Number(calcParams.hourlyRate || 0)
+                    );
+                    const coreCost = Math.round(Number(calcParams.coreBoxCost || 0));
+                    const coatCost = Math.round(Number(calcParams.coatingQcCost || 0));
+                    const adjDimsStr = `${(L * shrinkFactor).toFixed(1)} x ${(W * shrinkFactor).toFixed(1)} x ${(H * shrinkFactor).toFixed(1)} mm`;
+
+                    const applyBreakdownToQuote = () => {
+                      const nextItems = [
+                        {
+                          description: `Pattern Fabrication (${calcParams.material}, ${adjDimsStr} incl. +${calcParams.shrinkagePct}% shrinkage)`,
+                          hsn_code: '8480',
+                          quantity: qtyN,
+                          unit: 'Set',
+                          unit_price_inr: Math.max(0, matUnitCost + machiningCost),
+                        },
+                      ];
+                      if (coreCost > 0) {
+                        nextItems.push({
+                          description: 'Core Box Tooling, Venting & Dowel Assembly',
+                          hsn_code: '8480',
+                          quantity: qtyN,
+                          unit: 'Set',
+                          unit_price_inr: coreCost,
+                        });
+                      }
+                      if (coatCost > 0) {
+                        nextItems.push({
+                          description: 'Pattern Enamel Coating & CMM Dimensional Inspection',
+                          hsn_code: '8480',
+                          quantity: 1,
+                          unit: 'Lot',
+                          unit_price_inr: coatCost,
+                        });
+                      }
+                      setQuoteItems(nextItems);
+                    };
+
+                    return (
+                      <div className="p-3 border-top bg-white">
+                        <div className="row g-2 mb-2">
+                          <div className="col-md-3 col-6">
+                            <label className="form-label small mb-0">Material Grade</label>
+                            <select
+                              className="form-select form-select-sm"
+                              value={calcParams.material}
+                              onChange={(e) => {
+                                const np = inferMaterialProfile(e.target.value);
+                                setCalcParams({
+                                  ...calcParams,
+                                  material: e.target.value,
+                                  materialRate: np.defaultRate,
+                                  shrinkagePct: np.defaultShrink,
+                                  allowancePct: np.mode === 'WOOD' ? 20 : 12,
+                                });
+                              }}
+                            >
+                              <option value="Seasoned Burma Teak">Seasoned Burma Teak (CFT)</option>
+                              <option value="Pine Wood">Pine Wood (CFT)</option>
+                              <option value="Aluminium 6061">Aluminium 6061 (2.70 g/cm³)</option>
+                              <option value="Cast Iron">Cast Iron / SG Iron (7.20 g/cm³)</option>
+                            </select>
+                          </div>
+                          <div className="col-md-3 col-6">
+                            <label className="form-label small mb-0">L x W x H (mm)</label>
+                            <div className="input-group input-group-sm">
+                              <input
+                                type="number"
+                                className="form-control font-mono"
+                                value={calcParams.length_mm}
+                                onChange={(e) => setCalcParams({ ...calcParams, length_mm: e.target.value })}
+                              />
+                              <input
+                                type="number"
+                                className="form-control font-mono"
+                                value={calcParams.width_mm}
+                                onChange={(e) => setCalcParams({ ...calcParams, width_mm: e.target.value })}
+                              />
+                              <input
+                                type="number"
+                                className="form-control font-mono"
+                                value={calcParams.height_mm}
+                                onChange={(e) => setCalcParams({ ...calcParams, height_mm: e.target.value })}
+                              />
+                            </div>
+                          </div>
+                          <div className="col-md-2 col-4">
+                            <label className="form-label small mb-0">Shrinkage %</label>
+                            <input
+                              type="number"
+                              step="0.1"
+                              className="form-control form-control-sm font-mono"
+                              value={calcParams.shrinkagePct}
+                              onChange={(e) => setCalcParams({ ...calcParams, shrinkagePct: e.target.value })}
+                            />
+                          </div>
+                          <div className="col-md-2 col-4">
+                            <label className="form-label small mb-0">Allowance %</label>
+                            <input
+                              type="number"
+                              className="form-control form-control-sm font-mono"
+                              value={calcParams.allowancePct}
+                              onChange={(e) => setCalcParams({ ...calcParams, allowancePct: e.target.value })}
+                            />
+                          </div>
+                          <div className="col-md-2 col-4">
+                            <label className="form-label small mb-0">Rate (₹/{prof.unit})</label>
+                            <input
+                              type="number"
+                              className="form-control form-control-sm font-mono"
+                              value={calcParams.materialRate}
+                              onChange={(e) => setCalcParams({ ...calcParams, materialRate: e.target.value })}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="row g-2 mb-2">
+                          <div className="col-md-3 col-6">
+                            <label className="form-label small mb-0">CNC / Patternmaker Hrs</label>
+                            <input
+                              type="number"
+                              className="form-control form-control-sm font-mono"
+                              value={calcParams.machiningHours}
+                              onChange={(e) => setCalcParams({ ...calcParams, machiningHours: e.target.value })}
+                            />
+                          </div>
+                          <div className="col-md-3 col-6">
+                            <label className="form-label small mb-0">Hourly Rate (₹/Hr)</label>
+                            <input
+                              type="number"
+                              className="form-control form-control-sm font-mono"
+                              value={calcParams.hourlyRate}
+                              onChange={(e) => setCalcParams({ ...calcParams, hourlyRate: e.target.value })}
+                            />
+                          </div>
+                          <div className="col-md-3 col-6">
+                            <label className="form-label small mb-0">Core Box Tooling (₹)</label>
+                            <input
+                              type="number"
+                              className="form-control form-control-sm font-mono"
+                              value={calcParams.coreBoxCost}
+                              onChange={(e) => setCalcParams({ ...calcParams, coreBoxCost: e.target.value })}
+                            />
+                          </div>
+                          <div className="col-md-3 col-6">
+                            <label className="form-label small mb-0">Coating &amp; CMM QC (₹)</label>
+                            <input
+                              type="number"
+                              className="form-control form-control-sm font-mono"
+                              value={calcParams.coatingQcCost}
+                              onChange={(e) => setCalcParams({ ...calcParams, coatingQcCost: e.target.value })}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="p-2 rounded bg-light border d-flex flex-wrap justify-content-between align-items-center gap-2 small font-mono">
+                          <div>
+                            Vol: <strong>{billedCft.toFixed(3)} CFT</strong> (incl. +{calcParams.allowancePct}%) |{' '}
+                            Billet Wt: <strong>{billedWeightKg.toFixed(1)} Kg</strong> |{' '}
+                            Master Dims (+{calcParams.shrinkagePct}%): <strong>{adjDimsStr}</strong>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-kpc-amber fw-semibold"
+                            onClick={applyBreakdownToQuote}
+                          >
+                            Apply Breakdown to Quotation Items ({formatINR(matUnitCost + machiningCost + coreCost + coatCost)})
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
                 {quoteItems.map((it, idx) => (
                   <div key={idx} className="row g-2 mb-2">
                     <div className="col-md-6">
@@ -2849,6 +3241,13 @@ export default function AdminPortal({
           doc={previewDoc.doc}
           rfqTitle={previewDoc.title}
           onClose={() => setPreviewDoc(null)}
+        />
+      )}
+
+      {jobCardModalJob && (
+        <JobCardModal
+          job={jobCardModalJob}
+          onClose={() => setJobCardModalJob(null)}
         />
       )}
       </div>

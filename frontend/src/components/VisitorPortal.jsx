@@ -143,19 +143,19 @@ export default function VisitorPortal({
             id: 'cap-vmc',
             title: '5-Axis CNC & VMC Bay',
             subtitle_or_spec: '±0.05 mm billet aluminium & cast-iron machining up to 1500 mm.',
-            image_url: infraItems[0]?.image_url || '/images/infra-vmc.jpg',
+            image_url: infraItems[0]?.image_url || '/images/infra-vmc-bay.jpg',
           },
           {
             id: 'cap-teak',
-            title: 'Seasoned Burma Teak Pattern Shop',
+            title: 'Seasoned Burma Teak & Pine Pattern Shop',
             subtitle_or_spec: 'Precision wooden split patterns, core prints & large pump volutes.',
-            image_url: infraItems[1]?.image_url || '/images/wooden-teak-pattern.jpg',
+            image_url: infraItems[1]?.image_url || '/images/portfolio-pump-impeller.jpg',
           },
           {
             id: 'cap-cmm',
             title: 'CMM Inspection & Pattern Coating',
             subtitle_or_spec: 'ISO 2768-f dimensional verification, dowel alignment & epoxy finish.',
-            image_url: infraItems[2]?.image_url || '/images/infra-cmm.jpg',
+            image_url: infraItems[2]?.image_url || '/images/infra-cmm-bay.jpg',
           },
         ];
 
@@ -315,35 +315,35 @@ export default function VisitorPortal({
             <div className="d-flex flex-column gap-1 small">
               <button
                 type="button"
-                className="btn btn-link btn-sm text-start text-white-75 p-0 text-decoration-none"
+                className="btn btn-link btn-sm text-start p-0 kpc-footer-link"
                 onClick={() => onNavigateView?.('home')}
               >
                 Home
               </button>
               <button
                 type="button"
-                className="btn btn-link btn-sm text-start text-white-75 p-0 text-decoration-none"
+                className="btn btn-link btn-sm text-start p-0 kpc-footer-link"
                 onClick={() => onNavigateView?.('all_products')}
               >
                 Pattern Catalogue
               </button>
               <button
                 type="button"
-                className="btn btn-link btn-sm text-start text-white-75 p-0 text-decoration-none"
+                className="btn btn-link btn-sm text-start p-0 kpc-footer-link"
                 onClick={() => (user ? onRequestCustomRFQ?.() : onOpenAuth?.())}
               >
                 Upload Custom CAD Drawing
               </button>
               <button
                 type="button"
-                className="btn btn-link btn-sm text-start text-white-75 p-0 text-decoration-none"
+                className="btn btn-link btn-sm text-start p-0 kpc-footer-link"
                 onClick={() => onNavigateView?.('portfolio')}
               >
                 Work Gallery
               </button>
               <button
                 type="button"
-                className="btn btn-link btn-sm text-start text-white-75 p-0 text-decoration-none"
+                className="btn btn-link btn-sm text-start p-0 kpc-footer-link"
                 onClick={() => onNavigateView?.('contact')}
               >
                 Odhav G.I.D.C. Plant &amp; Contact

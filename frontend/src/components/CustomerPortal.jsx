@@ -22,6 +22,7 @@ export default function CustomerPortal({
   prefilledProduct,
   onClearPrefill,
   requestedTab,
+  onTabChange,
   sidebarCollapsed = false,
   mobileSidebarOpen = false,
   onCloseMobileSidebar,
@@ -29,6 +30,11 @@ export default function CustomerPortal({
   onLogout,
 }) {
   const [tab, setTab] = useState(prefilledProduct ? 'rfq' : requestedTab?.tab || 'overview');
+
+  const handleSelectTab = (nextTab) => {
+    setTab(nextTab);
+    onTabChange?.(nextTab);
+  };
   const [rfqs, setRfqs] = useState([]);
   const [quotes, setQuotes] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -344,7 +350,7 @@ export default function CustomerPortal({
         role="CUSTOMER"
         user={user}
         activeKey={tab}
-        onSelect={setTab}
+        onSelect={handleSelectTab}
         groups={customerSidebarGroups}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileSidebarOpen}

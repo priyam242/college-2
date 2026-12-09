@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch, setTabAuth } from '../services/api';
 import { KPC_BRAND } from '../constants';
+import KPCLogo from './KPCLogo';
 import PasswordInput from './PasswordInput';
 
 export default function AuthModal({ show, onClose, onLoginSuccess, initialRole = 'CUSTOMER', authNotice = '' }) {
@@ -87,11 +88,11 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
         <div className="modal-content border-0 shadow-lg overflow-hidden">
           <div className="modal-header bg-kpc-slate text-white">
             <div className="d-flex align-items-center gap-2">
-              <span className="kpc-logo-badge">{KPC_BRAND.initials}</span>
+              <KPCLogo size={36} />
               <div>
                 <h5 className="modal-title mb-0">{KPC_BRAND.name} — Sign In</h5>
                 <small className="text-white-50">
-                  Industrial E-Commerce Checkout, Custom CAD RFQs &amp; Workshop Portal
+                  Foundry Pattern Ordering, Custom CAD RFQs &amp; Workshop ERP
                 </small>
               </div>
             </div>

@@ -63,7 +63,7 @@ export default function Sidebar({
             <div>
               <div className="fw-bold text-white small">Khodel Pattern Craft</div>
               <div className="font-mono text-white-50" style={{ fontSize: '0.68rem' }}>
-                ODHAV G.I.D.C. · EST. 1995
+                G.I.D.C. ODHAV &bull; AHMEDABAD
               </div>
             </div>
             <button
@@ -87,7 +87,7 @@ export default function Sidebar({
               }}
             >
               <i className="bi bi-house-door kpc-sidebar-icon"></i>
-              <span className="kpc-sidebar-label">Home</span>
+              <span className="kpc-sidebar-label flex-grow-1 text-start">Home</span>
             </button>
 
             <button
@@ -99,7 +99,7 @@ export default function Sidebar({
               }}
             >
               <i className="bi bi-gear-wide-connected kpc-sidebar-icon"></i>
-              <span className="kpc-sidebar-label">All Pattern Solutions</span>
+              <span className="kpc-sidebar-label flex-grow-1 text-start">All Pattern Solutions</span>
             </button>
 
             <div className="ps-3 d-flex flex-column gap-1 mb-2">
@@ -128,7 +128,7 @@ export default function Sidebar({
               }}
             >
               <i className="bi bi-file-earmark-ruled kpc-sidebar-icon"></i>
-              <span className="kpc-sidebar-label">Upload Custom CAD Drawing</span>
+              <span className="kpc-sidebar-label flex-grow-1 text-start">Upload Custom CAD Drawing</span>
             </button>
 
             <button
@@ -137,7 +137,7 @@ export default function Sidebar({
               onClick={() => jumpTo('infrastructure')}
             >
               <i className="bi bi-building-gear kpc-sidebar-icon"></i>
-              <span className="kpc-sidebar-label">CNC &amp; Wood Shop Infrastructure</span>
+              <span className="kpc-sidebar-label flex-grow-1 text-start">CNC &amp; Wood Shop Infrastructure</span>
             </button>
 
             <button
@@ -146,7 +146,7 @@ export default function Sidebar({
               onClick={() => jumpTo('portfolio')}
             >
               <i className="bi bi-images kpc-sidebar-icon"></i>
-              <span className="kpc-sidebar-label">Completed Tooling Gallery</span>
+              <span className="kpc-sidebar-label flex-grow-1 text-start">Completed Tooling Gallery</span>
             </button>
 
             <button
@@ -155,7 +155,7 @@ export default function Sidebar({
               onClick={() => jumpTo('contact')}
             >
               <i className="bi bi-geo-alt kpc-sidebar-icon"></i>
-              <span className="kpc-sidebar-label">Odhav GIDC Plant &amp; Contact</span>
+              <span className="kpc-sidebar-label flex-grow-1 text-start">Odhav GIDC Plant &amp; Contact</span>
             </button>
           </div>
 
@@ -246,9 +246,9 @@ export default function Sidebar({
 
         <nav className="kpc-sidebar-body">
           {groups.map((grp) => (
-            <div key={grp.heading} className="mb-3">
+            <div key={grp.heading} className="mb-2">
               {!collapsed && <div className="kpc-sidebar-group-label">{grp.heading}</div>}
-              <div className="d-flex flex-column gap-1">
+              <div className="d-flex flex-column gap-0">
                 {grp.items.map((item) => {
                   const isActive = activeKey === item.key;
                   return (

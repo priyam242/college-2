@@ -8,6 +8,7 @@ from app.auth import get_current_user, require_roles
 from app.database import get_db_session
 from app.models import AIPriceEstimate, RFQ, RFQDocument, User
 from app.storage import upload_asset_to_supabase
+from app.notifications_service import notify_rfq_submitted
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/rfqs", tags=["Pattern Order Inquiries & RFQs"])
@@ -233,6 +234,12 @@ async def submit_rfq(
         .first()
     )
     serialized = _serialize_rfq(refreshed)
+    notify_rfq_submitted(
+        rfq_number=rfq.rfq_number,
+        title=rfq.title,
+        customer_name=cust_company,
+        customer_email=current_user.email,
+    )
     await ws_manager.broadcast_event(
         "RFQ_SUBMITTED",
         {"rfq": serialized},

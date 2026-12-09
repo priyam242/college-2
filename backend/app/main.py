@@ -153,6 +153,41 @@ def cleanup_legacy_demo_rows(db: Session) -> dict:
     }
 
 
+def repair_seeded_media_duplicates_and_order(db: Session) -> dict:
+    """Fix legacy duplicate Wood Pattern capability image and keep Portfolio Gallery numbering gap-free."""
+    from .models import SiteMediaAsset
+
+    updated_images = 0
+    wood_shop = (
+        db.query(SiteMediaAsset)
+        .filter(
+            SiteMediaAsset.section_key == "INFRASTRUCTURE",
+            SiteMediaAsset.title == "Seasoned Burma Teak & Pine Pattern Shop",
+        )
+        .all()
+    )
+    for asset in wood_shop:
+        if asset.image_data is None and asset.image_url == "/images/wooden-pattern.jpg":
+            asset.image_url = "/images/portfolio-pump-impeller.jpg"
+            updated_images += 1
+
+    reordered_gallery = 0
+    gallery_items = (
+        db.query(SiteMediaAsset)
+        .filter(SiteMediaAsset.section_key == "PORTFOLIO_GALLERY", SiteMediaAsset.is_active.is_(True))
+        .order_by(SiteMediaAsset.display_order.asc(), SiteMediaAsset.id.asc())
+        .all()
+    )
+    for idx, asset in enumerate(gallery_items, start=1):
+        if asset.display_order != idx:
+            asset.display_order = idx
+            reordered_gallery += 1
+
+    if updated_images or reordered_gallery:
+        db.commit()
+    return {"updated_images": updated_images, "reordered_gallery": reordered_gallery}
+
+
 def ensure_database_initialized() -> None:
     global _BOOTSTRAPPED
     if _BOOTSTRAPPED:
@@ -165,6 +200,7 @@ def ensure_database_initialized() -> None:
         ensure_site_media_seeded(db)
         repair_legacy_owner_name(db)
         cleanup_legacy_demo_rows(db)
+        repair_seeded_media_duplicates_and_order(db)
         _BOOTSTRAPPED = True
     finally:
         db.close()

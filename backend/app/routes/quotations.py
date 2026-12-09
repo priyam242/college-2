@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_roles
 from app.database import get_db_session
 from app.gst_utils import calculate_gst_breakdown, resolve_place_of_supply, validate_gstin
+from app.notifications_service import notify_order_confirmed, notify_quotation_sent
 from app.models import (
     BusinessProfile,
     CustomerInvoice,
@@ -42,6 +43,7 @@ def _serialize_quotation(q: Quotation) -> dict:
         "rfq_title": q.rfq.title if q.rfq else None,
         "customer_id": q.customer_id,
         "customer_name": q.customer.full_name if q.customer else "",
+        "customer_phone": q.customer.phone if q.customer else None,
         "customer_company": cust_company,
         "customer_gstin": buyer_gstin,
         "buyer_gstin": buyer_gstin,
@@ -83,7 +85,7 @@ def _serialize_quotation(q: Quotation) -> dict:
 
 @router.get("")
 def list_quotations(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles("ADMIN", "CUSTOMER")),
     db: Session = Depends(get_db_session),
 ):
     query = db.query(Quotation).options(
@@ -193,6 +195,14 @@ async def create_and_send_quotation(
         .first()
     )
     serialized = _serialize_quotation(refreshed)
+    notify_quotation_sent(
+        quote_number=quote.quote_number,
+        rfq_number=quote.rfq.rfq_number if quote.rfq else "",
+        total_inr=total,
+        tax_type=gst["tax_type"],
+        customer_email=refreshed.customer.email if refreshed and refreshed.customer else None,
+        customer_name=refreshed.customer.full_name if refreshed and refreshed.customer else "Customer",
+    )
     await ws_manager.broadcast_event(
         "QUOTATION_SENT",
         {"quotation": serialized},
@@ -451,6 +461,13 @@ async def decide_quotation(
         },
         target_roles=["ADMIN", "CUSTOMER", "EMPLOYEE"],
     )
+    if action == "ACCEPT" and created_order:
+        notify_order_confirmed(
+            order_number=created_order["order_number"],
+            total_inr=float(quote.total_inr),
+            customer_email=current_user.email,
+            customer_name=current_user.full_name,
+        )
 
     return {
         "quotation_id": quote.id,
@@ -564,6 +581,14 @@ async def revise_and_resend_quotation(
         .first()
     )
     serialized = _serialize_quotation(refreshed)
+    notify_quotation_sent(
+        quote_number=quote.quote_number,
+        rfq_number=quote.rfq.rfq_number if quote.rfq else "",
+        total_inr=total,
+        tax_type=gst["tax_type"],
+        customer_email=refreshed.customer.email if refreshed and refreshed.customer else None,
+        customer_name=refreshed.customer.full_name if refreshed and refreshed.customer else "Customer",
+    )
     await ws_manager.broadcast_event(
         "QUOTATION_SENT",
         {"quotation": serialized},

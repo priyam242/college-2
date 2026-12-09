@@ -5,12 +5,14 @@ import { realtimeBus } from '../services/realtime';
 import ProductionTracker from './ProductionTracker';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
+import JobCardModal from './JobCardModal';
 import Sidebar from './Sidebar';
 
 export default function EmployeePortal({
   user,
   refreshTrigger,
   requestedTab,
+  onTabChange,
   sidebarCollapsed = false,
   mobileSidebarOpen = false,
   onCloseMobileSidebar,
@@ -18,6 +20,11 @@ export default function EmployeePortal({
   onLogout,
 }) {
   const [tab, setTab] = useState(requestedTab?.tab || 'jobs');
+
+  const handleSelectTab = (nextTab) => {
+    setTab(nextTab);
+    onTabChange?.(nextTab);
+  };
 
   useEffect(() => {
     if (requestedTab?.tab) {
@@ -35,6 +42,7 @@ export default function EmployeePortal({
   const [feedback, setFeedback] = useState('');
   const [connError, setConnError] = useState(false);
   const [previewDoc, setPreviewDoc] = useState(null);
+  const [jobCardModalJob, setJobCardModalJob] = useState(null);
 
   const loadData = async () => {
     try {
@@ -175,7 +183,7 @@ export default function EmployeePortal({
         role="EMPLOYEE"
         user={user}
         activeKey={tab}
-        onSelect={setTab}
+        onSelect={handleSelectTab}
         groups={employeeSidebarGroups}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileSidebarOpen}
@@ -255,9 +263,20 @@ export default function EmployeePortal({
                 <ProductionTracker job={selectedJob} />
 
                 <div className="kpc-card p-3">
-                  <div className="d-flex justify-content-between align-items-center mb-2">
+                  <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                     <h6 className="fw-bold text-kpc-slate mb-0">Customer CAD Drawings &amp; Instructions</h6>
-                    <span className="badge bg-light text-dark border font-mono">Target: {selectedJob.target_end_date || 'N/A'}</span>
+                    <div className="d-flex align-items-center gap-2">
+                      <span className="badge bg-light text-dark border font-mono">
+                        Target: {selectedJob.target_end_date || 'N/A'}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-kpc-amber fw-semibold"
+                        onClick={() => setJobCardModalJob(selectedJob)}
+                      >
+                        <i className="bi bi-printer me-1"></i>Print Shop-Floor Job Card
+                      </button>
+                    </div>
                   </div>
                   <p className="small bg-light p-2 rounded border mb-2">
                     <strong>Shop Instructions:</strong> {selectedJob.instructions || 'Follow standard ISO 2768 pattern tolerances.'}
@@ -497,6 +516,13 @@ export default function EmployeePortal({
           doc={previewDoc.doc}
           rfqTitle={previewDoc.title}
           onClose={() => setPreviewDoc(null)}
+        />
+      )}
+
+      {jobCardModalJob && (
+        <JobCardModal
+          job={jobCardModalJob}
+          onClose={() => setJobCardModalJob(null)}
         />
       )}
       </div>
