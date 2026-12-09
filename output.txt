@@ -73,3 +73,52 @@ Details observed:
   * KPC-WD-101: /api/catalogue/images/db/1
   * INFRASTRUCTURE #2 (Seasoned Burma Teak & Pine Pattern Shop): /images/portfolio-pump-impeller.jpg
   * PORTFOLIO_GALLERY #1 (Split Burma Teak Valve Body Master Pattern): /images/wooden-valve-portfolio.jpg
+
+
+========================================================================================
+KHODEL PATTERN CRAFT (KPC) B2B ERP — SENIOR-ARCHITECT PRODUCTION PASS VERIFICATION
+========================================================================================
+Verified Code Commit: 8bb802a32cb3910a534728ac2571639751c3ca7f (origin/main)
+Live Production URL: https://khodal-pattern.vercel.app
+
+1. IMPLEMENTED SECURITY, FACTORY WORKFLOW & MOBILE RESPONSIVENESS
+- Pillar 1 — Auth Security, Validation & Session Revocation:
+  * Indian 10-digit phone validator (`^[6-9]\d{9}$`, stripping +91/spaces) & email validation in `backend/app/schemas.py` (`UserRegisterRequest`, `EmployeeCreate`, `DeliveryCreate.driver_phone`) and `frontend/src/utils/validators.js` (`AuthModal.jsx`, `AdminPortal.jsx`).
+  * Immediate deactivated/deleted-user JWT revocation in `backend/app/auth.py` (`get_current_user` returns HTTP 403/401 when inactive/deleted; `get_optional_user` ignores inactive accounts).
+  * Frontend `kpc:session-revoked` listener in `frontend/src/services/api.js` and `frontend/src/App.jsx` immediately signs out open tabs when an admin revokes or deletes an account.
+- Pillar 2 — Micro-UX, Empty Search CTA & Mobile (`<= 768px`) Polish:
+  * Bumped `DB_SCHEMA_VERSION = "2026.12.v7"` (`backend/app/main.py`) so dynamic column migrations (`production_updates.consumed_*`, `deliveries.challan_number/driver_phone/dispatch_notes`) apply idempotently on Supabase PostgreSQL.
+  * Smart Empty Search UX (`VisitorPortal.jsx`): displays 1-click "Can't find this standard pattern? Upload Custom CAD Drawing ->" alongside "Reset Filters".
+  * Mobile overflow polish (`kpc.css`, `AdminPortal.jsx`, `CustomerPortal.jsx`): `.table-responsive` wrapped around all Portal tables and `@media (max-width: 767.98px)` overflow guards ensure 0 horizontal scroll.
+- Pillar 3 — Complete Odhav GIDC Factory Business Logic:
+  * Printable A4 Official GST Quotation (`Valid for 15 Days`): defaulted `validity_days = 15` across `schemas.py` & `AdminPortal.jsx`, serialized RFQ pattern technical specs in `quotations.py`, and rendered explicit 15-day validity date + specs in `InvoiceModal.jsx`.
+  * 1-Click Repeat Pattern Order (`POST /api/rfqs/{rfq_id}/repeat` in `backend/app/routes/rfq.py` + `CustomerPortal.jsx` on Order & RFQ cards): clones dimensions, material, shrinkage, tolerance, core-box flags, and CAD drawings/cloud links into a fresh active RFQ.
+  * Shop-Floor Raw Material Consumption (`POST /api/orders/jobs/{job_id}/progress` + `EmployeePortal.jsx` + `ProductionTracker.jsx`): logs raw material + quantity consumed, deducts `InventoryStock.quantity_on_hand`, rejects over-consumption (HTTP 400), and sends `Low Stock Alert` Admin notification when stock drops `<= reorder_level`.
+  * Dispatch Transport LR Bilty, Balance UTR & Printable Delivery Challan (`ChallanModal.jsx` + `AdminPortal.jsx` + `CustomerPortal.jsx` + `orders_production.py` + `billing.py`): records Transporter/Tempo Name, Vehicle No., LR/Bilty No., Driver Phone, auto-generates `DC-KPC-...` Challan numbers, enables UTR balance settlement, and prints A4 Delivery Challan / Factory Gate Pass.
+  * Supabase Storage Orphan Cleanup (`backend/app/storage.py` -> `delete_asset_from_supabase`, invoked in `routes/media.py` & `routes/catalogue.py` on asset replace/delete).
+
+2. BACKEND PYTEST SUITE PROOF (isolated SQLite test DB, PRAGMA foreign_keys=ON)
+Command: cd "d:\college 2\backend"; python -m pytest tests/test_api.py -v
+Result: 19 passed, 1 warning in 15.28s
+New Test Added & Passing:
+- test_19_senior_architect_production_pass PASSED (Indian phone validation + normalization, immediate 403 revocation on deactivated employee, 1-click Repeat Order cloning CAD + specs, Employee Raw Material consumption stock deduction + low-stock notification + over-consumption 400 check, Dispatch LR/Challan + Balance UTR PAID settlement, Supabase Storage orphan DELETE hook)
+All 18 baseline tests PASSED.
+
+3. FRONTEND PRODUCTION BUILD PROOF
+Command: cd "d:\college 2\frontend"; npm run build
+Result: vite v6.4.6 built in 1.64s, 0 errors (57 modules transformed)
+
+4. PLAYWRIGHT DESKTOP (1366x768) & MOBILE (390x844) AUDIT PROOF
+Result: PLAYWRIGHT_DESKTOP_AND_MOBILE_AUDIT_PASSED
+Checks verified:
+- Desktop (1366x768): Public AuthModal has 0 Admin tabs; Smart Empty Search CTA present; /admin-login signs in cleanly to tab=dashboard (Overview & KPIs); Customer RFQ -> 1-Click Repeat -> Admin Quotation -> A4 Quote shows "Valid for 15 Days" -> Customer Accept -> Admin Assign Job + Dispatch & LR Bilty Modal -> Printable Delivery Challan ("DELIVERY CHALLAN / GATE PASS") -> Employee Portal "Raw Material Consumed" stock selector rendered.
+- Mobile (390x844): scrollWidth <= innerWidth (0 horizontal overflow) on both Public Home and logged-in Customer Portal; mobile sidebar drawer toggle and backdrop close verified.
+- Console errors: 0 | Server 500s: 0
+
+5. LIVE VERCEL PRODUCTION CHECKS (Post-Push on commit 8bb802a32cb3910a534728ac2571639751c3ca7f)
+- GET https://khodal-pattern.vercel.app -> HTTP 200
+- GET https://khodal-pattern.vercel.app/admin-login -> HTTP 200
+- GET https://khodal-pattern.vercel.app/api/health -> HTTP 200
+  {"status":"OK","service":"Khodel Pattern Craft B2B ERP","database_backend":"postgresql","db_env_detected":true,"db_fallback_reason":null,"gstin":"24AAEFK7650C1ZM"}
+- GET https://khodal-pattern.vercel.app/api/catalogue/home-bundle -> HTTP 200 (products: 3)
+- POST https://khodal-pattern.vercel.app/api/auth/login -> HTTP 200 (Kaushik Mistry (Proprietor))
