@@ -1,69 +1,60 @@
 ================================================================================
-KHODEL PATTERN CRAFT — ADMIN ORDERS LEDGER, DIRECT ORDER & UX POLISH REPORT
+KHODEL PATTERN CRAFT — PATTERN CATALOGUE STUDIO & UX POLISH REPORT
 ================================================================================
 
-1. ADMIN PORTAL ORDERS SIMPLIFICATION & COMPLETED HISTORY LEDGER
-   - Removed 11-stage IT ProductionTracker flowchart completely from AdminPortal.jsx
-     (Overview & KPIs + Active Orders & Jobs); replaced with AdminSimpleOrderTracker:
-     * 1. Order Confirmed -> 2. Pending with Craftsman -> 3. Work Completed (Ready) ->
-       4. Dispatched / Delivered
-   - Split AdminPortal -> Active Orders & Jobs into two clean RentShield-style sections:
-     * Top Section: Active & Pending Factory Orders (shows pending/assigned/completed
-       craftsman progress, Reopen to Pending, Job Card print, Dispatch & LR Bilty,
-       Delivery Challan, and Cancel Order).
-     * Bottom Section: Completed & Delivered Orders History (permanent ledger table with
-       Order #, Buyer / Company, Pattern & Material, Craftsman, Total Incl. GST, Payment
-       Status, Completed Date, A4 GST Invoice, Delivery Challan, and Job Card).
-   - Audited all 9 Admin tabs, 7 Customer tabs, and 4 Employee tabs in 0-order and
-     populated states: ZERO blank white screens anywhere.
+1. ATOMIC MULTI-PHOTO UPLOAD & ZERO SVG PLACEHOLDERS ON REAL PHOTOS
+   - Backend (backend/app/schemas.py -> ProductCreate.skip_placeholder;
+     backend/app/routes/catalogue.py -> POST /api/catalogue/products/with-photos,
+     _store_product_image_uploads, _is_svg_placeholder, POST /api/catalogue/products/{id}/images):
+     * Added atomic multipart endpoint POST /api/catalogue/products/with-photos creating
+       a Product and uploading 1+ real photos (with primary_index selection and 2 MB
+       validation) in one transaction with 0 placeholder SVGs created when photos attach.
+     * Refactored upload_product_images to share _store_product_image_uploads, which
+       automatically purges generated SVG placeholder ProductImage rows when real images
+       upload and sets the uploaded photo as primary when no real image existed.
 
-2. DIRECT WALK-IN / PHONE FACTORY ORDER CREATION
-   - Backend (backend/app/schemas.py -> AdminDirectOrderCreate;
-     backend/app/routes/orders_production.py -> POST /api/orders/admin-direct):
-     * ADMIN-only endpoint atomically creates/links customer record, computes exact
-       Intra-State CGST 9% + SGST 9% (24-Gujarat) or Inter-State IGST 18% breakdown
-       via calculate_gst_breakdown, creates CustomerOrder, OrderItem, ProductionJob
-       (supporting optional immediate assignment to an Employee), CustomerInvoice
-       (HSN 8480), optional Advance Payment, ProductionUpdate, AuditLog & Notification.
+2. CATEGORY-SYNCED PRESETS, AUTO-SKU, 3-BOX LxWxH INPUTS & FULL-WIDTH TABLE
    - Frontend (frontend/src/components/AdminPortal.jsx):
-     * Added "+ Create Direct Factory Order" CTA in Active Orders & Jobs header,
-       0-order empty state, and Overview dashboard with live CGST/SGST vs IGST preview.
+     * Replaced the redundant top Media Hub banner in tab === 'catalogue' with a
+       compact header (Pattern Catalogue count + "Manage Categories" + "+ Add New Pattern")
+       above a full-width products table featuring photo thumbnails, count badges, status
+       toggles, and unwrapped single-row Actions ("Edit & Photos" and "Delete").
+     * Replaced the cramped split sidebar form and separate editingProd modal with a
+       unified Add / Edit Pattern & Photos modal (productModalOpen) and Category Manager
+       modal (catManagerOpen).
+     * Added getCategoryPreset and computeNextSkuForPrefix so Wooden Patterns default cleanly
+       to KPC-WD-10X + Seasoned Burma Teak Wood + 2-Piece Split Wooden Pattern + IS 1513
+       Grade-A (±0.25 mm), Metallic CNC Patterns sync to KPC-AL-20X + CNC Aluminium 6061-T6,
+       Core Boxes sync to KPC-CB-30X, and custom categories sync to KPC-PT-40X.
+     * Replaced the single dimensions string box with 3 numeric Length (L) x Width (W) x
+       Height (H) mm inputs (parseDimsLWH / formatDimsLWH), clickable Supported Material
+       chips + custom material input, and an inline multi-photo uploader with compression,
+       thumbnail previews, primary selection, and existing photo management in Edit mode.
+     * Cleaned hardcoded text defaults in materialForm, supplierForm, newPO, and
+       directOrderForm inputs into muted placeholders and datalist suggestions.
 
-3. REDIRECT, BUTTON CLIPPING & PRE-HYDRATION BOOT SHELL FIXES
-   - Product Inquiry Redirect (frontend/src/App.jsx & CustomerPortal.jsx):
-     * submitPatternRfqNow and handleRepeatOrder now clear ?product=<id> URL state
-       and redirect straight to CustomerPortal -> My Inquiries & Quotes (quotes tab),
-       which renders BOTH My Submitted Pattern Inquiries and Official Quotations Received.
-   - Repeat Order Button Clipping (frontend/src/components/CustomerPortal.jsx):
-     * Applied text-nowrap and clean column fit in Completed Orders & Past Records at
-       1366x768 (Playwright verified Repeat Order box width=125.48px, x+width<=1190px,
-       table scrollWidth=1005 === clientWidth=1005).
-   - Instant Pre-Hydration Shell (frontend/index.html):
-     * Added branded #0B132B top bar + loading card inside <div id="root"> to eliminate
-       initial blank white paint before React hydration.
-
-4. VERIFICATION & LIVE PRODUCTION DEPLOYMENT PROOFS
-   - Pytest Suite (backend/tests/test_api.py): 23 passed, 1 warning in 23.88s.
-     (Includes new test_admin_direct_walkin_order_and_workflow covering RBAC 403,
-      Gujarat CGST+SGST, Inter-State IGST, and Employee Start -> Complete flow.)
-   - Frontend Production Build (frontend && npm run build): vite build in 1.93s (0 errors).
-   - Playwright 1366x768 E2E Audit (isolated temp SQLite DB, cleaned after):
-     * CHECK_1_PASS: Pre-hydration shell present in dist/index.html
-     * CHECK_2_PASS: All 9 Admin tabs rendered cleanly (0 blank screens, 0 IT flowchart, scrollWidth<=1366)
-     * CHECK_3_PASS: Admin + Create Direct Factory Order works cleanly
-     * CHECK_4_PASS: Employee Start -> Pending -> Completed History works cleanly
-     * CHECK_5_PASS: All 7 Customer tabs rendered cleanly at 1366x768
-     * CHECK_6_PASS: Product Inquiry redirects to My Inquiries & Quotes and shows RFQ immediately
-     * CHECK_7_PASS: Repeat Order box width=125.48px, table_fit scrollWidth=1005/clientWidth=1005
-     * CHECK_8_PASS: Admin Completed & Delivered Orders History renders Invoice, Challan, Job Card
-     * console_errors=0 (excluding local static proxy ws check), page_errors=0, bad_responses=0
+3. VERIFICATION & LIVE PRODUCTION DEPLOYMENT PROOFS
+   - Pytest Suite (backend/tests/test_api.py): 24 passed, 1 warning in 16.64s.
+     (Includes test_catalogue_atomic_create_with_photos_and_zero_svg_placeholders
+      verifying POST /api/catalogue/products/with-photos primary_index & zero SVGs plus
+      placeholder SVG cleanup on subsequent real PNG upload.)
+   - Frontend Production Build (frontend && npm run build): vite build in 1.77s (0 errors).
+   - Playwright 1366x768 E2E Check (isolated temp SQLite DB, cleaned after):
+     * CAT_1_PASS: Compact header, breadcrumb, no overflow & zero Media Hub banner
+     * CAT_2_PASS: Single-row unwrapped table Actions verified
+     * CAT_3_PASS: Wooden Patterns auto-preset clean (KPC-WD-102 | Seasoned Burma Teak Wood)
+     * CAT_4_PASS: Switching to Metallic synced (KPC-AL-202 | CNC Aluminium 6061-T6)
+     * CAT_5_PASS: Atomic real photo published (src=/api/catalogue/images/db/4?v=81)
+     * CAT_6_PASS: Edit & Photos parsed 550x400x250 & displayed saved image
+     * CAT_7_PASS: Category Manager modal verified
+     * PLAYWRIGHT_ALL_PASS: console_errors=0 page_errors=0 bad_responses=0
    - Live Production Deployment (https://khodal-pattern.vercel.app, origin/main):
-     * GET /                             -> 200 (has_shell=True)
-     * GET /api/health                   -> 200 (database_backend=postgresql, db_env_detected=true, db_fallback_reason=null)
-     * GET /api/catalogue/home-bundle    -> 200
-     * POST /api/orders/admin-direct     -> 401 (unauthenticated check confirming route live)
+     * GET /                                        -> 200
+     * GET /api/health                              -> 200 (database_backend=postgresql, db_env_detected=true, db_fallback_reason=null)
+     * GET /api/catalogue/home-bundle               -> 200
+     * POST /api/catalogue/products/with-photos     -> 401 (unauthenticated check confirming route live)
 
-5. CREDENTIALS REFERENCE
+4. CREDENTIALS REFERENCE
    - Admin (Proprietor): admin@khodelpattern.com    / Admin@123  ("Workshop Staff" tab)
    - Employee (Staff):   employee@khodelpattern.com / Emp@123    ("Workshop Staff" tab)
    - Customer (Buyer):   customer@khodelpattern.com / Cust@123   ("Customer" tab)
