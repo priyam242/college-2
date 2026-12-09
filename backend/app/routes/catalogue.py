@@ -11,9 +11,12 @@ from app.models import (
     ProductImage,
     RFQ,
     Review,
+    SiteMediaAsset,
     SubCategory,
     User,
 )
+from app.routes.auth import get_company_info
+from app.routes.media import _serialize_media
 from app.schemas import (
     CategoryCreate,
     CategoryUpdate,
@@ -72,7 +75,7 @@ def _serialize_product(p: Product) -> dict:
                 "image_url": img.image_url,
                 "alt_text": img.alt_text,
                 "is_primary": img.is_primary,
-                "is_uploaded": img.image_data is not None,
+                "is_uploaded": bool(img.image_url and img.image_url.startswith("/api/catalogue/images/db/")),
             }
             for img in sorted_imgs
         ],
@@ -101,7 +104,7 @@ def get_db_product_image(image_id: int, db: Session = Depends(get_db_session)):
     return Response(
         content=img.image_data,
         media_type=img.mime_type or "image/png",
-        headers={"Cache-Control": "public, max-age=300"},
+        headers={"Cache-Control": "public, max-age=3600, stale-while-revalidate=86400"},
     )
 
 
@@ -110,14 +113,70 @@ def get_product_svg_image(filename: str):
     """Serve crisp KPC CAD SVG previews directly from memory (100% serverless-safe)."""
     spec = PRODUCT_SVG_SPECS.get(filename) or PRODUCT_SVG_SPECS["crankcase.svg"]
     svg = render_product_svg_markup(*spec)
-    return Response(content=svg, media_type="image/svg+xml")
+    return Response(
+        content=svg,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=3600, stale-while-revalidate=86400"},
+    )
 
 
-@router.get("/categories")
-def list_categories(
-    include_hidden: bool = Query(False),
-    db: Session = Depends(get_db_session),
-):
+def _query_products_data(
+    db: Session,
+    search: Optional[str] = None,
+    category_id: Optional[int] = None,
+    material: Optional[str] = None,
+    include_hidden: bool = False,
+) -> list[dict]:
+    query = db.query(Product).options(
+        joinedload(Product.category),
+        joinedload(Product.sub_category),
+        joinedload(Product.images),
+        joinedload(Product.reviews).joinedload(Review.user),
+    )
+    if not include_hidden:
+        query = query.filter(Product.status == "ACTIVE")
+    if category_id:
+        query = query.filter(Product.category_id == category_id)
+    if material:
+        query = query.filter(Product.material.ilike(f"%{material}%"))
+    products = query.order_by(Product.id.asc()).all()
+    if search:
+        s = search.lower()
+        products = [
+            p
+            for p in products
+            if s in p.name.lower()
+            or s in p.material.lower()
+            or s in p.pattern_type.lower()
+            or s in p.application.lower()
+            or s in p.sku.lower()
+        ]
+    return [_serialize_product(p) for p in products]
+
+
+@router.get("/home-bundle")
+def get_home_bundle(db: Session = Depends(get_db_session)):
+    """Single-request storefront payload combining company, categories, products, and showcase media."""
+    company = get_company_info(db)
+    categories = _query_categories_data(db, include_hidden=False)
+    products = _query_products_data(db, include_hidden=False)
+    media_rows = (
+        db.query(SiteMediaAsset)
+        .filter(SiteMediaAsset.is_active.is_(True))
+        .order_by(SiteMediaAsset.display_order.asc(), SiteMediaAsset.id.asc())
+        .all()
+    )
+    media_assets = [_serialize_media(a) for a in media_rows]
+    return {
+        "company": company,
+        "categories": categories,
+        "products": products,
+        "media_assets": media_assets,
+        "pricing_mode": company.get("catalogue_price_mode", "CUSTOM_QUOTE"),
+    }
+
+
+def _query_categories_data(db: Session, include_hidden: bool = False) -> list[dict]:
     query = db.query(Category).options(joinedload(Category.sub_categories))
     if not include_hidden:
         query = query.filter(Category.status == "ACTIVE")
@@ -136,6 +195,14 @@ def list_categories(
         }
         for c in cats
     ]
+
+
+@router.get("/categories")
+def list_categories(
+    include_hidden: bool = Query(False),
+    db: Session = Depends(get_db_session),
+):
+    return _query_categories_data(db, include_hidden=include_hidden)
 
 
 @router.post("/categories", status_code=status.HTTP_201_CREATED)
@@ -250,31 +317,13 @@ def list_products(
     include_hidden: bool = Query(False),
     db: Session = Depends(get_db_session),
 ):
-    query = db.query(Product).options(
-        joinedload(Product.category),
-        joinedload(Product.sub_category),
-        joinedload(Product.images),
-        joinedload(Product.reviews).joinedload(Review.user),
+    return _query_products_data(
+        db,
+        search=search,
+        category_id=category_id,
+        material=material,
+        include_hidden=include_hidden,
     )
-    if not include_hidden:
-        query = query.filter(Product.status == "ACTIVE")
-    if category_id:
-        query = query.filter(Product.category_id == category_id)
-    if material:
-        query = query.filter(Product.material.ilike(f"%{material}%"))
-    products = query.order_by(Product.id.asc()).all()
-    if search:
-        s = search.lower()
-        products = [
-            p
-            for p in products
-            if s in p.name.lower()
-            or s in p.material.lower()
-            or s in p.pattern_type.lower()
-            or s in p.application.lower()
-            or s in p.sku.lower()
-        ]
-    return [_serialize_product(p) for p in products]
 
 
 @router.get("/products/{product_id}")
@@ -455,7 +504,7 @@ async def upload_product_images(
         )
         db.add(img)
         db.flush()
-        img.image_url = f"/api/catalogue/images/db/{img.id}"
+        img.image_url = f"/api/catalogue/images/db/{img.id}?v={len(content)}"
         uploaded_ids.append(img.id)
 
     db.commit()

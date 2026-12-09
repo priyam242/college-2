@@ -32,7 +32,13 @@ def _extract_order_type_and_notes(raw_notes: Optional[str]) -> tuple[str, str]:
 
 def _serialize_rfq(rfq: RFQ) -> dict:
     latest_est = sorted(rfq.ai_estimates, key=lambda x: x.id, reverse=True)
-    order_type, clean_notes = _extract_order_type_and_notes(rfq.notes)
+    note_type, clean_notes = _extract_order_type_and_notes(rfq.notes)
+    explicit_type = getattr(rfq, "order_type", None)
+    order_type = explicit_type if explicit_type in {"STANDARD", "CUSTOM"} else note_type
+    if "[[TYPE:" not in (rfq.notes or "") and explicit_type in {"STANDARD", "CUSTOM"}:
+        order_type = explicit_type
+    elif "[[TYPE:STANDARD]]" in (rfq.notes or "") and (not explicit_type or explicit_type == "CUSTOM"):
+        order_type = "STANDARD"
     cust_company = (
         rfq.customer.business_profile.company_name
         if rfq.customer and rfq.customer.business_profile
@@ -137,11 +143,12 @@ async def submit_rfq(
 ):
     rfq_num = f"RFQ-KPC-{2600 + db.query(RFQ).count() + 1}"
     norm_type = "STANDARD" if (order_type or "").strip().upper() == "STANDARD" else "CUSTOM"
-    stored_notes = f"[[TYPE:{norm_type}]] {(notes or '').strip()}".strip()
+    clean_notes = (notes or "").strip()
     rfq = RFQ(
         rfq_number=rfq_num,
         customer_id=current_user.id,
         product_id=product_id,
+        order_type=norm_type,
         title=title,
         pattern_type=pattern_type,
         material_preference=material_preference,
@@ -157,7 +164,7 @@ async def submit_rfq(
         draft_angle=draft_angle,
         core_box_required=core_box_required,
         application_industry=application_industry,
-        notes=stored_notes,
+        notes=clean_notes or None,
         target_delivery_date=target_delivery_date,
         status="SUBMITTED",
     )

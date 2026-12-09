@@ -82,8 +82,7 @@ def seed_database(db: Session) -> None:
     db.add_all([role_admin, role_emp, role_cust])
     db.flush()
 
-    # 2. Khodel Pattern Craft Identity + Workshop Banner
-    banner_bytes, banner_mime = _load_static_image_bytes("workshop-hero.jpg")
+    # 2. Khodel Pattern Craft Identity (Hero banner served directly from static /images/ CDN unless custom uploaded)
     company = Company(
         name="Khodel Pattern Craft",
         initials="KPC",
@@ -97,8 +96,8 @@ def seed_database(db: Session) -> None:
         bank_name="State Bank of India — Odhav Industrial Estate Branch",
         account_number="3098451200481",
         ifsc_code="SBIN0004125",
-        banner_data=banner_bytes,
-        banner_mime=banner_mime if banner_bytes else None,
+        banner_data=None,
+        banner_mime=None,
     )
     db.add(company)
 
@@ -235,19 +234,16 @@ def seed_database(db: Session) -> None:
         db.add(prod)
         db.flush()
 
-        img_bytes, img_mime = _load_static_image_bytes(img_file)
+        # Serve seeded product photos directly via /images/* static CDN (no heavyweight binary bloat in DB)
         img_row = ProductImage(
             product_id=prod.id,
             image_url=f"/images/{img_file}",
             alt_text=prod.name,
             is_primary=True,
-            image_data=img_bytes,
-            mime_type=img_mime if img_bytes else None,
+            image_data=None,
+            mime_type=None,
         )
         db.add(img_row)
-        db.flush()
-        if img_bytes:
-            img_row.image_url = f"/api/catalogue/images/db/{img_row.id}"
 
     # 6. Clean Start: Zero Fake Suppliers, Zero Fake Raw Materials, Zero POs
     # Admin adds real shop-floor suppliers and raw material stock from Inventory & POs.
@@ -382,25 +378,20 @@ def ensure_site_media_seeded(db: Session) -> None:
         },
     ]
 
+    repo_root = Path(__file__).resolve().parents[2]
     for spec in seed_specs:
-        img_bytes, img_mime = _load_static_image_bytes(spec["file"])
-        if not img_bytes and spec["fallback"] != spec["file"]:
-            img_bytes, img_mime = _load_static_image_bytes(spec["fallback"])
+        img_path = repo_root / "frontend" / "public" / "images" / spec["file"]
+        resolved_file = spec["file"] if img_path.is_file() else spec["fallback"]
         asset = SiteMediaAsset(
             section_key=spec["section_key"],
             title=spec["title"],
             subtitle_or_spec=spec["subtitle_or_spec"],
             category_tag=spec["category_tag"],
             display_order=spec["display_order"],
-            image_data=img_bytes,
-            mime_type=img_mime if img_bytes else "image/jpeg",
-            image_url="db://pending",
+            image_data=None,
+            mime_type=None,
+            image_url=f"/images/{resolved_file}",
             is_active=True,
         )
         db.add(asset)
-        db.flush()
-        if img_bytes:
-            asset.image_url = f"/api/media/{asset.id}/image?v={len(img_bytes)}"
-        else:
-            asset.image_url = f"/images/{spec['fallback']}"
     db.commit()

@@ -2,14 +2,15 @@ import io
 import os
 from pathlib import Path
 import pytest
+import time
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 
 from app import main as app_main
 from app.database import Base, get_db_session
-from app.main import app
-from app.seed import seed_database
+from app.main import app, ensure_schema_migrations, repair_legacy_owner_name
+from app.seed import ensure_site_media_seeded, seed_database
 
 TEST_DB_PATH = Path("./test_temp.db").resolve()
 TEST_DB_URL = f"sqlite:///{TEST_DB_PATH.as_posix()}"
@@ -38,15 +39,15 @@ def client():
             session.close()
 
     app.dependency_overrides[get_db_session] = _override_get_db
-    prev_flag = app_main._db_initialized
-    app_main._db_initialized = True
+    prev_flag = app_main._BOOTSTRAPPED
+    app_main._BOOTSTRAPPED = True
 
     try:
         with TestClient(app) as c:
             yield c
     finally:
         app.dependency_overrides.clear()
-        app_main._db_initialized = prev_flag
+        app_main._BOOTSTRAPPED = prev_flag
         test_engine.dispose()
         if TEST_DB_PATH.exists():
             TEST_DB_PATH.unlink()
@@ -109,12 +110,12 @@ def test_catalogue_seed_and_filter(client: TestClient):
     prods = r_prods.json()
     assert len(prods) == 3
 
-    # Verify showcase DB image serves valid >25KB JPEG bytes
+    # Verify seeded showcase product images point directly to static CDN /images/*.jpg (zero DB binary overhead)
+    repo_images_dir = Path(__file__).resolve().parents[2] / "frontend" / "public" / "images"
     for p in prods:
-        assert p["image_url"].startswith("/api/catalogue/images/db/")
-        img_resp = client.get(p["image_url"])
-        assert img_resp.status_code == 200
-        assert len(img_resp.content) > 25000
+        assert p["image_url"].startswith("/images/"), p["image_url"]
+        img_file = repo_images_dir / Path(p["image_url"]).name
+        assert img_file.is_file() and img_file.stat().st_size > 25000
 
     r_search = client.get("/api/catalogue/products?search=Crankcase")
     assert r_search.status_code == 200
@@ -395,7 +396,7 @@ def test_admin_photo_upload_set_primary_delete_and_catalogue_crud(client: TestCl
 
     r_prim = client.patch(f"/api/catalogue/products/{prod_id}/images/{img2_id}/primary", headers=admin_hdr)
     assert r_prim.status_code == 200
-    assert client.get(f"/api/catalogue/products/{prod_id}").json()["image_url"] == f"/api/catalogue/images/db/{img2_id}"
+    assert client.get(f"/api/catalogue/products/{prod_id}").json()["image_url"].startswith(f"/api/catalogue/images/db/{img2_id}")
 
     r_del_img = client.delete(f"/api/catalogue/products/{prod_id}/images/{img2_id}", headers=admin_hdr)
     assert r_del_img.status_code == 200
@@ -532,16 +533,17 @@ def test_central_media_hub_and_product_images(client: TestClient):
     admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
     admin_hdr = {"Authorization": f"Bearer {admin_token}"}
 
-    # 1. Seeded SiteMediaAsset sections present & serving binary bytes
+    # 1. Seeded SiteMediaAsset sections present & serving via static CDN /images/*.jpg (zero DB bloat)
     r_all = client.get("/api/media")
     assert r_all.status_code == 200, r_all.text
     seeded = r_all.json()
     sections_present = {m["section_key"] for m in seeded}
     assert {"HERO_BANNER", "INFRASTRUCTURE", "PORTFOLIO_GALLERY"}.issubset(sections_present)
+    repo_images_dir = Path(__file__).resolve().parents[2] / "frontend" / "public" / "images"
     for item in seeded[:3]:
-        r_bin = client.get(item["image_url"])
-        assert r_bin.status_code == 200
-        assert len(r_bin.content) > 25000
+        assert item["image_url"].startswith("/images/"), item["image_url"]
+        img_file = repo_images_dir / Path(item["image_url"]).name
+        assert img_file.is_file() and img_file.stat().st_size > 25000
 
     # 2. CRUD across HERO_BANNER, INFRASTRUCTURE, PORTFOLIO_GALLERY
     sample_svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#0284C7"/></svg>'
@@ -966,5 +968,105 @@ def test_full_pattern_factory_lifecycle_and_cancellation_and_user_delete(client:
     # Admin cannot self-delete
     admin_me = client.get("/api/auth/me", headers=admin_hdr).json()
     assert client.delete(f"/api/admin/users/{admin_me['id']}", headers=admin_hdr).status_code == 400
+
+
+def test_home_bundle_speed_and_cache_headers(client: TestClient):
+    t0 = time.perf_counter()
+    res = client.get("/api/catalogue/home-bundle")
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert res.status_code == 200, res.text
+    assert elapsed_ms < 150.0, f"home-bundle too slow locally: {elapsed_ms:.1f}ms"
+    bundle = res.json()
+    assert set(bundle.keys()) == {"company", "categories", "products", "media_assets", "pricing_mode"}
+    assert len(bundle["products"]) >= 3
+    # Ensure heavy image_data binary blobs are NOT serialized in list/bundle JSON
+    for p in bundle["products"]:
+        for img in p.get("images", []):
+            assert "image_data" not in img
+    for m in bundle["media_assets"]:
+        assert "image_data" not in m
+        assert m["has_binary"] is False
+        assert m["image_url"].startswith("/images/")
+
+    # Custom uploaded binary returns Cache-Control header and ?v= query param
+    admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    r_up = client.post(
+        "/api/media",
+        headers=admin_hdr,
+        data={"section_key": "PORTFOLIO_GALLERY", "title": "Cache Control Sample", "category_tag": "Metallic CNC"},
+        files={"file": ("cache_test.png", io.BytesIO(png_bytes), "image/png")},
+    )
+    assert r_up.status_code == 201, r_up.text
+    uploaded_url = r_up.json()["image_url"]
+    assert "?v=" in uploaded_url
+    r_img = client.get(uploaded_url)
+    assert r_img.status_code == 200
+    assert "max-age=3600" in r_img.headers.get("cache-control", "")
+    assert client.delete(f"/api/media/{r_up.json()['id']}", headers=admin_hdr).status_code == 200
+
+
+def test_schema_auto_migration_and_legacy_owner_repair(client: TestClient):
+    """Proof #2: Legacy DB missing rfqs.order_type & containing stale Pravinbhai owner gets repaired cleanly."""
+    legacy_db_path = Path("./test_legacy_migration.db").resolve()
+    if legacy_db_path.exists():
+        legacy_db_path.unlink()
+
+    legacy_engine = create_engine(f"sqlite:///{legacy_db_path.as_posix()}", connect_args={"check_same_thread": False})
+    LegacySession = sessionmaker(autocommit=False, autoflush=False, bind=legacy_engine)
+    try:
+        Base.metadata.create_all(bind=legacy_engine)
+        # Seed normal data, then simulate a pre-existing DB missing rfqs.order_type & stale admin full_name
+        db = LegacySession()
+        seed_database(db)
+        db.execute(text("UPDATE users SET full_name = 'Pravinbhai Patel (Director)' WHERE email = 'admin@khodelpattern.com'"))
+        db.commit()
+        db.close()
+
+        # Drop order_type column from rfqs (SQLite 3.35+ supports ALTER TABLE DROP COLUMN)
+        with legacy_engine.begin() as conn:
+            conn.execute(text('ALTER TABLE "rfqs" DROP COLUMN "order_type"'))
+
+        assert "order_type" not in {c["name"] for c in inspect(legacy_engine).get_columns("rfqs")}
+
+        # Run startup idempotent schema migration + legacy owner repair
+        added_cols = ensure_schema_migrations(legacy_engine)
+        assert "rfqs.order_type" in added_cols
+        assert "order_type" in {c["name"] for c in inspect(legacy_engine).get_columns("rfqs")}
+
+        db = LegacySession()
+        repaired_count = repair_legacy_owner_name(db)
+        assert repaired_count == 1
+        db.close()
+
+        # Verify HTTP endpoints work with 0 errors against migrated legacy DB
+        prev_override = app.dependency_overrides.get(get_db_session)
+
+        def _legacy_override():
+            s = LegacySession()
+            try:
+                yield s
+            finally:
+                s.close()
+
+        app.dependency_overrides[get_db_session] = _legacy_override
+        try:
+            with TestClient(app) as legacy_client:
+                tok = _login(legacy_client, "admin@khodelpattern.com", "Admin@123")
+                hdr = {"Authorization": f"Bearer {tok}"}
+                me = legacy_client.get("/api/auth/me", headers=hdr)
+                assert me.status_code == 200
+                assert me.json()["full_name"] == "Kaushik Mistry (Proprietor)"
+                r_rfqs = legacy_client.get("/api/rfqs", headers=hdr)
+                assert r_rfqs.status_code == 200
+        finally:
+            if prev_override is not None:
+                app.dependency_overrides[get_db_session] = prev_override
+    finally:
+        legacy_engine.dispose()
+        if legacy_db_path.exists():
+            legacy_db_path.unlink()
+
 
 

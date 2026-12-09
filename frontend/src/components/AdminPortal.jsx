@@ -845,7 +845,7 @@ export default function AdminPortal({ user, refreshTrigger, requestedTab }) {
             ['users', `Team & Users (${usersList.length})`],
             ['inventory', `Inventory & POs (${materials.length})`],
             ['billing', `Invoices & Support (${invoices.length})`],
-            ['audit', 'Audit & Security'],
+            ['audit', 'Audit & Settings'],
           ].map(([key, label]) => (
             <li key={key} className="nav-item">
               <button className={`nav-link ${tab === key ? 'active' : ''}`} onClick={() => setTab(key)}>

@@ -5,7 +5,7 @@ from typing import Generator, Optional, Tuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import QueuePool
 from app.config import IS_VERCEL, settings
 
 logger = logging.getLogger("kpc.database")
@@ -100,11 +100,14 @@ def _create_resilient_engine():
 
     if db_url.startswith("postgresql"):
         try:
-            engine_kwargs = {"connect_args": pg_connect_args}
-            if IS_VERCEL:
-                engine_kwargs["poolclass"] = NullPool
-            else:
-                engine_kwargs["pool_pre_ping"] = True
+            engine_kwargs = {
+                "connect_args": pg_connect_args,
+                "poolclass": QueuePool,
+                "pool_size": 2,
+                "max_overflow": 3,
+                "pool_recycle": 240,
+                "pool_pre_ping": True,
+            }
             pg_engine = create_engine(db_url, **engine_kwargs)
             with pg_engine.connect() as conn:
                 conn.execute(text("SELECT 1"))

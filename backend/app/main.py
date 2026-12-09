@@ -1,11 +1,13 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import func
+from sqlalchemy import func, inspect, or_, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from app.config import settings
@@ -26,6 +28,8 @@ from app.models import (
     ProductionUpdate,
     Quotation,
     RFQ,
+    Role,
+    User,
 )
 from app.routes import (
     admin_ai,
@@ -41,19 +45,85 @@ from app.routes import (
 from app.seed import ensure_site_media_seeded, seed_database
 from app.ws_manager import ws_manager
 
-_db_initialized = False
+_BOOTSTRAPPED = False
+
+
+def _default_sql_literal(col) -> Optional[str]:
+    if col.default is None or not getattr(col.default, "is_scalar", False):
+        return None
+    val = col.default.arg
+    if isinstance(val, bool):
+        return "TRUE" if val else "FALSE"
+    if isinstance(val, (int, float)):
+        return str(val)
+    if isinstance(val, str):
+        escaped = val.replace("'", "''")
+        return f"'{escaped}'"
+    return None
+
+
+def ensure_schema_migrations(target_engine) -> list[str]:
+    """Idempotently add any ORM-defined columns missing on pre-existing tables."""
+    inspector = inspect(target_engine)
+    existing_tables = set(inspector.get_table_names())
+    added: list[str] = []
+    with target_engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if table.name not in existing_tables:
+                continue
+            existing_cols = {c["name"] for c in inspector.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in existing_cols:
+                    continue
+                col_type_sql = col.type.compile(dialect=target_engine.dialect)
+                default_lit = _default_sql_literal(col)
+                clause = ""
+                if not col.nullable and default_lit is not None:
+                    clause = f" NOT NULL DEFAULT {default_lit}"
+                elif default_lit is not None:
+                    clause = f" DEFAULT {default_lit}"
+                conn.execute(
+                    text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {col_type_sql}{clause}')
+                )
+                added.append(f"{table.name}.{col.name}")
+    return added
+
+
+def repair_legacy_owner_name(db: Session) -> int:
+    """Replace any stale seeded 'Pravinbhai' proprietor name with Kaushik Mistry (Proprietor)."""
+    admin_role = db.query(Role).filter(Role.name == "ADMIN").first()
+    if admin_role:
+        stale_users = (
+            db.query(User)
+            .filter(
+                or_(User.role_id == admin_role.id, User.email == "admin@khodelpattern.com"),
+                User.full_name.ilike("%Pravinbhai%"),
+            )
+            .all()
+        )
+    else:
+        stale_users = db.query(User).filter(User.full_name.ilike("%Pravinbhai%")).all()
+    updated = 0
+    for u in stale_users:
+        u.full_name = "Kaushik Mistry (Proprietor)"
+        updated += 1
+    if updated:
+        db.commit()
+    return updated
 
 
 def ensure_database_initialized() -> None:
-    global _db_initialized
-    if _db_initialized:
+    global _BOOTSTRAPPED
+    if _BOOTSTRAPPED:
         return
     Base.metadata.create_all(bind=engine)
+    ensure_schema_migrations(engine)
     db = SessionLocal()
     try:
         seed_database(db)
         ensure_site_media_seeded(db)
-        _db_initialized = True
+        repair_legacy_owner_name(db)
+        _BOOTSTRAPPED = True
     finally:
         db.close()
 
@@ -74,6 +144,7 @@ app = FastAPI(
 # Ensure cold-start initialization on serverless platforms (e.g. Vercel)
 ensure_database_initialized()
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

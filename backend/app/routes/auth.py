@@ -1,5 +1,6 @@
 from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 from app.auth import (
     create_access_token,
@@ -46,6 +47,12 @@ def get_company_info(db: Session = Depends(get_db_session)):
     if not company:
         raise HTTPException(status_code=404, detail="Company profile not initialized")
     price_mode_row = db.query(SystemSetting).filter(SystemSetting.key == "catalogue_price_mode").first()
+    logo_len, banner_len = (
+        db.query(func.length(Company.logo_data), func.length(Company.banner_data))
+        .filter(Company.id == company.id)
+        .first()
+        or (None, None)
+    )
     return {
         "id": company.id,
         "name": company.name,
@@ -61,8 +68,8 @@ def get_company_info(db: Session = Depends(get_db_session)):
         "account_number": company.account_number,
         "ifsc_code": company.ifsc_code,
         "catalogue_price_mode": price_mode_row.value if price_mode_row else "CUSTOM_QUOTE",
-        "logo_url": f"/api/auth/company/media/logo?v={len(company.logo_data)}" if company.logo_data else None,
-        "banner_url": f"/api/auth/company/media/banner?v={len(company.banner_data)}" if company.banner_data else None,
+        "logo_url": f"/api/auth/company/media/logo?v={logo_len}" if logo_len else None,
+        "banner_url": f"/api/auth/company/media/banner?v={banner_len}" if banner_len else None,
     }
 
 
@@ -71,10 +78,11 @@ def get_company_media(media_type: str, db: Session = Depends(get_db_session)):
     company = db.query(Company).first()
     if not company:
         raise HTTPException(status_code=404, detail="Company profile not initialized")
+    cache_headers = {"Cache-Control": "public, max-age=3600, stale-while-revalidate=86400"}
     if media_type == "logo" and company.logo_data:
-        return Response(content=company.logo_data, media_type=company.logo_mime or "image/png")
+        return Response(content=company.logo_data, media_type=company.logo_mime or "image/png", headers=cache_headers)
     if media_type == "banner" and company.banner_data:
-        return Response(content=company.banner_data, media_type=company.banner_mime or "image/jpeg")
+        return Response(content=company.banner_data, media_type=company.banner_mime or "image/jpeg", headers=cache_headers)
     raise HTTPException(status_code=404, detail=f"Company {media_type} not uploaded")
 
 

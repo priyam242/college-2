@@ -10,6 +10,9 @@ const ODHAV_MAPS_URL =
 export default function VisitorPortal({
   user,
   companyInfo,
+  initialCategories = null,
+  initialProducts = null,
+  initialMediaAssets = null,
   refreshTrigger,
   externalSearch = '',
   storeSection = 'home',
@@ -19,9 +22,10 @@ export default function VisitorPortal({
   onGoToPortal,
   onOpenProductDetail,
 }) {
-  const [categories, setCategories] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [mediaAssets, setMediaAssets] = useState([]);
+  const hasPreloaded = Array.isArray(initialProducts) && initialProducts.length > 0;
+  const [categories, setCategories] = useState(initialCategories || []);
+  const [products, setProducts] = useState(initialProducts || []);
+  const [mediaAssets, setMediaAssets] = useState(initialMediaAssets || []);
   const [portfolioFilter, setPortfolioFilter] = useState('All');
   const [search, setSearch] = useState(externalSearch || '');
   const [selectedCat, setSelectedCat] = useState('');
@@ -39,30 +43,38 @@ export default function VisitorPortal({
   });
   const [inqStatus, setInqStatus] = useState('');
 
-  const [loadingCat, setLoadingCat] = useState(true);
+  const [loadingCat, setLoadingCat] = useState(!hasPreloaded);
   const [catError, setCatError] = useState(false);
 
   const loadCatalogue = async () => {
-    setLoadingCat(true);
+    if (products.length === 0) setLoadingCat(true);
     setCatError(false);
     try {
-      const [cats, prods, media] = await Promise.all([
-        apiFetch('/api/catalogue/categories'),
-        apiFetch('/api/catalogue/products'),
-        apiFetch('/api/media'),
-      ]);
-      setCategories(cats);
-      setProducts(prods);
-      setMediaAssets(Array.isArray(media) ? media : []);
+      const bundle = await apiFetch('/api/catalogue/home-bundle');
+      setCategories(Array.isArray(bundle.categories) ? bundle.categories : []);
+      setProducts(Array.isArray(bundle.products) ? bundle.products : []);
+      setMediaAssets(Array.isArray(bundle.media_assets) ? bundle.media_assets : []);
     } catch {
-      setCatError(true);
+      if (products.length === 0) setCatError(true);
     } finally {
       setLoadingCat(false);
     }
   };
 
   useEffect(() => {
-    loadCatalogue();
+    if (Array.isArray(initialCategories) && initialCategories.length > 0) setCategories(initialCategories);
+    if (Array.isArray(initialProducts) && initialProducts.length > 0) {
+      setProducts(initialProducts);
+      setLoadingCat(false);
+      setCatError(false);
+    }
+    if (Array.isArray(initialMediaAssets) && initialMediaAssets.length > 0) setMediaAssets(initialMediaAssets);
+  }, [initialCategories, initialProducts, initialMediaAssets]);
+
+  useEffect(() => {
+    if (!hasPreloaded) {
+      loadCatalogue();
+    }
   }, [refreshTrigger]);
 
   useEffect(() => {
@@ -154,13 +166,19 @@ export default function VisitorPortal({
                 <a href="#portfolio" className="btn btn-outline-light btn-lg">
                   <i className="bi bi-images me-2"></i>Tooling Portfolio
                 </a>
-                <button
-                  className="btn btn-kpc-cobalt btn-lg"
-                  onClick={() => (user ? onGoToPortal() : onOpenAuth())}
-                >
-                  <i className="bi bi-file-earmark-arrow-up me-2"></i>
-                  {user ? `Open ${user.role_name} Portal` : 'Request Custom RFQ'}
-                </button>
+                {(!user || user.role_name === 'CUSTOMER') ? (
+                  <button
+                    className="btn btn-kpc-cobalt btn-lg"
+                    onClick={() => (user ? onRequestCustomRFQ?.() : onOpenAuth())}
+                  >
+                    <i className="bi bi-file-earmark-arrow-up me-2"></i>
+                    Request Custom RFQ
+                  </button>
+                ) : (
+                  <a href="#infrastructure" className="btn btn-kpc-cobalt btn-lg">
+                    <i className="bi bi-cpu me-2"></i>CNC &amp; Wood Units
+                  </a>
+                )}
               </div>
               <div className="row g-2 pt-2 border-top border-secondary border-opacity-50 small">
                 <div className="col-4">

@@ -400,7 +400,11 @@ def get_production_update_photo(update_id: int, db: Session = Depends(get_db_ses
     upd = db.query(ProductionUpdate).filter(ProductionUpdate.id == update_id).first()
     if not upd or upd.photo_data is None:
         raise HTTPException(status_code=404, detail="Photo not found")
-    return Response(content=upd.photo_data, media_type=upd.photo_mime or "image/png")
+    return Response(
+        content=upd.photo_data,
+        media_type=upd.photo_mime or "image/png",
+        headers={"Cache-Control": "public, max-age=3600, stale-while-revalidate=86400"},
+    )
 
 
 @router.post("/jobs/{job_id}/issues", status_code=status.HTTP_201_CREATED)

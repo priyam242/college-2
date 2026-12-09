@@ -144,7 +144,7 @@ export default function ProductDetailPage({
       <div className="row g-4">
         {/* Left: Zoomable Multi-Photo Gallery & Blueprint Specs */}
         <div className="col-lg-5">
-          <div className="kpc-card p-3">
+          <div className="kpc-card p-3" style={{ position: 'sticky', top: '88px', zIndex: 1 }}>
             <div
               className="position-relative border rounded overflow-hidden bg-light d-flex align-items-center justify-content-center"
               style={{ aspectRatio: '4 / 3', cursor: 'zoom-in' }}
@@ -241,18 +241,22 @@ export default function ProductDetailPage({
                 </div>
                 <h2 className="h4 fw-bold text-kpc-slate mb-0">{product.name}</h2>
               </div>
-              <div className="text-end">
-                {showIndicativePrice ? (
+              <div className="text-end" style={{ maxWidth: '300px' }}>
+                {orderType === 'CUSTOM' ? (
+                  <div className="fw-bold text-kpc-cobalt small">
+                    Custom Engineered Tooling — Quoted After Drawing &amp; Size Review
+                  </div>
+                ) : showIndicativePrice ? (
                   <>
-                    <div className="small text-muted">Indicative Starting Ref</div>
-                    <div className="fs-4 fw-bold text-kpc-slate font-mono">{formatINR(product.base_price_inr)}</div>
-                    <div className="small text-muted">+ 18% GST (Final quote on drawing)</div>
+                    <div className="small text-muted">Indicative Reference Price</div>
+                    <div className="fs-4 fw-bold text-kpc-slate font-mono">
+                      {formatINR(product.base_price_inr)} <small className="fs-6 fw-normal text-muted">+ 18% GST</small>
+                    </div>
                   </>
                 ) : (
-                  <>
-                    <div className="fw-bold text-kpc-cobalt">Price on Drawing &amp; Size</div>
-                    <div className="small text-muted font-mono">Ref Benchmark: {formatINR(product.base_price_inr)} + GST</div>
-                  </>
+                  <div className="fw-bold text-kpc-cobalt small">
+                    Official Quote on Standard Spec
+                  </div>
                 )}
               </div>
             </div>
@@ -269,7 +273,13 @@ export default function ProductDetailPage({
                     className={`btn btn-sm w-100 text-start p-2 ${
                       orderType === 'STANDARD' ? 'btn-kpc-slate text-white' : 'btn-outline-secondary bg-white text-dark'
                     }`}
-                    onClick={() => setOrderType('STANDARD')}
+                    onClick={() => {
+                      const refDims = parseDimensions(product.dimensions_mm);
+                      setOrderType('STANDARD');
+                      setLengthMm(refDims.length_mm);
+                      setWidthMm(refDims.width_mm);
+                      setHeightMm(refDims.height_mm);
+                    }}
                   >
                     <div className="fw-semibold">Standard Reference Pattern</div>
                     <div style={{ fontSize: '0.72rem', opacity: 0.85 }}>Fabricate as shown with reference geometry</div>
@@ -322,9 +332,21 @@ export default function ProductDetailPage({
 
             {/* 3. Required Dimensions */}
             <div className="mb-3">
-              <label className="form-label small fw-bold text-kpc-slate mb-1">
-                3. Required Dimensions (mm) — Length × Width × Height
-              </label>
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-1">
+                <label className="form-label small fw-bold text-kpc-slate mb-0">
+                  3. Required Dimensions (mm) — Length × Width × Height
+                </label>
+                {orderType === 'STANDARD' ? (
+                  <span className="badge bg-light text-kpc-slate border font-mono" style={{ fontSize: '0.68rem' }}>
+                    <i className="bi bi-lock-fill me-1 text-kpc-amber"></i>
+                    Locked to standard reference geometry — select Custom Modified Size to enter custom dimensions
+                  </span>
+                ) : (
+                  <span className="badge bg-info bg-opacity-10 text-kpc-cobalt border font-mono" style={{ fontSize: '0.68rem' }}>
+                    <i className="bi bi-unlock-fill me-1"></i>Custom L×W×H Editable
+                  </span>
+                )}
+              </div>
               <div className="row g-2">
                 <div className="col-4">
                   <div className="input-group input-group-sm">
@@ -332,7 +354,9 @@ export default function ProductDetailPage({
                     <input
                       type="number"
                       min="10"
-                      className="form-control font-mono"
+                      readOnly={orderType === 'STANDARD'}
+                      aria-label="Length in mm"
+                      className={`form-control font-mono ${orderType === 'STANDARD' ? 'bg-light text-secondary' : ''}`}
                       value={lengthMm}
                       onChange={(e) => setLengthMm(e.target.value)}
                       required
@@ -345,7 +369,9 @@ export default function ProductDetailPage({
                     <input
                       type="number"
                       min="10"
-                      className="form-control font-mono"
+                      readOnly={orderType === 'STANDARD'}
+                      aria-label="Width in mm"
+                      className={`form-control font-mono ${orderType === 'STANDARD' ? 'bg-light text-secondary' : ''}`}
                       value={widthMm}
                       onChange={(e) => setWidthMm(e.target.value)}
                       required
@@ -358,7 +384,9 @@ export default function ProductDetailPage({
                     <input
                       type="number"
                       min="10"
-                      className="form-control font-mono"
+                      readOnly={orderType === 'STANDARD'}
+                      aria-label="Height in mm"
+                      className={`form-control font-mono ${orderType === 'STANDARD' ? 'bg-light text-secondary' : ''}`}
                       value={heightMm}
                       onChange={(e) => setHeightMm(e.target.value)}
                       required
@@ -427,15 +455,17 @@ export default function ProductDetailPage({
             <div className="mb-3">
               <label className="form-label small fw-bold text-kpc-slate mb-1">
                 5. Upload 2D/3D CAD Drawing or Sample Photo{' '}
-                <span className="fw-normal text-muted">
-                  ({orderType === 'STANDARD' ? 'Optional for Standard' : 'Recommended for Custom'})
-                </span>
+                {orderType === 'STANDARD' ? (
+                  <span className="fw-normal text-muted">(Optional for Standard Pattern)</span>
+                ) : (
+                  <span className="badge bg-kpc-amber text-white ms-1">Recommended for Custom</span>
+                )}
               </label>
               <input
                 type="file"
                 multiple
                 accept=".pdf,.dwg,.step,.stp,.igs,.iges,.stl,.png,.jpg,.jpeg"
-                className="form-control form-control-sm"
+                className={`form-control form-control-sm ${orderType === 'CUSTOM' ? 'border-primary border-2' : ''}`}
                 onChange={(e) => setCadFiles(Array.from(e.target.files || []))}
               />
               <div className="form-text" style={{ fontSize: '0.73rem' }}>

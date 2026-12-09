@@ -1,4 +1,4 @@
-const CHANNEL_NAME = 'kpc_realtime_bus';
+const CHANNEL_NAME = 'kpc_live_sync';
 
 class RealtimeSyncBus {
   constructor() {
@@ -98,7 +98,7 @@ class RealtimeSyncBus {
       }
     };
     poll();
-    this._pollTimer = setInterval(poll, 2500);
+    this._pollTimer = setInterval(poll, 8000);
   }
 
   publishLocal(event, payload = {}) {

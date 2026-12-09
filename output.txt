@@ -1,45 +1,33 @@
-KHODEL PATTERN CRAFT (KPC) — FOUNDRY PATTERN MANUFACTURING BUSINESS LOGIC FIX VERIFICATION LOG
-==============================================================================================
+KHODEL PATTERN CRAFT (KPC) — FINAL PRODUCTION FIX, SPEED OPTIMIZATION & VERIFICATION PROOF
+================================================================================================
 
-1. REAL COMPANY OWNER & ZERO FAKE INVENTORY / SUPPLIER MASTER DATA
--------------------------------------------------------------------
-- Replaced proprietor name in `backend/app/seed.py` with `Kaushik Mistry (Proprietor)` (`admin@khodelpattern.com` / `Admin@123`).
-- Updated clean seeded role accounts in `backend/app/seed.py`:
-  * Admin: `admin@khodelpattern.com` / `Admin@123` (`Kaushik Mistry (Proprietor)`)
-  * Employee: `employee@khodelpattern.com` / `Emp@123` (`Workshop Staff`)
-  * Customer: `customer@khodelpattern.com` / `Cust@123` (`Customer Account`)
-- Removed fake Suppliers (`Gujarat Timber & Teak Impex`, `Aarav Alloys & Metal Corporation`) and fake Raw Materials/Stock numbers from `backend/app/seed.py`.
-- Re-seeded `backend/kpc_erp.db` verified cleanly:
-  USERS: [('admin@khodelpattern.com', 'Kaushik Mistry (Proprietor)'), ('employee@khodelpattern.com', 'Workshop Staff'), ('customer@khodelpattern.com', 'Customer Account')]
-  COUNTS: {'orders': 0, 'rfqs': 0, 'suppliers': 0, 'materials': 0}
-- Added full Raw Material & Supplier CRUD in `backend/app/routes/inventory_procurement.py` (`PUT/DELETE /api/inventory/materials/{id}`, `PUT/DELETE /api/inventory/suppliers/{id}`) and `frontend/src/components/AdminPortal.jsx` (`Inventory & POs` tab).
+1. SPEED & VERCEL + SUPABASE MUMBAI OPTIMIZATIONS
+- vercel.json pinned to Mumbai edge functions: "regions": ["bom1"] (matching Supabase ap-south-1)
+- backend/app/database.py: PostgreSQL uses QueuePool(pool_size=2, max_overflow=3, pool_recycle=240, pool_pre_ping=True) instead of NullPool
+- backend/app/main.py: Added GZipMiddleware(minimum_size=500), idempotent _BOOTSTRAPPED startup guard, ensure_schema_migrations(engine), repair_legacy_owner_name(db)
+- backend/app/models.py: Deferred heavy LargeBinary columns (Company.logo_data, Company.banner_data, ProductImage.image_data, RFQDocument.file_data, ProductionUpdate.photo_data, SiteMediaAsset.image_data)
+- backend/app/seed.py: Seeded showcase & product photos serve directly from static CDN /images/*.jpg (0 binary blobs stored for default assets)
+- backend/app/routes/catalogue.py: Added single-request GET /api/catalogue/home-bundle (~34.67 ms locally, 0 binary payload serialization) + Cache-Control: public, max-age=3600, stale-while-revalidate=86400 on media endpoints
+- frontend/src/App.jsx & VisitorPortal.jsx: Implemented kpc_home_bundle_v1 sessionStorage + memory SWR cache + /api/auth/me token user refresh
+- frontend/src/services/realtime.js: Channel kpc_live_sync + 8000 ms poll interval (paused on document.hidden)
 
-2. REMOVED RETAIL CART & BUILT ROLE-AWARE INDUSTRIAL NAVBAR
-------------------------------------------------------------
-- Deleted `frontend/src/components/CheckoutView.jsx`, removed `direct-checkout` endpoint from `backend/app/routes/orders_production.py`, and stripped all cart/checkout state (`kpc_cart_v1`, Cart Drawer, `Add to Cart`) from `frontend/src/App.jsx`, `frontend/src/components/Navbar.jsx`, and `frontend/src/components/VisitorPortal.jsx`.
-- Rebuilt `frontend/src/components/Navbar.jsx` as strictly Role-Aware:
-  * Visitor / Customer: KPC Logo | Search Bar (`Search valve patterns, pump casings, match plates, core boxes...`) | `Home`, `Pattern Catalogue`, `Upload Custom Drawing`, `Work Gallery` | `Login / Register` or `My Inquiries & Orders` + `Hi, <Name>` dropdown.
-  * Admin: `Admin Operations Portal` & `Public Website Preview` toggles + `Kaushik Mistry (Admin)` dropdown (no customer shopping bar).
-  * Employee: Workshop-only links (`Assigned Shop-Floor Jobs`, `Profile & Password`, `Logout`).
+2. LIVE BUG, UI, NAVBAR, Z-INDEX & FOUNDRY UX FIXES
+- frontend/src/App.jsx: Fixed AuthModal prop mismatch (show={authModal.open}, initialRole, onLoginSuccess)
+- frontend/src/styles/kpc.css & Navbar.jsx: Forced solid deep navy .kpc-navbar (#0B132B / rgb(11, 19, 43), z-index: 1050), crisp KPCLogo + white brand/user contrast, visible public links + Search bar + Admin Portal switch in Public Website Preview, clean wrapping .kpc-tabs-bar ("Audit & Settings" unclipped)
+- frontend/src/components/VisitorPortal.jsx: Removed "Open ADMIN Portal" clutter button from Hero banner
+- frontend/src/components/ProductDetailPage.jsx: Sticky photo gallery wrapper at top: 88px; z-index: 1 (no navbar overlap on scroll); STANDARD locks L/W/H readOnly + shows "Official Quote on Standard Spec" (or Indicative Reference Price); CUSTOM unlocks L/W/H + switches header cleanly to "Custom Engineered Tooling — Quoted After Drawing & Size Review"
 
-3. TRUE PATTERN CRAFT BROWSE -> PRODUCT DETAIL -> INQUIRY FLOW
---------------------------------------------------------------
-- Upgraded `frontend/src/components/VisitorPortal.jsx` pattern cards to display supported materials, dimensions & casting life, Admin-controlled pricing (`Price on Drawing & Size` or `Indicative From`), and `View Specs & Order Pattern`.
-- Rebuilt `frontend/src/components/ProductDetailPage.jsx` with zoomable multi-photo gallery + Lightbox, Full Technical Specifications, Manufacturing & QC Process, Customer Reviews tabs, Interactive Pattern Configuration & Booking Box (Order Type Standard/Custom, Material, L x W x H dimensions, Quantity, Foundry Technicals, CAD upload `.pdf/.dwg/.step/.igs/.stl/.png/.jpg`, Special Foundry Notes), `Place Pattern Order Inquiry / Get Official Quote` CTA (auto-resumes after login/registration in `frontend/src/App.jsx`), and pre-filled `Discuss on WhatsApp with Engineer` link (`+91 9979231737`).
+3. VERIFIED TEST & BUILD OUTPUTS
+- Backend Pytest: 11 passed, 1 warning in 14.86s (including test_home_bundle_speed_and_cache_headers & test_schema_auto_migration_and_legacy_owner_repair)
+- Home-Bundle Benchmark: GET /api/catalogue/home-bundle -> HTTP 200 in 34.67 ms; deferred_cols = [True, True, True, True, True, True]
+- Frontend Production Build: npm run build -> 51 modules transformed, 0 errors (built in 1.40s)
+- Headless Chromium Audit (1366x768 & 1440x900):
+  * .kpc-navbar computed backgroundColor = rgb(11, 19, 43), zIndex = 1050, brandColor = rgb(255, 255, 255), userText = "Kaushik Mistry (Proprietor)"
+  * ProductDetailPage scrollY=450 -> document.elementFromPoint(300, 30) hits .kpc-navbar (hitInNavbar: true)
+  * Hero contains "Open ADMIN Portal": false; "Audit & Settings" tab unclipped (tabsHorizontalScrollOverflow: false, auditInsideContainer: true)
+  * Standard vs Custom L/W/H readOnly toggle + non-conflicting price header verified; 0 consoleErrors, 0 pageErrors
 
-4. COMPLETE FACTORY LIFECYCLE & ORDER CANCELLATION RULE
--------------------------------------------------------
-- `backend/app/models.py` & `frontend/src/constants.js`: Updated `PRODUCTION_STAGES` to real foundry pattern stages (`ORDER_CREATED`, `ORDER_CONFIRMED`, `CAD_CAM_LAYOUT`, `WOOD_CNC_MACHINING`, `CORE_BOX_DOWEL_ASSEMBLY`, `PUTTY_SANDING_PATTERN_COAT`, `DIMENSIONAL_QC_INSPECTION`, `READY_FOR_DISPATCH`, `SHIPPED_IN_TRANSIT`, `DELIVERED_ACCEPTED`, `ORDER_COMPLETED`).
-- `backend/app/routes/quotations.py` & `frontend/src/components/CustomerPortal.jsx`: Accept Quotation captures Advance Payment Mode, UPI/NEFT UTR Reference, Advance Amount, Billing GSTIN, and Delivery Factory Address, creating `CustomerOrder`, `ProductionJob`, `CustomerInvoice` (`HSN 8480`), and advance `Payment`.
-- `backend/app/routes/orders_production.py`: Added optional stock deduction during job assignment, Customer `POST /api/orders/{id}/confirm-delivery`, and `POST /api/orders/{id}/cancel` allowing Customer cancellation strictly BEFORE machining (`WOOD_CNC_MACHINING` and later blocked with HTTP 400).
-- `backend/app/routes/rfq.py`: Added `order_type` (`STANDARD`/`CUSTOM`), `.igs`/`.iges` support, and `POST /api/rfqs/{id}/cancel`.
-
-5. MANDATORY VERIFICATION PROOFS (EXECUTED AFTER FINAL EDITS)
--------------------------------------------------------------
-1) Zero-Fake / Zero-Cart Grep Proof (`backend/app` and `frontend/src`):
-   - `FORBIDDEN_STRING_MATCHES: 0` for `Pravinbhai`, `🛒 Cart`, `Add to Cart`, `Gujarat Timber`, and `Aarav Alloys`.
-2) Backend Pytest Suite (`cd "d:\college 2\backend"; python -m pytest -v`):
-   - `9 passed, 1 warning in 19.21s` (all tests run against isolated `test_temp.db`).
-   - Verified `test_clean_seed_and_company_branding` (`Kaushik Mistry (Proprietor)`, `0` suppliers, `0` materials, `0` RFQs, `0` orders) and `test_full_pattern_factory_lifecycle_and_cancellation_and_user_delete` (Pattern Inquiry -> Quote -> Revision -> Accept w/ UTR & GSTIN -> Assign Employee w/ Stock Deduction -> Fabrication Stages + QC Photo -> Pre/Post-Machining Cancel Rule -> Balance Payment -> Confirm Delivery -> Review -> Material/Supplier Delete -> Admin Account Delete).
-3) Frontend Production Build (`cd "d:\college 2\frontend"; npm run build`):
-   - `vite v6.4.6` -> `51 modules transformed`, built in `2.01s`, 0 errors.
+4. DEFAULT SEEDED ACCOUNTS (LOCAL kpc_erp.db CLEAN)
+- Admin (Proprietor): admin@khodelpattern.com / Admin@123 (Kaushik Mistry (Proprietor))
+- Employee (Shop Staff): employee@khodelpattern.com / Emp@123 (Workshop Staff)
+- Customer (Buyer): customer@khodelpattern.com / Cust@123 (Customer Account)

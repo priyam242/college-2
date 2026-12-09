@@ -12,7 +12,7 @@ from sqlalchemy import (
     Text,
     JSON,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import deferred, relationship
 from app.database import Base
 
 
@@ -100,9 +100,9 @@ class Company(Base):
     bank_name = Column(String(150), nullable=True)
     account_number = Column(String(100), nullable=True)
     ifsc_code = Column(String(50), nullable=True)
-    logo_data = Column(LargeBinary, nullable=True)
+    logo_data = deferred(Column(LargeBinary, nullable=True))
     logo_mime = Column(String(100), nullable=True)
-    banner_data = Column(LargeBinary, nullable=True)
+    banner_data = deferred(Column(LargeBinary, nullable=True))
     banner_mime = Column(String(100), nullable=True)
 
 
@@ -172,7 +172,7 @@ class ProductImage(Base):
     image_url = Column(String(255), nullable=False)
     alt_text = Column(String(150), nullable=True)
     is_primary = Column(Boolean, default=True, nullable=False)
-    image_data = Column(LargeBinary, nullable=True)
+    image_data = deferred(Column(LargeBinary, nullable=True))
     mime_type = Column(String(100), nullable=True)
 
     product = relationship("Product", back_populates="images")
@@ -185,6 +185,7 @@ class RFQ(Base):
     rfq_number = Column(String(50), unique=True, nullable=False, index=True)
     customer_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     product_id = Column(Integer, ForeignKey("products.id"), nullable=True)
+    order_type = Column(String(40), default="CUSTOM", nullable=False)
     title = Column(String(150), nullable=False)
     pattern_type = Column(String(100), nullable=False)
     material_preference = Column(String(100), nullable=False)
@@ -226,7 +227,7 @@ class RFQDocument(Base):
     file_ext = Column(String(20), nullable=False)
     mime_type = Column(String(100), default="application/octet-stream", nullable=False)
     file_size_bytes = Column(Integer, default=0, nullable=False)
-    file_data = Column(LargeBinary, nullable=True)
+    file_data = deferred(Column(LargeBinary, nullable=True))
     uploaded_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     rfq = relationship("RFQ", back_populates="documents")
@@ -373,7 +374,7 @@ class ProductionUpdate(Base):
     remarks = Column(Text, nullable=False)
     photo_path = Column(String(255), nullable=True)
     photo_mime = Column(String(100), nullable=True)
-    photo_data = Column(LargeBinary, nullable=True)
+    photo_data = deferred(Column(LargeBinary, nullable=True))
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     job = relationship("ProductionJob", back_populates="updates")
@@ -628,7 +629,7 @@ class SiteMediaAsset(Base):
     subtitle_or_spec = Column(Text, nullable=True)
     category_tag = Column(String(100), nullable=True)
     display_order = Column(Integer, default=1, nullable=False)
-    image_data = Column(LargeBinary, nullable=True)
+    image_data = deferred(Column(LargeBinary, nullable=True))
     mime_type = Column(String(100), nullable=True)
     image_url = Column(String(255), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { apiFetch, getTabAuth, clearTabAuth } from './services/api';
+import { apiFetch, getTabAuth, setTabAuth, clearTabAuth } from './services/api';
 import { realtimeBus } from './services/realtime';
 import Navbar from './components/Navbar';
 import AuthModal from './components/AuthModal';
@@ -9,7 +9,28 @@ import CustomerPortal from './components/CustomerPortal';
 import EmployeePortal from './components/EmployeePortal';
 import AdminPortal from './components/AdminPortal';
 
+const HOME_BUNDLE_CACHE_KEY = 'kpc_home_bundle_v1';
+let memoryHomeBundle = null;
+
+function readInitialHomeBundle() {
+  if (memoryHomeBundle) return memoryHomeBundle;
+  try {
+    const raw = sessionStorage.getItem(HOME_BUNDLE_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.company) {
+        memoryHomeBundle = parsed;
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore cache parse issues
+  }
+  return null;
+}
+
 export default function App() {
+  const initialBundle = useMemo(() => readInitialHomeBundle(), []);
   const [user, setUser] = useState(() => getTabAuth().user || null);
   const [viewMode, setViewMode] = useState(() => {
     const saved = getTabAuth().user;
@@ -25,10 +46,10 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
-  const [companyInfo, setCompanyInfo] = useState(null);
-  const [categories, setCategories] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [siteMedia, setSiteMedia] = useState([]);
+  const [companyInfo, setCompanyInfo] = useState(() => initialBundle?.company || null);
+  const [categories, setCategories] = useState(() => initialBundle?.categories || []);
+  const [products, setProducts] = useState(() => initialBundle?.products || []);
+  const [siteMedia, setSiteMedia] = useState(() => initialBundle?.media_assets || []);
   const [activeInquiryCount, setActiveInquiryCount] = useState(0);
 
   const toastTimerRef = useRef(null);
@@ -41,18 +62,19 @@ export default function App() {
 
   const loadPublicCatalogue = useCallback(async () => {
     try {
-      const [comp, cats, prods, media] = await Promise.all([
-        apiFetch('/api/auth/company'),
-        apiFetch('/api/catalogue/categories'),
-        apiFetch('/api/catalogue/products'),
-        apiFetch('/api/media'),
-      ]);
-      setCompanyInfo(comp);
-      setCategories(cats);
-      setProducts(prods);
-      setSiteMedia(media);
+      const bundle = await apiFetch('/api/catalogue/home-bundle');
+      memoryHomeBundle = bundle;
+      try {
+        sessionStorage.setItem(HOME_BUNDLE_CACHE_KEY, JSON.stringify(bundle));
+      } catch {
+        // Ignore quota errors
+      }
+      setCompanyInfo(bundle.company || null);
+      setCategories(Array.isArray(bundle.categories) ? bundle.categories : []);
+      setProducts(Array.isArray(bundle.products) ? bundle.products : []);
+      setSiteMedia(Array.isArray(bundle.media_assets) ? bundle.media_assets : []);
     } catch {
-      // Keep UI responsive during background refresh retries
+      // Keep cached / current UI responsive during background refresh retries
     }
   }, []);
 
@@ -89,6 +111,7 @@ export default function App() {
     }
     apiFetch('/api/auth/me')
       .then((me) => {
+        setTabAuth(token, me);
         setUser(me);
         loadCustomerSummary(me);
       })
@@ -326,6 +349,9 @@ export default function App() {
           <VisitorPortal
             user={user}
             companyInfo={companyInfo}
+            initialCategories={categories}
+            initialProducts={products}
+            initialMediaAssets={siteMedia}
             refreshTrigger={refreshTrigger}
             externalSearch={searchTerm}
             storeSection={viewMode}
@@ -340,10 +366,10 @@ export default function App() {
 
       {authModal.open && (
         <AuthModal
-          defaultTab={authModal.tab}
-          defaultRole={authModal.defaultRole}
+          show={authModal.open}
+          initialRole={authModal.defaultRole}
           onClose={() => setAuthModal({ open: false, tab: 'login', defaultRole: 'CUSTOMER' })}
-          onSuccess={handleAuthSuccess}
+          onLoginSuccess={handleAuthSuccess}
         />
       )}
     </div>

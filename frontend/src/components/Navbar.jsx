@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { KPC_BRAND } from '../constants';
+import KPCLogo from './KPCLogo';
 
 export default function Navbar({
   user,
@@ -58,28 +59,13 @@ export default function Navbar({
           className="navbar-brand btn btn-link text-decoration-none d-flex align-items-center gap-2 p-0 m-0 text-start"
           onClick={navBrandAction}
         >
-          {logoUrl ? (
-            <img
-              src={logoUrl}
-              alt={KPC_BRAND.name}
-              style={{
-                height: '38px',
-                width: '38px',
-                objectFit: 'contain',
-                borderRadius: '6px',
-                background: '#FFFFFF',
-                padding: '2px',
-              }}
-            />
-          ) : (
-            <div className="kpc-logo-box">{KPC_BRAND.initials}</div>
-          )}
+          <KPCLogo size={38} customLogoUrl={logoUrl} />
           <div>
             <div className="fw-bold text-white lh-1" style={{ fontSize: '1.02rem' }}>
               {KPC_BRAND.name}
             </div>
-            <small className="text-white-50 font-mono d-none d-sm-block" style={{ fontSize: '0.68rem' }}>
-              {isAdmin
+            <small className="font-mono d-none d-sm-block" style={{ fontSize: '0.68rem', color: '#CBD5E1' }}>
+              {isAdmin && viewMode === 'portal'
                 ? 'Administration & Operations Portal'
                 : isEmployee
                   ? 'Odhav GIDC • Workshop & Shop-Floor'
@@ -103,30 +89,120 @@ export default function Navbar({
           {/* ADMIN NAVBAR */}
           {isAdmin && (
             <div className="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between w-100 gap-2 ms-lg-3">
-              <div className="d-flex flex-wrap align-items-center gap-2">
-                <button
-                  type="button"
-                  className={`btn btn-sm ${viewMode === 'portal' ? 'btn-kpc-amber fw-semibold' : 'btn-outline-light'}`}
-                  onClick={() => {
-                    onNavigateView?.('portal');
-                    setMobileNavOpen(false);
-                  }}
-                >
-                  <i className="bi bi-speedometer2 me-1"></i>Admin Operations Portal
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${viewMode !== 'portal' ? 'btn-kpc-amber fw-semibold' : 'btn-outline-light'}`}
-                  onClick={() => {
-                    onNavigateView?.('home');
-                    setMobileNavOpen(false);
-                  }}
-                >
-                  <i className="bi bi-globe me-1"></i>Public Website Preview
-                </button>
-              </div>
+              {viewMode !== 'portal' ? (
+                <>
+                  <form
+                    onSubmit={handleFormSubmit}
+                    className="d-flex flex-grow-1 mx-lg-2 my-2 my-lg-0"
+                    style={{ maxWidth: '390px' }}
+                  >
+                    <div className="input-group input-group-sm">
+                      <input
+                        type="search"
+                        className="form-control bg-white border-0"
+                        placeholder="Search valve patterns, pump casings, match plates..."
+                        value={searchTerm}
+                        onChange={(e) => onSearchChange?.(e.target.value)}
+                        aria-label="Search patterns"
+                      />
+                      <button className="btn btn-kpc-amber fw-semibold px-3" type="submit" aria-label="Search">
+                        <i className="bi bi-search"></i>
+                      </button>
+                    </div>
+                  </form>
+
+                  <ul className="navbar-nav align-items-lg-center gap-1 me-lg-auto">
+                    <li className="nav-item">
+                      <button
+                        type="button"
+                        className={`nav-link btn btn-link btn-sm px-2 ${viewMode === 'home' ? 'fw-semibold' : ''}`}
+                        onClick={() => {
+                          onNavigateView?.('home');
+                          setMobileNavOpen(false);
+                        }}
+                      >
+                        Home
+                      </button>
+                    </li>
+                    <li className="nav-item">
+                      <button
+                        type="button"
+                        className={`nav-link btn btn-link btn-sm px-2 ${
+                          viewMode === 'all_products' || viewMode === 'product' ? 'fw-semibold' : ''
+                        }`}
+                        onClick={() => {
+                          onNavigateView?.('all_products');
+                          setMobileNavOpen(false);
+                        }}
+                      >
+                        Pattern Catalogue
+                      </button>
+                    </li>
+                    <li className="nav-item">
+                      <button
+                        type="button"
+                        className="nav-link btn btn-link btn-sm px-2"
+                        onClick={() => {
+                          onNavigateView?.('portal');
+                          onNavigatePortalTab?.('rfqs');
+                          setMobileNavOpen(false);
+                        }}
+                      >
+                        Upload Custom Drawing
+                      </button>
+                    </li>
+                    <li className="nav-item">
+                      <button
+                        type="button"
+                        className={`nav-link btn btn-link btn-sm px-2 ${viewMode === 'gallery' ? 'fw-semibold' : ''}`}
+                        onClick={() => {
+                          onNavigateView?.('gallery');
+                          setMobileNavOpen(false);
+                        }}
+                      >
+                        Work Gallery
+                      </button>
+                    </li>
+                  </ul>
+                </>
+              ) : (
+                <div className="d-flex flex-wrap align-items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-kpc-amber fw-semibold"
+                    onClick={() => {
+                      onNavigateView?.('portal');
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <i className="bi bi-speedometer2 me-1"></i>Admin Operations Portal
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-light"
+                    onClick={() => {
+                      onNavigateView?.('home');
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <i className="bi bi-globe me-1"></i>Public Website Preview
+                  </button>
+                </div>
+              )}
 
               <div className="d-flex align-items-center gap-2 ms-lg-auto" ref={dropdownRef}>
+                {viewMode !== 'portal' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-kpc-amber fw-semibold"
+                    onClick={() => {
+                      onNavigateView?.('portal');
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <i className="bi bi-gear-fill me-1"></i>⚙ Admin Portal
+                  </button>
+                )}
                 <div className="position-relative">
                   <button
                     type="button"
@@ -134,7 +210,7 @@ export default function Navbar({
                     onClick={() => setDropdownOpen((v) => !v)}
                   >
                     <i className="bi bi-shield-check text-kpc-amber"></i>
-                    <span className="fw-semibold">Kaushik Mistry (Admin)</span>
+                    <span className="fw-semibold text-white">{user.full_name || 'Kaushik Mistry (Proprietor)'}</span>
                     <i className={`bi bi-chevron-${dropdownOpen ? 'up' : 'down'}`} style={{ fontSize: '0.7rem' }}></i>
                   </button>
                   {dropdownOpen && (

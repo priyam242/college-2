@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi.responses import RedirectResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from sqlalchemy.orm import Session
 
@@ -23,12 +24,14 @@ MIME_BY_EXT = {
 
 
 def _serialize_media(asset: SiteMediaAsset) -> dict:
-    has_blob = asset.image_data is not None and len(asset.image_data) > 0
-    resolved_url = (
-        f"/api/media/{asset.id}/image?v={len(asset.image_data)}"
-        if has_blob
-        else (asset.image_url or f"/api/media/{asset.id}/image")
-    )
+    resolved_url = asset.image_url or f"/api/media/{asset.id}/image"
+    has_blob = resolved_url.startswith("/api/media/")
+    size_hint = 0
+    if has_blob and "?v=" in resolved_url:
+        try:
+            size_hint = int(resolved_url.split("?v=")[-1].split("&")[0])
+        except ValueError:
+            size_hint = 1
     return {
         "id": asset.id,
         "section_key": asset.section_key,
@@ -40,7 +43,7 @@ def _serialize_media(asset: SiteMediaAsset) -> dict:
         "image_url": resolved_url,
         "is_active": asset.is_active,
         "has_binary": has_blob,
-        "size_bytes": len(asset.image_data) if has_blob else 0,
+        "size_bytes": size_hint,
         "created_at": asset.created_at.isoformat() if asset.created_at else None,
     }
 
@@ -98,9 +101,21 @@ def list_media_assets(
 @router.get("/{asset_id}/image")
 def get_media_asset_image(asset_id: int, db: Session = Depends(get_db_session)):
     asset = db.query(SiteMediaAsset).filter(SiteMediaAsset.id == asset_id).first()
-    if not asset or not asset.image_data:
+    if not asset:
         raise HTTPException(status_code=404, detail="Media asset image not found")
-    return Response(content=asset.image_data, media_type=asset.mime_type or "image/jpeg")
+    if asset.image_data:
+        return Response(
+            content=asset.image_data,
+            media_type=asset.mime_type or "image/jpeg",
+            headers={"Cache-Control": "public, max-age=3600, stale-while-revalidate=86400"},
+        )
+    if asset.image_url and asset.image_url.startswith("/images/"):
+        return RedirectResponse(
+            url=asset.image_url,
+            status_code=302,
+            headers={"Cache-Control": "public, max-age=3600, stale-while-revalidate=86400"},
+        )
+    raise HTTPException(status_code=404, detail="Media asset image not found")
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -230,7 +245,7 @@ async def update_media_asset(
         if "is_active" in body and body["is_active"] is not None:
             asset.is_active = bool(body["is_active"])
 
-    if asset.image_data and asset.is_active and asset.section_key in {"LOGO", "HERO_BANNER"}:
+    if asset.is_active and asset.section_key in {"LOGO", "HERO_BANNER"} and (asset.image_url or "").startswith("/api/media/") and asset.image_data:
         _sync_company_branding_if_needed(
             db, asset.section_key, asset.image_data, asset.mime_type or "image/jpeg", asset.is_active
         )
