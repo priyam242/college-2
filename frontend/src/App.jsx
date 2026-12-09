@@ -11,7 +11,7 @@ import AdminPortal from './components/AdminPortal';
 import AdminLoginPage from './components/AdminLoginPage';
 import Sidebar from './components/Sidebar';
 
-const HOME_BUNDLE_CACHE_KEY = 'kpc_home_bundle_v9';
+const HOME_BUNDLE_CACHE_KEY = 'kpc_home_bundle_v11';
 let memoryHomeBundle = null;
 
 function readInitialHomeBundle() {
@@ -260,6 +260,14 @@ export default function App() {
           'INVENTORY_UPDATED',
         ].includes(evtName)
       ) {
+        if (['CATALOGUE_UPDATED', 'MEDIA_UPDATED', 'COMPANY_UPDATED'].includes(evtName)) {
+          memoryHomeBundle = null;
+          try {
+            localStorage.removeItem(HOME_BUNDLE_CACHE_KEY);
+          } catch {
+            // Ignore
+          }
+        }
         setRefreshTrigger((n) => n + 1);
         if (user?.role_name === 'CUSTOMER') {
           loadCustomerSummary(user);
@@ -507,6 +515,13 @@ export default function App() {
     return logoAsset?.image_url || null;
   }, [companyInfo, siteMedia]);
 
+  const handleUserProfileUpdated = useCallback((updatedUser) => {
+    if (!updatedUser) return;
+    const { token } = getTabAuth();
+    if (token) setTabAuth(token, updatedUser);
+    setUser(updatedUser);
+  }, []);
+
   const syncedSelectedProduct = useMemo(() => {
     if (!selectedProduct) return null;
     return products.find((p) => p.id === selectedProduct.id) || selectedProduct;
@@ -516,6 +531,7 @@ export default function App() {
     <div className="min-vh-100 d-flex flex-column" style={{ backgroundColor: '#F8FAFC' }}>
       <Navbar
         user={user}
+        companyInfo={companyInfo}
         viewMode={viewMode}
         notifications={notifications}
         onLogoGoHome={handleLogoGoHome}
@@ -540,6 +556,7 @@ export default function App() {
         <Sidebar
           mode="drawer"
           user={user}
+          companyInfo={companyInfo}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onGoPublicHome={handleLogoGoHome}
@@ -582,6 +599,7 @@ export default function App() {
         {viewMode === 'admin_login' ? (
           <AdminLoginPage
             currentUser={user}
+            companyInfo={companyInfo}
             onLoginSuccess={handleAuthSuccess}
             onBackHome={handleLogoGoHome}
             onLogout={handleLogout}
@@ -596,6 +614,7 @@ export default function App() {
               requestedTab={requestedPortalTab}
               onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
               onNotificationsSync={setNotifications}
+              onCompanyUpdated={(nextCo) => setCompanyInfo(nextCo)}
               sidebarCollapsed={sidebarCollapsed}
               mobileSidebarOpen={mobileSidebarOpen}
               onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
@@ -605,12 +624,14 @@ export default function App() {
           ) : user.role_name === 'EMPLOYEE' ? (
             <EmployeePortal
               user={user}
+              companyInfo={companyInfo}
               initialBootstrap={initialBootstrap}
               onConsumeBootstrap={() => setInitialBootstrap(null)}
               refreshTrigger={refreshTrigger}
               requestedTab={requestedPortalTab}
               onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
               onNotificationsSync={setNotifications}
+              onUserUpdated={handleUserProfileUpdated}
               sidebarCollapsed={sidebarCollapsed}
               mobileSidebarOpen={mobileSidebarOpen}
               onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
@@ -620,6 +641,7 @@ export default function App() {
           ) : (
             <CustomerPortal
               user={user}
+              companyInfo={companyInfo}
               initialBootstrap={initialBootstrap}
               onConsumeBootstrap={() => setInitialBootstrap(null)}
               refreshTrigger={refreshTrigger}
@@ -629,6 +651,7 @@ export default function App() {
               onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
               onNotificationsSync={setNotifications}
               onBadgeCountSync={setActiveInquiryCount}
+              onUserUpdated={handleUserProfileUpdated}
               sidebarCollapsed={sidebarCollapsed}
               mobileSidebarOpen={mobileSidebarOpen}
               onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
@@ -667,6 +690,7 @@ export default function App() {
       {authModal.open && (
         <AuthModal
           show={authModal.open}
+          companyInfo={companyInfo}
           initialRole={authModal.defaultRole}
           onClose={() => setAuthModal({ open: false, tab: 'login', defaultRole: 'CUSTOMER' })}
           onLoginSuccess={handleAuthSuccess}

@@ -126,6 +126,7 @@ class ProductCreate(BaseModel):
     name: str = Field(..., min_length=2, max_length=150)
     pattern_type: str
     material: str
+    supported_materials: Optional[str] = None
     dimensions_mm: str
     tolerance_grade: str
     surface_finish: str
@@ -144,6 +145,7 @@ class ProductUpdate(BaseModel):
     name: Optional[str] = None
     pattern_type: Optional[str] = None
     material: Optional[str] = None
+    supported_materials: Optional[str] = None
     dimensions_mm: Optional[str] = None
     tolerance_grade: Optional[str] = None
     surface_finish: Optional[str] = None
@@ -394,6 +396,62 @@ class AdminResetPasswordRequest(BaseModel):
 class SystemSettingUpdate(BaseModel):
     value: str = Field(..., min_length=1, max_length=255)
     description: Optional[str] = Field(None, max_length=255)
+
+
+class CompanySettingsUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=2, max_length=150)
+    initials: Optional[str] = Field(None, min_length=1, max_length=20)
+    tagline: Optional[str] = Field(None, max_length=255)
+    address: Optional[str] = None
+    phone_landline: Optional[str] = Field(None, max_length=50)
+    phone_mobile: Optional[str] = Field(None, max_length=50)
+    email: Optional[EmailStr] = None
+    whatsapp_number: Optional[str] = Field(None, max_length=40)
+    maps_url: Optional[str] = Field(None, max_length=500)
+    hero_badge: Optional[str] = Field(None, max_length=200)
+    hero_title: Optional[str] = Field(None, max_length=200)
+    hero_subtitle: Optional[str] = None
+    gstin: Optional[str] = Field(None, max_length=50)
+    state_code: Optional[str] = Field(None, max_length=10)
+    hsn_code: Optional[str] = Field(None, max_length=30)
+    gst_rate_percent: Optional[float] = Field(None, ge=0, le=28)
+    bank_name: Optional[str] = Field(None, max_length=150)
+    bank_branch: Optional[str] = Field(None, max_length=150)
+    bank_account_holder: Optional[str] = Field(None, max_length=150)
+    account_number: Optional[str] = Field(None, max_length=100)
+    ifsc_code: Optional[str] = Field(None, max_length=50)
+    bank_upi_id: Optional[str] = Field(None, max_length=120)
+    default_payment_terms: Optional[str] = Field(None, max_length=255)
+    default_quote_validity_days: Optional[int] = Field(None, ge=1, le=180)
+    catalogue_price_mode: Optional[str] = Field(None, pattern="^(CUSTOM_QUOTE|INDICATIVE_REF)$")
+
+    @field_validator("gstin")
+    @classmethod
+    def check_company_gstin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_gstin(v)
+
+
+class SelfProfileUpdate(BaseModel):
+    full_name: Optional[str] = Field(None, min_length=2, max_length=150)
+    phone: Optional[str] = Field(None, max_length=50)
+    department: Optional[str] = Field(None, max_length=100)
+    company_name: Optional[str] = Field(None, min_length=2, max_length=150)
+    gstin: Optional[str] = Field(None, max_length=50)
+    billing_address: Optional[str] = None
+    shipping_address: Optional[str] = None
+    city: Optional[str] = Field(None, max_length=100)
+    place_of_supply_code: Optional[str] = Field(None, max_length=10)
+    place_of_supply_state: Optional[str] = Field(None, max_length=100)
+
+    @field_validator("phone")
+    @classmethod
+    def check_self_phone(cls, v: Optional[str]) -> Optional[str]:
+        return validate_indian_phone(v)
+
+    @field_validator("gstin")
+    @classmethod
+    def check_self_gstin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_gstin(v)
 
 
 class OrderCancelRequest(BaseModel):

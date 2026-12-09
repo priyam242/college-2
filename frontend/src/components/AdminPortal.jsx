@@ -65,6 +65,7 @@ export default function AdminPortal({
   requestedTab,
   onTabChange,
   onNotificationsSync,
+  onCompanyUpdated,
   sidebarCollapsed = false,
   mobileSidebarOpen = false,
   onCloseMobileSidebar,
@@ -110,6 +111,9 @@ export default function AdminPortal({
   const [auditLogs, setAuditLogs] = useState([]);
   const [sysInfo, setSysInfo] = useState({ settings: [], backups: [], database_backend: '' });
   const [companyInfo, setCompanyInfo] = useState(null);
+  const [companyForm, setCompanyForm] = useState(null);
+  const [savingCompany, setSavingCompany] = useState(false);
+  const [editingCat, setEditingCat] = useState(null);
   const [mediaAssets, setMediaAssets] = useState([]);
   const [usersList, setUsersList] = useState([]);
   const [userRoleFilter, setUserRoleFilter] = useState('ALL');
@@ -200,6 +204,7 @@ export default function AdminPortal({
     name: '',
     pattern_type: 'CNC Metallic Pattern',
     material: 'Aluminium 6061',
+    supported_materials: 'CNC Aluminium 6061, Cast Iron / SG Iron, Seasoned Burma Teak',
     dimensions_mm: '450 x 350 x 220 mm',
     tolerance_grade: '±0.05 mm CNC',
     surface_finish: 'Hard Anodized',
@@ -250,6 +255,35 @@ export default function AdminPortal({
     setAuditLogs(Array.isArray(boot?.audit_logs) ? boot.audit_logs : []);
     setSysInfo(boot?.settings || { settings: [], backups: [], database_backend: boot?.database_backend || '' });
     setCompanyInfo(boot?.company || null);
+    if (boot?.company) {
+      setCompanyForm({
+        name: boot.company.name || '',
+        initials: boot.company.initials || 'KPC',
+        tagline: boot.company.tagline || '',
+        address: boot.company.address || '',
+        phone_landline: boot.company.phone_landline || '',
+        phone_mobile: boot.company.phone_mobile || '',
+        email: boot.company.email || '',
+        whatsapp_number: boot.company.whatsapp_number || '',
+        maps_url: boot.company.maps_url || '',
+        hero_badge: boot.company.hero_badge || '',
+        hero_title: boot.company.hero_title || '',
+        hero_subtitle: boot.company.hero_subtitle || '',
+        gstin: boot.company.gstin || '',
+        state_code: boot.company.state_code || '24',
+        hsn_code: boot.company.hsn_code || '8480',
+        gst_rate_percent: boot.company.gst_rate_percent ?? 18,
+        bank_name: boot.company.bank_name || '',
+        bank_branch: boot.company.bank_branch || '',
+        bank_account_holder: boot.company.bank_account_holder || '',
+        account_number: boot.company.account_number || '',
+        ifsc_code: boot.company.ifsc_code || '',
+        bank_upi_id: boot.company.bank_upi_id || '',
+        default_payment_terms: boot.company.default_payment_terms || '',
+        default_quote_validity_days: boot.company.default_quote_validity_days ?? 15,
+        catalogue_price_mode: boot.company.catalogue_price_mode || 'CUSTOM_QUOTE',
+      });
+    }
     setMediaAssets(Array.isArray(boot?.media_assets) ? boot.media_assets : []);
     if (Array.isArray(boot?.notifications)) {
       onNotificationsSync?.(boot.notifications);
@@ -557,6 +591,57 @@ export default function AdminPortal({
     }
   };
 
+  const handleSaveCategory = async (e) => {
+    e.preventDefault();
+    if (!editingCat || !editingCat.name?.trim()) return;
+    try {
+      await apiFetch(`/api/catalogue/categories/${editingCat.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: editingCat.name.trim(),
+          description: editingCat.description || '',
+          status: editingCat.status || 'ACTIVE',
+        }),
+      });
+      setEditingCat(null);
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
+      setFeedback('Category updated.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Category Error: ${err.message}`);
+    }
+  };
+
+  const handleSaveCompanySettings = async (e) => {
+    e.preventDefault();
+    if (!companyForm) return;
+    if (companyForm.gstin && !isValidGSTIN(companyForm.gstin)) {
+      setFeedback('Company Settings Error: Invalid 15-character Indian GSTIN.');
+      return;
+    }
+    setSavingCompany(true);
+    try {
+      const updated = await apiFetch('/api/admin/company', {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...companyForm,
+          gst_rate_percent: Number(companyForm.gst_rate_percent ?? 18),
+          default_quote_validity_days: Number(companyForm.default_quote_validity_days || 15),
+        }),
+      });
+      setCompanyInfo(updated);
+      onCompanyUpdated?.(updated);
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', { company_updated: true });
+      realtimeBus.publishLocal('COMPANY_UPDATED', updated);
+      setFeedback('Company Profile, WhatsApp, Hero & Invoice Bank Settings updated live!');
+      await loadAll(true);
+    } catch (err) {
+      setFeedback(`Company Settings Error: ${err.message}`);
+    } finally {
+      setSavingCompany(false);
+    }
+  };
+
   const handleDeleteCategory = async (catId) => {
     try {
       await apiFetch(`/api/catalogue/categories/${catId}`, { method: 'DELETE' });
@@ -627,6 +712,7 @@ export default function AdminPortal({
           name: editingProd.name,
           pattern_type: editingProd.pattern_type,
           material: editingProd.material,
+          supported_materials: editingProd.supported_materials || editingProd.material,
           dimensions_mm: editingProd.dimensions_mm,
           tolerance_grade: editingProd.tolerance_grade,
           surface_finish: editingProd.surface_finish,
@@ -1102,6 +1188,7 @@ export default function AdminPortal({
         mode="portal"
         role="ADMIN"
         user={user}
+        companyInfo={companyInfo}
         activeKey={tab}
         onSelect={handleSelectTab}
         groups={adminSidebarGroups}
@@ -1593,6 +1680,48 @@ export default function AdminPortal({
                     />
                   </div>
                 </div>
+                <div className="row g-2 mb-2">
+                  <div className="col-6">
+                    <label className="form-label small fw-semibold mb-1">Dimensions (mm)</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="450 x 350 x 220 mm"
+                      value={newProd.dimensions_mm}
+                      onChange={(e) => setNewProd({ ...newProd, dimensions_mm: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small fw-semibold mb-1">Accuracy / Tolerance</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="±0.05 mm CNC"
+                      value={newProd.tolerance_grade}
+                      onChange={(e) => setNewProd({ ...newProd, tolerance_grade: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="mb-2">
+                  <label className="form-label small fw-semibold mb-1">Application / Castings</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    placeholder="Pumps, Valves, Gearboxes"
+                    value={newProd.application}
+                    onChange={(e) => setNewProd({ ...newProd, application: e.target.value })}
+                  />
+                </div>
+                <div className="mb-2">
+                  <label className="form-label small fw-semibold mb-1">Supported Material Options (Comma-separated)</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    placeholder="Seasoned Burma Teak, CNC Aluminium 6061, Cast Iron"
+                    value={newProd.supported_materials}
+                    onChange={(e) => setNewProd({ ...newProd, supported_materials: e.target.value })}
+                  />
+                </div>
                 <div className="mb-2">
                   <label className="form-label small fw-semibold mb-1">Technical Specifications *</label>
                   <textarea
@@ -1651,16 +1780,64 @@ export default function AdminPortal({
                 <div className="d-grid gap-2 small" style={{ maxHeight: '240px', overflowY: 'auto' }}>
                   {categories.map((c) => (
                     <div key={c.id} className="border rounded p-2 bg-light">
-                      <div className="d-flex justify-content-between align-items-center fw-semibold">
-                        <span>{c.name}</span>
-                        <button
-                          className="btn btn-link btn-sm text-danger p-0"
-                          title="Delete Category"
-                          onClick={() => handleDeleteCategory(c.id)}
-                        >
-                          <i className="bi bi-trash"></i>
-                        </button>
-                      </div>
+                      {editingCat && editingCat.id === c.id ? (
+                        <form onSubmit={handleSaveCategory} className="d-grid gap-1">
+                          <input
+                            type="text"
+                            className="form-control form-control-sm"
+                            value={editingCat.name}
+                            onChange={(e) => setEditingCat({ ...editingCat, name: e.target.value })}
+                            required
+                          />
+                          <div className="d-flex gap-1">
+                            <select
+                              className="form-select form-select-sm"
+                              value={editingCat.status || 'ACTIVE'}
+                              onChange={(e) => setEditingCat({ ...editingCat, status: e.target.value })}
+                            >
+                              <option value="ACTIVE">ACTIVE</option>
+                              <option value="HIDDEN">HIDDEN</option>
+                            </select>
+                            <button type="submit" className="btn btn-sm btn-kpc-cobalt px-2">Save</button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-secondary px-2"
+                              onClick={() => setEditingCat(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <div className="d-flex justify-content-between align-items-center fw-semibold">
+                          <span>
+                            {c.name}{' '}
+                            {c.status !== 'ACTIVE' && (
+                              <span className="badge bg-secondary font-mono" style={{ fontSize: '0.65rem' }}>
+                                {c.status}
+                              </span>
+                            )}
+                          </span>
+                          <div className="d-flex align-items-center gap-2">
+                            <button
+                              type="button"
+                              className="btn btn-link btn-sm text-kpc-cobalt p-0"
+                              title="Edit Category"
+                              onClick={() => setEditingCat({ ...c })}
+                            >
+                              <i className="bi bi-pencil"></i>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-link btn-sm text-danger p-0"
+                              title="Delete Category"
+                              onClick={() => handleDeleteCategory(c.id)}
+                            >
+                              <i className="bi bi-trash"></i>
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       {c.sub_categories && c.sub_categories.length > 0 && (
                         <div className="d-flex flex-wrap gap-1 mt-1">
                           {c.sub_categories.map((sc) => (
@@ -2322,7 +2499,277 @@ export default function AdminPortal({
 
       {/* 7. Audit Logs, Backup & Account Security */}
       {tab === 'audit' && (
-        <div className="row g-4">
+        <div className="d-grid gap-4">
+          {/* Dynamic Company Profile, WhatsApp, Hero & Invoice Bank Master Settings */}
+          {companyForm && (
+            <form onSubmit={handleSaveCompanySettings} className="kpc-card p-4">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
+                <div>
+                  <h5 className="fw-bold text-kpc-slate mb-0">
+                    <i className="bi bi-building-gear text-kpc-cobalt me-2"></i>
+                    Company Profile, WhatsApp, Hero &amp; Invoice Bank Settings
+                  </h5>
+                  <small className="text-muted">
+                    Changes update the public website, product WhatsApp CTA, A4 quotations, delivery challans, and GST tax invoices live.
+                  </small>
+                </div>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt fw-semibold px-3" disabled={savingCompany}>
+                  <i className="bi bi-check2-circle me-1"></i>
+                  {savingCompany ? 'Saving Settings...' : 'Save Company & Site Settings'}
+                </button>
+              </div>
+
+              <div className="row g-3 small">
+                <div className="col-md-4">
+                  <label className="form-label fw-semibold mb-1">Company Name</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={companyForm.name}
+                    onChange={(e) => setCompanyForm({ ...companyForm, name: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="col-md-2">
+                  <label className="form-label fw-semibold mb-1">Short Initials</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    value={companyForm.initials}
+                    onChange={(e) => setCompanyForm({ ...companyForm, initials: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="col-md-6">
+                  <label className="form-label fw-semibold mb-1">Brand Tagline</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={companyForm.tagline}
+                    onChange={(e) => setCompanyForm({ ...companyForm, tagline: e.target.value })}
+                    required
+                  />
+                </div>
+
+                <div className="col-md-6">
+                  <label className="form-label fw-semibold mb-1">Plant Address</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={companyForm.address}
+                    onChange={(e) => setCompanyForm({ ...companyForm, address: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="col-md-3">
+                  <label className="form-label fw-semibold mb-1">Landline / Desk Phone</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    value={companyForm.phone_landline}
+                    onChange={(e) => setCompanyForm({ ...companyForm, phone_landline: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-3">
+                  <label className="form-label fw-semibold mb-1">Primary Mobile Phone</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    value={companyForm.phone_mobile}
+                    onChange={(e) => setCompanyForm({ ...companyForm, phone_mobile: e.target.value })}
+                  />
+                </div>
+
+                <div className="col-md-4">
+                  <label className="form-label fw-semibold mb-1">Official Email</label>
+                  <input
+                    type="email"
+                    className="form-control form-control-sm"
+                    value={companyForm.email}
+                    onChange={(e) => setCompanyForm({ ...companyForm, email: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="col-md-4">
+                  <label className="form-label fw-semibold mb-1">WhatsApp Business Number (Digits + Country Code)</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    placeholder="e.g. 919979231737 (leave blank to hide)"
+                    value={companyForm.whatsapp_number}
+                    onChange={(e) => setCompanyForm({ ...companyForm, whatsapp_number: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-4">
+                  <label className="form-label fw-semibold mb-1">Google Maps Plant URL</label>
+                  <input
+                    type="url"
+                    className="form-control form-control-sm"
+                    value={companyForm.maps_url}
+                    onChange={(e) => setCompanyForm({ ...companyForm, maps_url: e.target.value })}
+                  />
+                </div>
+
+                <div className="col-md-4">
+                  <label className="form-label fw-semibold mb-1">Hero Location / GST Badge</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={companyForm.hero_badge}
+                    onChange={(e) => setCompanyForm({ ...companyForm, hero_badge: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-4">
+                  <label className="form-label fw-semibold mb-1">Public Hero Main Headline</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={companyForm.hero_title}
+                    onChange={(e) => setCompanyForm({ ...companyForm, hero_title: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-4">
+                  <label className="form-label fw-semibold mb-1">Public Catalogue Pricing Display</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={companyForm.catalogue_price_mode}
+                    onChange={(e) => setCompanyForm({ ...companyForm, catalogue_price_mode: e.target.value })}
+                  >
+                    <option value="CUSTOM_QUOTE">Custom B2B Quotation Only</option>
+                    <option value="INDICATIVE_REF">Show Indicative Starting Reference Price</option>
+                  </select>
+                </div>
+                <div className="col-12">
+                  <label className="form-label fw-semibold mb-1">Public Hero Subtitle</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={companyForm.hero_subtitle}
+                    onChange={(e) => setCompanyForm({ ...companyForm, hero_subtitle: e.target.value })}
+                  />
+                </div>
+
+                <div className="col-12 border-top pt-2 mt-2">
+                  <span className="badge bg-kpc-slate font-mono">GST TAXATION &amp; OFFICIAL INVOICE BANK DETAILS</span>
+                </div>
+
+                <div className="col-md-3">
+                  <label className="form-label fw-semibold mb-1">Plant GSTIN</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    value={companyForm.gstin}
+                    onChange={(e) => setCompanyForm({ ...companyForm, gstin: e.target.value.toUpperCase() })}
+                  />
+                </div>
+                <div className="col-md-2">
+                  <label className="form-label fw-semibold mb-1">State Code</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    value={companyForm.state_code}
+                    onChange={(e) => setCompanyForm({ ...companyForm, state_code: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-2">
+                  <label className="form-label fw-semibold mb-1">Default HSN</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    value={companyForm.hsn_code}
+                    onChange={(e) => setCompanyForm({ ...companyForm, hsn_code: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-2">
+                  <label className="form-label fw-semibold mb-1">GST Rate (%)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    className="form-control form-control-sm font-mono"
+                    value={companyForm.gst_rate_percent}
+                    onChange={(e) => setCompanyForm({ ...companyForm, gst_rate_percent: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-3">
+                  <label className="form-label fw-semibold mb-1">Quote Validity (Days)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    className="form-control form-control-sm font-mono"
+                    value={companyForm.default_quote_validity_days}
+                    onChange={(e) => setCompanyForm({ ...companyForm, default_quote_validity_days: e.target.value })}
+                  />
+                </div>
+
+                <div className="col-md-4">
+                  <label className="form-label fw-semibold mb-1">Bank Name</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={companyForm.bank_name}
+                    onChange={(e) => setCompanyForm({ ...companyForm, bank_name: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-4">
+                  <label className="form-label fw-semibold mb-1">Bank Branch</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={companyForm.bank_branch}
+                    onChange={(e) => setCompanyForm({ ...companyForm, bank_branch: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-4">
+                  <label className="form-label fw-semibold mb-1">Account Holder Name</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={companyForm.bank_account_holder}
+                    onChange={(e) => setCompanyForm({ ...companyForm, bank_account_holder: e.target.value })}
+                  />
+                </div>
+
+                <div className="col-md-3">
+                  <label className="form-label fw-semibold mb-1">Account Number</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    value={companyForm.account_number}
+                    onChange={(e) => setCompanyForm({ ...companyForm, account_number: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-3">
+                  <label className="form-label fw-semibold mb-1">IFSC Code</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    value={companyForm.ifsc_code}
+                    onChange={(e) => setCompanyForm({ ...companyForm, ifsc_code: e.target.value.toUpperCase() })}
+                  />
+                </div>
+                <div className="col-md-3">
+                  <label className="form-label fw-semibold mb-1">UPI ID</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    value={companyForm.bank_upi_id}
+                    onChange={(e) => setCompanyForm({ ...companyForm, bank_upi_id: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-3">
+                  <label className="form-label fw-semibold mb-1">Default Payment Terms</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={companyForm.default_payment_terms}
+                    onChange={(e) => setCompanyForm({ ...companyForm, default_payment_terms: e.target.value })}
+                  />
+                </div>
+              </div>
+            </form>
+          )}
+
+          <div className="row g-4">
           <div className="col-lg-7">
             <div className="kpc-card p-3">
               <h6 className="fw-bold text-kpc-slate">System Audit Logs (Immutable Trail)</h6>
@@ -2395,6 +2842,7 @@ export default function AdminPortal({
                 ))
               )}
             </div>
+          </div>
           </div>
         </div>
       )}
@@ -2490,7 +2938,7 @@ export default function AdminPortal({
           </div>
           <div className="col-lg-8">
             <div className="kpc-card p-3">
-              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                 <h6 className="fw-bold text-kpc-slate mb-0">
                   Registered Accounts &amp; Staff Directory ({usersList.length})
                 </h6>
@@ -2510,6 +2958,10 @@ export default function AdminPortal({
                     </button>
                   ))}
                 </div>
+              </div>
+              <div className="alert alert-light border small py-2 mb-3 text-muted">
+                <i className="bi bi-shield-lock-fill text-kpc-slate me-1"></i>
+                <strong>Privacy Lock:</strong> Customer &amp; Employee personal details (Name, Phone, Email, Address, GSTIN) can only be edited by the account holder themselves. Administration manages Staff Creation, Access Activation, Password Resets, and Account Removal only.
               </div>
               <div className="table-responsive">
                 <table className="table table-sm align-middle small mb-0">
@@ -3147,7 +3599,7 @@ export default function AdminPortal({
                 </div>
                 <div className="row g-2 mb-2">
                   <div className="col-md-4">
-                    <label className="form-label small">Material</label>
+                    <label className="form-label small">Primary Material</label>
                     <input
                       type="text"
                       className="form-control form-control-sm"
@@ -3173,6 +3625,45 @@ export default function AdminPortal({
                       onChange={(e) => setEditingProd({ ...editingProd, tolerance_grade: e.target.value })}
                     />
                   </div>
+                </div>
+                <div className="row g-2 mb-2">
+                  <div className="col-md-4">
+                    <label className="form-label small">Pattern Type</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={editingProd.pattern_type || ''}
+                      onChange={(e) => setEditingProd({ ...editingProd, pattern_type: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small">Surface Finish</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={editingProd.surface_finish || ''}
+                      onChange={(e) => setEditingProd({ ...editingProd, surface_finish: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label small">Typical Castings / Application</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={editingProd.application || ''}
+                      onChange={(e) => setEditingProd({ ...editingProd, application: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="mb-2">
+                  <label className="form-label small">Supported Materials (Comma-separated)</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={editingProd.supported_materials || ''}
+                    onChange={(e) => setEditingProd({ ...editingProd, supported_materials: e.target.value })}
+                    placeholder="Seasoned Burma Teak, CNC Aluminium 6061, Cast Iron / SG Iron"
+                  />
                 </div>
                 <div className="row g-2 mb-2">
                   <div className="col-md-4">
@@ -3432,6 +3923,7 @@ export default function AdminPortal({
       {selectedChallanOrder && (
         <ChallanModal
           order={selectedChallanOrder}
+          companyInfo={companyInfo}
           onClose={() => setSelectedChallanOrder(null)}
         />
       )}
@@ -3439,6 +3931,7 @@ export default function AdminPortal({
       <InvoiceModal
         invoice={selectedInvoice}
         quotation={selectedQuotePrint}
+        companyInfo={companyInfo}
         canPay={false}
         onClose={() => {
           setSelectedInvoice(null);
@@ -3457,6 +3950,7 @@ export default function AdminPortal({
       {jobCardModalJob && (
         <JobCardModal
           job={jobCardModalJob}
+          companyInfo={companyInfo}
           onClose={() => setJobCardModalJob(null)}
         />
       )}

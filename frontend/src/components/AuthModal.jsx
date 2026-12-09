@@ -5,7 +5,7 @@ import { validateEmailFormat, validateIndianPhone } from '../utils/validators';
 import KPCLogo from './KPCLogo';
 import PasswordInput from './PasswordInput';
 
-export default function AuthModal({ show, onClose, onLoginSuccess, initialRole = 'CUSTOMER', authNotice = '' }) {
+export default function AuthModal({ show, companyInfo = null, onClose, onLoginSuccess, initialRole = 'CUSTOMER', authNotice = '' }) {
   const [loginRole, setLoginRole] = useState(initialRole || 'CUSTOMER');
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [email, setEmail] = useState('');
@@ -119,9 +119,9 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
                 <KPCLogo size={38} />
               </div>
               <div>
-                <h5 className="modal-title mb-0 fw-bold">{KPC_BRAND.name}</h5>
+                <h5 className="modal-title mb-0 fw-bold">{companyInfo?.name || KPC_BRAND.name}</h5>
                 <small style={{ color: '#94A3B8', fontSize: '0.78rem' }}>
-                  Foundry Pattern Ordering, Custom CAD RFQs &amp; Workshop ERP
+                  {companyInfo?.tagline || 'Foundry Pattern Ordering, Custom CAD RFQs & Workshop ERP'}
                 </small>
               </div>
             </div>

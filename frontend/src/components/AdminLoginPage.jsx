@@ -4,7 +4,7 @@ import { apiFetch, setTabAuth } from '../services/api';
 import KPCLogo from './KPCLogo';
 import PasswordInput from './PasswordInput';
 
-export default function AdminLoginPage({ currentUser, onLoginSuccess, onBackHome, onLogout }) {
+export default function AdminLoginPage({ currentUser, companyInfo = null, onLoginSuccess, onBackHome, onLogout }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -59,7 +59,7 @@ export default function AdminLoginPage({ currentUser, onLoginSuccess, onBackHome
               <div className="font-mono text-kpc-amber" style={{ fontSize: '0.7rem', letterSpacing: '0.08em' }}>
                 EXECUTIVE ADMINISTRATION
               </div>
-              <h5 className="fw-bold mb-0">{KPC_BRAND.name}</h5>
+              <h5 className="fw-bold mb-0">{companyInfo?.name || KPC_BRAND.name}</h5>
             </div>
           </div>
         </div>

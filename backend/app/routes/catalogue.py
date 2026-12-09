@@ -50,6 +50,10 @@ def _serialize_product(p: Product) -> dict:
     )
     sorted_imgs = sorted(p.images, key=lambda img: (not img.is_primary, img.id))
     primary_url = sorted_imgs[0].image_url if sorted_imgs else "/api/catalogue/images/crankcase.svg"
+    raw_supported = getattr(p, "supported_materials", None) or ""
+    materials_list = [m.strip() for m in raw_supported.split(",") if m.strip()]
+    if not materials_list and p.material:
+        materials_list = [p.material.strip()]
     return {
         "id": p.id,
         "sku": p.sku,
@@ -60,6 +64,8 @@ def _serialize_product(p: Product) -> dict:
         "sub_category_name": p.sub_category.name if p.sub_category else None,
         "pattern_type": p.pattern_type,
         "material": p.material,
+        "supported_materials": ", ".join(materials_list),
+        "supported_materials_list": materials_list,
         "dimensions_mm": p.dimensions_mm,
         "tolerance_grade": p.tolerance_grade,
         "surface_finish": p.surface_finish,

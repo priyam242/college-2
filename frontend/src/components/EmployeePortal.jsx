@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { apiBootstrapOnce, apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { compressImageFile } from '../utils/imageCompressor';
+import { validateIndianPhone } from '../utils/validators';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
 import JobCardModal from './JobCardModal';
@@ -23,11 +24,13 @@ function getJobSimpleStatus(job) {
 
 export default function EmployeePortal({
   user,
+  companyInfo = null,
   initialBootstrap = null,
   refreshTrigger,
   requestedTab,
   onTabChange,
   onNotificationsSync,
+  onUserUpdated,
   sidebarCollapsed = false,
   mobileSidebarOpen = false,
   onCloseMobileSidebar,
@@ -45,6 +48,12 @@ export default function EmployeePortal({
   const [connError, setConnError] = useState(false);
   const [previewDoc, setPreviewDoc] = useState(null);
   const [jobCardModalJob, setJobCardModalJob] = useState(null);
+  const [ownProfile, setOwnProfile] = useState({
+    full_name: user?.full_name || '',
+    phone: user?.phone || '',
+    department: user?.department || 'CNC & Pattern Fabrication',
+  });
+  const [savingOwnProfile, setSavingOwnProfile] = useState(false);
   const hasLoadedRef = useRef(false);
   const lastBootstrapRef = useRef(null);
   const lastRefreshRef = useRef(refreshTrigger);
@@ -247,6 +256,7 @@ export default function EmployeePortal({
         mode="portal"
         role="EMPLOYEE"
         user={user}
+        companyInfo={companyInfo}
         activeKey={tab}
         onSelect={handleSelectTab}
         groups={employeeSidebarGroups}
@@ -726,19 +736,74 @@ export default function EmployeePortal({
 
         {tab === 'profile' && (
           <div className="row g-4">
-            <div className="col-md-5">
-              <div className="kpc-card p-4 h-100">
+            <div className="col-md-6">
+              <form
+                className="kpc-card p-4 h-100"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const phoneErr = validateIndianPhone(ownProfile.phone, false);
+                  if (phoneErr) {
+                    setFeedback(`Profile Error: ${phoneErr}`);
+                    return;
+                  }
+                  setSavingOwnProfile(true);
+                  try {
+                    const updated = await apiFetch('/api/auth/profile', {
+                      method: 'PUT',
+                      body: JSON.stringify(ownProfile),
+                    });
+                    onUserUpdated?.(updated);
+                    setFeedback('Your craftsman profile details updated.');
+                  } catch (err) {
+                    setFeedback(`Profile Error: ${err.message}`);
+                  } finally {
+                    setSavingOwnProfile(false);
+                  }
+                }}
+              >
                 <span className="badge bg-kpc-slate font-mono mb-2">WORKSHOP CRAFTSMAN PROFILE</span>
                 <h5 className="fw-bold text-kpc-slate mb-3">{user.full_name}</h5>
-                <div className="small d-grid gap-2">
-                  <div><strong>Email:</strong> <span className="font-mono">{user.email}</span></div>
-                  <div><strong>Department / Bay:</strong> {user.department || 'CNC & Pattern Fabrication'}</div>
-                  <div><strong>Role:</strong> <span className="badge bg-kpc-cobalt font-mono">{user.role_name}</span></div>
-                  <div><strong>Unit Location:</strong> L/564, G.I.D.C. Estate, Odhav, Ahmedabad</div>
+                <div className="small text-muted mb-3">
+                  Email: <span className="font-mono">{user.email}</span> &bull; Role:{' '}
+                  <span className="badge bg-kpc-cobalt font-mono">{user.role_name}</span>
                 </div>
-              </div>
+                <div className="d-grid gap-2 mb-3">
+                  <div>
+                    <label className="form-label small fw-semibold mb-1">Full Name *</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={ownProfile.full_name}
+                      onChange={(e) => setOwnProfile({ ...ownProfile, full_name: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label small fw-semibold mb-1">Mobile Phone</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="+91 98..."
+                      value={ownProfile.phone}
+                      onChange={(e) => setOwnProfile({ ...ownProfile, phone: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label small fw-semibold mb-1">Shop Bay / Department</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={ownProfile.department}
+                      onChange={(e) => setOwnProfile({ ...ownProfile, department: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt" disabled={savingOwnProfile}>
+                  {savingOwnProfile ? 'Saving...' : 'Save My Profile'}
+                </button>
+              </form>
             </div>
-            <div className="col-md-7">
+            <div className="col-md-6">
               <ChangePasswordCard />
             </div>
           </div>
@@ -755,6 +820,7 @@ export default function EmployeePortal({
         {jobCardModalJob && (
           <JobCardModal
             job={jobCardModalJob}
+            companyInfo={companyInfo}
             onClose={() => setJobCardModalJob(null)}
           />
         )}

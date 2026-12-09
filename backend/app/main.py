@@ -54,7 +54,7 @@ from app.ws_manager import ws_manager
 
 logger = logging.getLogger("kpc.main")
 _BOOTSTRAPPED = False
-DB_SCHEMA_VERSION = "2026.12.v10"
+DB_SCHEMA_VERSION = "2026.12.v11"
 
 
 def _default_sql_literal(col, dialect_name: str = "") -> Optional[str]:
@@ -315,6 +315,50 @@ def repair_seeded_media_duplicates_and_order(db: Session) -> dict:
     return {"updated_images": updated_images, "reordered_gallery": reordered_gallery}
 
 
+def fill_company_and_product_defaults(db: Session) -> None:
+    """Backfill newly introduced Company & Product fields on pre-existing databases without overwriting custom values."""
+    from .models import Company, Product
+
+    company = db.query(Company).first()
+    if company:
+        defaults = {
+            "hsn_code": "8480",
+            "gst_rate_percent": 18.0,
+            "whatsapp_number": "919979231737",
+            "maps_url": "https://www.google.com/maps/search/?api=1&query=L%2F564+G.I.D.C.+Estate+Odhav+Ahmedabad+382415",
+            "hero_badge": f"Odhav G.I.D.C., Ahmedabad • GSTIN: {company.gstin or '24AAEFK7650C1ZM'}",
+            "hero_title": "Precision Wooden & Metallic Foundry Patterns",
+            "hero_subtitle": "Custom CNC Aluminium, Cast Iron, Match Plates, Core Boxes & Seasoned Burma Teak patterns engineered to your CAD drawings.",
+            "bank_branch": "Odhav Industrial Estate Branch",
+            "bank_account_holder": company.name or "Khodel Pattern Craft",
+            "bank_upi_id": "khodelpattern@sbi",
+            "default_payment_terms": "50% Advance, 50% Against Inspection Before Dispatch",
+            "default_quote_validity_days": 15,
+        }
+        changed = False
+        for attr, val in defaults.items():
+            cur = getattr(company, attr, None)
+            if cur is None or cur == "":
+                setattr(company, attr, val)
+                changed = True
+        if changed:
+            db.commit()
+
+    products = db.query(Product).all()
+    prod_changed = False
+    for p in products:
+        if not p.supported_materials:
+            if "teak" in (p.material or "").lower() or "wood" in (p.material or "").lower():
+                p.supported_materials = f"{p.material}, Pine / Hardwood, Epoxy / Resin"
+            elif "aluminium" in (p.material or "").lower() or "aluminum" in (p.material or "").lower():
+                p.supported_materials = f"{p.material}, Cast Iron / SG Iron, Mild Steel"
+            else:
+                p.supported_materials = f"{p.material}, CNC Aluminium 6061, Seasoned Burma Teak"
+            prod_changed = True
+    if prod_changed:
+        db.commit()
+
+
 def ensure_database_initialized() -> None:
     global _BOOTSTRAPPED
     if _BOOTSTRAPPED:
@@ -345,6 +389,7 @@ def ensure_database_initialized() -> None:
         repair_default_accounts(db)
         cleanup_legacy_demo_rows(db)
         repair_seeded_media_duplicates_and_order(db)
+        fill_company_and_product_defaults(db)
         ver_row = db.query(SystemSetting).filter(SystemSetting.key == "db_schema_version").first()
         if ver_row:
             ver_row.value = DB_SCHEMA_VERSION

@@ -3,7 +3,7 @@ import { KPC_BRAND, formatINR } from '../constants';
 import { apiFetch } from '../services/api';
 
 const PORTFOLIO_FILTERS = ['All', 'Wooden Tooling', 'Metallic CNC', 'Core Boxes', 'Quality Inspection'];
-const ODHAV_MAPS_URL =
+const DEFAULT_MAPS_URL =
   'https://www.google.com/maps/search/?api=1&query=L%2F564+G.I.D.C.+Estate+Odhav+Ahmedabad+382415';
 
 function ProductCardImageCarousel({ product }) {
@@ -478,18 +478,27 @@ export default function VisitorPortal({
     </section>
   );
 
-  const renderIndustrialFooter = () => (
+  const renderIndustrialFooter = () => {
+    const brandName = companyInfo?.name || KPC_BRAND.name;
+    const brandAddress = companyInfo?.address || KPC_BRAND.address;
+    const brandLandline = companyInfo?.phone_landline || KPC_BRAND.phoneLandline;
+    const brandMobile = companyInfo?.phone_mobile || KPC_BRAND.phoneMobile;
+    const brandGstin = companyInfo?.gstin || KPC_BRAND.gstin;
+    const brandStateCode = companyInfo?.state_code || KPC_BRAND.stateCode;
+    const brandHsn = companyInfo?.hsn_code || '8480';
+    const mapsUrl = companyInfo?.maps_url || DEFAULT_MAPS_URL;
+    return (
     <footer className="kpc-footer mt-auto py-5" style={{ backgroundColor: '#0B132B', color: '#E2E8F0' }}>
       <div className="container">
         <div className="row g-4 align-items-start">
           <div className="col-lg-5">
-            <h5 className="fw-bold text-white mb-2">{KPC_BRAND.name}</h5>
-            <p className="small text-white-50 mb-2">{KPC_BRAND.address}</p>
+            <h5 className="fw-bold text-white mb-2">{brandName}</h5>
+            <p className="small text-white-50 mb-2">{brandAddress}</p>
             <div className="small font-mono text-white-75 mb-1">
-              Phone: {KPC_BRAND.phoneLandline} | {KPC_BRAND.phoneMobile}
+              Phone: {brandLandline} | {brandMobile}
             </div>
             <div className="small font-mono text-kpc-amber">
-              GSTIN: {KPC_BRAND.gstin} (Gujarat - 24 | HSN 8480)
+              GSTIN: {brandGstin} (State {brandStateCode} | HSN {brandHsn})
             </div>
           </div>
           <div className="col-6 col-lg-3">
@@ -539,7 +548,7 @@ export default function VisitorPortal({
             </p>
             <div className="d-flex flex-wrap gap-2">
               <a
-                href={ODHAV_MAPS_URL}
+                href={mapsUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="btn btn-sm btn-outline-light"
@@ -551,7 +560,8 @@ export default function VisitorPortal({
         </div>
       </div>
     </footer>
-  );
+    );
+  };
 
   return (
     <div className="d-flex flex-column min-vh-100">
@@ -564,14 +574,14 @@ export default function VisitorPortal({
               <div className="row align-items-center g-5">
                 <div className="col-lg-6">
                   <div className="font-mono small mb-2" style={{ color: '#93C5FD' }}>
-                    Odhav G.I.D.C., Ahmedabad &bull; GSTIN: {KPC_BRAND.gstin}
+                    {companyInfo?.hero_badge || `Odhav G.I.D.C., Ahmedabad • GSTIN: ${companyInfo?.gstin || KPC_BRAND.gstin}`}
                   </div>
                   <h1 className="display-5 fw-bold mb-3 text-white">
-                    Precision Wooden &amp; Metallic Foundry Patterns
+                    {companyInfo?.hero_title || 'Precision Wooden & Metallic Foundry Patterns'}
                   </h1>
                   <p className="text-white-75 mb-4" style={{ fontSize: '1.06rem', lineHeight: '1.65' }}>
-                    Custom CNC Aluminium, Cast Iron, Match Plates, Core Boxes &amp; Seasoned Burma Teak patterns
-                    engineered to your CAD drawings.
+                    {companyInfo?.hero_subtitle ||
+                      'Custom CNC Aluminium, Cast Iron, Match Plates, Core Boxes & Seasoned Burma Teak patterns engineered to your CAD drawings.'}
                   </p>
                   <div className="d-flex flex-wrap gap-3">
                     <a href="#catalogue" className="btn btn-kpc-amber btn-lg fw-semibold px-4">
@@ -876,15 +886,15 @@ export default function VisitorPortal({
                   <div>
                     <h4 className="fw-bold text-kpc-slate mb-3">Odhav G.I.D.C. Plant &amp; Engineering Desk</h4>
                     <p className="small text-muted">
-                      <strong>{KPC_BRAND.name}</strong> ({KPC_BRAND.address}) manufactures precision wooden and metallic
+                      <strong>{companyInfo?.name || KPC_BRAND.name}</strong> ({companyInfo?.address || KPC_BRAND.address}) manufactures precision wooden and metallic
                       foundry patterns for pumps, valves, automotive blocks, and industrial gearboxes across India.
                     </p>
                     <div className="small font-mono mb-3">
-                      <div>Phone: {KPC_BRAND.phoneLandline} | {KPC_BRAND.phoneMobile}</div>
-                      <div>GSTIN: {KPC_BRAND.gstin} (Gujarat - 24 | HSN 8480)</div>
+                      <div>Phone: {companyInfo?.phone_landline || KPC_BRAND.phoneLandline} | {companyInfo?.phone_mobile || KPC_BRAND.phoneMobile}</div>
+                      <div>GSTIN: {companyInfo?.gstin || KPC_BRAND.gstin} (State {companyInfo?.state_code || KPC_BRAND.stateCode} | HSN {companyInfo?.hsn_code || '8480'})</div>
                     </div>
                     <a
-                      href={ODHAV_MAPS_URL}
+                      href={companyInfo?.maps_url || DEFAULT_MAPS_URL}
                       target="_blank"
                       rel="noreferrer"
                       className="btn btn-sm btn-outline-kpc-cobalt"

@@ -4,6 +4,7 @@ import { cleanUserDisplayName } from './Sidebar';
 
 export default function Navbar({
   user,
+  companyInfo = null,
   viewMode,
   notifications = [],
   onLogoGoHome,
@@ -74,13 +75,13 @@ export default function Navbar({
                 className="fw-bold text-white text-nowrap"
                 style={{ fontSize: '0.98rem', letterSpacing: '-0.01em' }}
               >
-                Khodel Pattern Craft
+                {companyInfo?.name || 'Khodel Pattern Craft'}
               </div>
               <div
                 className="font-mono text-white-50 d-none d-lg-block text-nowrap"
                 style={{ fontSize: '0.67rem' }}
               >
-                Precision Foundry Patterns · CNC &amp; Wood
+                {companyInfo?.tagline || 'Precision Foundry Patterns · CNC & Wood'}
               </div>
             </div>
           </button>

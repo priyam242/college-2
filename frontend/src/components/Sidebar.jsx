@@ -12,6 +12,7 @@ export default function Sidebar({
   mode = 'portal', // 'portal' | 'drawer'
   role = 'CUSTOMER',
   user = null,
+  companyInfo = null,
   activeKey = '',
   onSelect,
   groups = [],
@@ -61,7 +62,7 @@ export default function Sidebar({
         >
           <div className="kpc-sidebar-header d-flex justify-content-between align-items-center">
             <div>
-              <div className="fw-bold text-white small">Khodel Pattern Craft</div>
+              <div className="fw-bold text-white small">{companyInfo?.name || 'Khodel Pattern Craft'}</div>
               <div className="font-mono text-white-50" style={{ fontSize: '0.68rem' }}>
                 G.I.D.C. ODHAV &bull; AHMEDABAD
               </div>

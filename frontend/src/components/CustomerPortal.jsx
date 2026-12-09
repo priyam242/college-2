@@ -11,6 +11,7 @@ import {
 import { apiBootstrapOnce, apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { validateCadFiles } from '../utils/imageCompressor';
+import { validateIndianPhone } from '../utils/validators';
 import InvoiceModal from './InvoiceModal';
 import ChallanModal from './ChallanModal';
 import CADPreviewModal from './CADPreviewModal';
@@ -114,6 +115,7 @@ function SimpleCustomerOrderTracker({ order }) {
 
 export default function CustomerPortal({
   user,
+  companyInfo = null,
   initialBootstrap = null,
   onConsumeBootstrap,
   refreshTrigger,
@@ -123,6 +125,7 @@ export default function CustomerPortal({
   onTabChange,
   onNotificationsSync,
   onBadgeCountSync,
+  onUserUpdated,
   sidebarCollapsed = false,
   mobileSidebarOpen = false,
   onCloseMobileSidebar,
@@ -191,6 +194,8 @@ export default function CustomerPortal({
   const [cadError, setCadError] = useState('');
 
   const [profileForm, setProfileForm] = useState({
+    full_name: user.full_name || '',
+    phone: user.phone || '',
     company_name: user.business_profile?.company_name || '',
     gstin: user.business_profile?.gstin || '',
     pan: user.business_profile?.pan || '',
@@ -434,12 +439,22 @@ export default function CustomerPortal({
       setFeedback('Error: Invalid GSTIN format. Expected 15-character Indian GSTIN (e.g. 24ABCDE1234F1Z5).');
       return;
     }
+    const phoneErr = validateIndianPhone(profileForm.phone, false);
+    if (phoneErr) {
+      setFeedback(`Error: ${phoneErr}`);
+      return;
+    }
     try {
+      const updatedUser = await apiFetch('/api/auth/profile', {
+        method: 'PUT',
+        body: JSON.stringify(profileForm),
+      });
       await apiFetch('/api/auth/business-profile', {
         method: 'PUT',
         body: JSON.stringify(profileForm),
       });
-      setFeedback('Business GSTIN & Place of Supply Profile saved.');
+      onUserUpdated?.(updatedUser);
+      setFeedback('Personal & Business GSTIN Profile saved.');
     } catch (err) {
       setFeedback(`Error: ${err.message}`);
     }
@@ -503,6 +518,7 @@ export default function CustomerPortal({
         mode="portal"
         role="CUSTOMER"
         user={user}
+        companyInfo={companyInfo}
         activeKey={tab}
         onSelect={handleSelectTab}
         groups={customerSidebarGroups}
@@ -1357,8 +1373,28 @@ export default function CustomerPortal({
         <div className="row g-4">
           <div className="col-lg-7">
             <form onSubmit={handleSaveProfile} className="kpc-card p-4 h-100">
-              <h5 className="fw-bold text-kpc-slate mb-3">Company &amp; GSTIN Billing Profile</h5>
+              <h5 className="fw-bold text-kpc-slate mb-3">Personal &amp; GSTIN Billing Profile</h5>
               <div className="row g-2">
+                <div className="col-md-6">
+                  <label className="form-label small fw-semibold">Full Name *</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={profileForm.full_name}
+                    onChange={(e) => setProfileForm({ ...profileForm, full_name: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="col-md-6">
+                  <label className="form-label small fw-semibold">Mobile Phone</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    placeholder="+91 98..."
+                    value={profileForm.phone}
+                    onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                  />
+                </div>
                 <div className="col-md-6">
                   <label className="form-label small fw-semibold">Company Name</label>
                   <input
@@ -1601,6 +1637,7 @@ export default function CustomerPortal({
       <InvoiceModal
         invoice={selectedInvoice}
         quotation={selectedQuotePrint}
+        companyInfo={companyInfo}
         canPay={Boolean(selectedInvoice)}
         onClose={() => {
           setSelectedInvoice(null);
@@ -1615,6 +1652,7 @@ export default function CustomerPortal({
       {selectedChallanOrder && (
         <ChallanModal
           order={selectedChallanOrder}
+          companyInfo={companyInfo}
           onClose={() => setSelectedChallanOrder(null)}
         />
       )}

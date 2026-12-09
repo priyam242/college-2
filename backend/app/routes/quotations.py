@@ -8,6 +8,7 @@ from app.gst_utils import calculate_gst_breakdown, resolve_place_of_supply, vali
 from app.notifications_service import notify_order_confirmed, notify_quotation_sent
 from app.models import (
     BusinessProfile,
+    Company,
     CustomerInvoice,
     CustomerOrder,
     OrderItem,
@@ -25,7 +26,7 @@ from app.ws_manager import record_audit_and_notification, ws_manager
 router = APIRouter(prefix="/api/quotations", tags=["Quotations"])
 
 
-def _serialize_quotation(q: Quotation) -> dict:
+def _serialize_quotation(q: Quotation, company: Company | None = None) -> dict:
     bp = q.customer.business_profile if q.customer else None
     cust_company = bp.company_name if bp else (q.customer.full_name if q.customer else "")
     cgst_val = float(q.cgst_inr or 0)
@@ -35,6 +36,25 @@ def _serialize_quotation(q: Quotation) -> dict:
     pos_state = getattr(q, "place_of_supply_state", None) or (bp.place_of_supply_state if bp else "Gujarat") or "Gujarat"
     tax_type = getattr(q, "tax_type", None) or ("INTER_STATE_IGST" if igst_val > 0 else "INTRA_STATE_CGST_SGST")
     buyer_gstin = getattr(q, "buyer_gstin", None) or (bp.gstin if bp else None)
+    seller_info = (
+        {
+            "name": company.name,
+            "address": company.address,
+            "gstin": company.gstin,
+            "state_code": company.state_code,
+            "state_name": "Gujarat" if company.state_code == "24" else f"Code {company.state_code}",
+            "email": company.email,
+            "phone": f"{company.phone_landline} | {company.phone_mobile}",
+            "bank_name": company.bank_name or "",
+            "bank_branch": getattr(company, "bank_branch", "") or "",
+            "bank_account_holder": getattr(company, "bank_account_holder", "") or company.name,
+            "account_number": company.account_number or "",
+            "ifsc_code": company.ifsc_code or "",
+            "bank_upi_id": getattr(company, "bank_upi_id", "") or "",
+        }
+        if company
+        else None
+    )
     return {
         "id": q.id,
         "quote_number": q.quote_number,
@@ -79,6 +99,7 @@ def _serialize_quotation(q: Quotation) -> dict:
         "revision_number": q.revision_number or 1,
         "status": q.status,
         "created_at": q.created_at.isoformat(),
+        "seller": seller_info,
         "items": [
             {
                 "id": it.id,
@@ -108,7 +129,8 @@ def list_quotations(
     if role_name == "CUSTOMER":
         query = query.filter(Quotation.customer_id == current_user.id)
     quotes = query.order_by(Quotation.id.desc()).all()
-    return [_serialize_quotation(q) for q in quotes]
+    company = db.query(Company).first()
+    return [_serialize_quotation(q, company) for q in quotes]
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -205,7 +227,7 @@ async def create_and_send_quotation(
         .filter(Quotation.id == quote.id)
         .first()
     )
-    serialized = _serialize_quotation(refreshed)
+    serialized = _serialize_quotation(refreshed, db.query(Company).first())
     notify_quotation_sent(
         quote_number=quote.quote_number,
         rfq_number=quote.rfq.rfq_number if quote.rfq else "",
@@ -591,7 +613,7 @@ async def revise_and_resend_quotation(
         .filter(Quotation.id == quote.id)
         .first()
     )
-    serialized = _serialize_quotation(refreshed)
+    serialized = _serialize_quotation(refreshed, db.query(Company).first())
     notify_quotation_sent(
         quote_number=quote.quote_number,
         rfq_number=quote.rfq.rfq_number if quote.rfq else "",

@@ -20,7 +20,7 @@ function parseShrinkagePct(shrinkStr) {
   return match ? parseFloat(match[1]) : 1.0;
 }
 
-export default function JobCardModal({ job, onClose }) {
+export default function JobCardModal({ job, companyInfo = null, onClose }) {
   useEffect(() => {
     const onAfterPrint = () => document.body.classList.remove('printing-invoice');
     window.addEventListener('afterprint', onAfterPrint);
@@ -80,10 +80,10 @@ export default function JobCardModal({ job, onClose }) {
             <div className="d-flex justify-content-between align-items-start border-bottom border-2 border-dark pb-3 mb-3">
               <div>
                 <h4 className="fw-bold mb-1 text-uppercase" style={{ letterSpacing: '0.03em' }}>
-                  {KPC_BRAND.name} &mdash; Workshop Traveller
+                  {companyInfo?.name || KPC_BRAND.name} &mdash; Workshop Traveller
                 </h4>
                 <div className="small text-muted">
-                  {KPC_BRAND.address} &bull; Shop Floor Internal Production Sheet
+                  {companyInfo?.address || KPC_BRAND.address} &bull; Shop Floor Internal Production Sheet
                 </div>
               </div>
               <div className="text-end font-mono">

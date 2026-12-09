@@ -17,6 +17,7 @@ from app.models import BusinessProfile, Company, Role, SystemSetting, User
 from app.schemas import (
     BusinessProfileBase,
     ChangePasswordRequest,
+    SelfProfileUpdate,
     TokenResponse,
     UserLoginRequest,
     UserOut,
@@ -74,11 +75,7 @@ def _serialize_user(user: User) -> UserOut:
     )
 
 
-@router.get("/company")
-def get_company_info(db: Session = Depends(get_db_session)):
-    company = db.query(Company).first()
-    if not company:
-        raise HTTPException(status_code=404, detail="Company profile not initialized")
+def serialize_company(company: Company, db: Session) -> dict:
     price_mode_row = db.query(SystemSetting).filter(SystemSetting.key == "catalogue_price_mode").first()
     logo_len, banner_len = (
         db.query(func.length(Company.logo_data), func.length(Company.banner_data))
@@ -95,15 +92,37 @@ def get_company_info(db: Session = Depends(get_db_session)):
         "phone_landline": company.phone_landline,
         "phone_mobile": company.phone_mobile,
         "email": company.email,
+        "whatsapp_number": (company.whatsapp_number or "").strip(),
+        "maps_url": company.maps_url or "",
+        "hero_badge": company.hero_badge or f"Odhav G.I.D.C., Ahmedabad • GSTIN: {company.gstin}",
+        "hero_title": company.hero_title or "Precision Wooden & Metallic Foundry Patterns",
+        "hero_subtitle": company.hero_subtitle
+        or "Custom CNC Aluminium, Cast Iron, Match Plates, Core Boxes & Seasoned Burma Teak patterns engineered to your CAD drawings.",
         "gstin": company.gstin,
-        "state_code": company.state_code,
-        "bank_name": company.bank_name,
-        "account_number": company.account_number,
-        "ifsc_code": company.ifsc_code,
+        "state_code": company.state_code or "24",
+        "hsn_code": getattr(company, "hsn_code", None) or "8480",
+        "gst_rate_percent": float(getattr(company, "gst_rate_percent", 18.0) or 18.0),
+        "bank_name": company.bank_name or "",
+        "bank_branch": getattr(company, "bank_branch", None) or "",
+        "bank_account_holder": getattr(company, "bank_account_holder", None) or company.name,
+        "account_number": company.account_number or "",
+        "ifsc_code": company.ifsc_code or "",
+        "bank_upi_id": getattr(company, "bank_upi_id", None) or "",
+        "default_payment_terms": getattr(company, "default_payment_terms", None)
+        or "50% Advance, 50% Against Inspection Before Dispatch",
+        "default_quote_validity_days": int(getattr(company, "default_quote_validity_days", 15) or 15),
         "catalogue_price_mode": price_mode_row.value if price_mode_row else "CUSTOM_QUOTE",
         "logo_url": f"/api/auth/company/media/logo?v={logo_len}" if logo_len else None,
         "banner_url": f"/api/auth/company/media/banner?v={banner_len}" if banner_len else None,
     }
+
+
+@router.get("/company")
+def get_company_info(db: Session = Depends(get_db_session)):
+    company = db.query(Company).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Company profile not initialized")
+    return serialize_company(company, db)
 
 
 @router.get("/company/media/{media_type}")
@@ -375,6 +394,80 @@ def update_business_profile(
         details={"gstin": profile.gstin, "company": profile.company_name},
     )
     return BusinessProfileBase.model_validate(profile)
+
+
+@router.put("/profile", response_model=UserOut)
+def update_own_profile(
+    payload: SelfProfileUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    """Allow any authenticated user (Customer or Employee) to edit ONLY their own personal details."""
+    if payload.full_name is not None:
+        current_user.full_name = payload.full_name.strip()
+    if payload.phone is not None:
+        current_user.phone = payload.phone
+    if payload.department is not None and (current_user.role and current_user.role.name in ("EMPLOYEE", "ADMIN")):
+        current_user.department = payload.department.strip()
+
+    if any(
+        val is not None
+        for val in (
+            payload.company_name,
+            payload.gstin,
+            payload.billing_address,
+            payload.shipping_address,
+            payload.city,
+            payload.place_of_supply_code,
+            payload.place_of_supply_state,
+        )
+    ):
+        profile = db.query(BusinessProfile).filter(BusinessProfile.user_id == current_user.id).first()
+        if not profile:
+            profile = BusinessProfile(
+                user_id=current_user.id,
+                company_name=payload.company_name or current_user.full_name,
+                contact_person=current_user.full_name,
+            )
+            db.add(profile)
+        if payload.company_name is not None:
+            profile.company_name = payload.company_name.strip()
+        if payload.billing_address is not None:
+            profile.billing_address = payload.billing_address.strip()
+        if payload.shipping_address is not None:
+            profile.shipping_address = payload.shipping_address.strip()
+        if payload.city is not None:
+            profile.city = payload.city.strip()
+        clean_gstin = validate_gstin(payload.gstin) if payload.gstin is not None else profile.gstin
+        pos_code, pos_state = resolve_place_of_supply(
+            gstin=clean_gstin,
+            state_code=payload.place_of_supply_code or profile.place_of_supply_code,
+            state_name=payload.place_of_supply_state or profile.place_of_supply_state,
+        )
+        profile.gstin = clean_gstin
+        profile.place_of_supply_code = pos_code
+        profile.place_of_supply_state = pos_state
+        profile.state = pos_state
+        profile.contact_person = current_user.full_name
+
+    db.commit()
+    refreshed = (
+        db.query(User)
+        .options(joinedload(User.role), joinedload(User.business_profile))
+        .filter(User.id == current_user.id)
+        .first()
+    )
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role=current_user.role.name if current_user.role else "CUSTOMER",
+        action="SELF_PROFILE_UPDATED",
+        entity_type="USER",
+        entity_id=str(current_user.id),
+        details={"full_name": refreshed.full_name},
+    )
+    return _serialize_user(refreshed)
 
 
 @router.post("/change-password")

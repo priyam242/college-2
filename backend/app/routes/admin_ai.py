@@ -12,6 +12,7 @@ from app.models import (
     AuditLog,
     BackupLog,
     Category,
+    Company,
     Complaint,
     CustomerInvoice,
     CustomerOrder,
@@ -37,10 +38,12 @@ from app.models import (
 from app.schemas import (
     AIChatRequest,
     AdminResetPasswordRequest,
+    CompanySettingsUpdate,
     EmployeeCreate,
     SystemSettingUpdate,
     UserStatusUpdate,
 )
+from app.routes.auth import serialize_company
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/admin", tags=["Admin Analytics, AI Chat & Logs"])
@@ -466,6 +469,70 @@ async def upsert_system_setting(
     db.commit()
     await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"setting_key": setting_key, "value": payload.value})
     return {"key": row.key, "value": row.value, "description": row.description}
+
+
+@router.put("/company")
+async def update_company_settings(
+    payload: CompanySettingsUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    """Allow Admin to dynamically configure ALL brand, WhatsApp, Hero, GST/HSN, and Bank Invoice details."""
+    company = db.query(Company).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Company profile not initialized")
+
+    data = payload.model_dump(exclude_unset=True)
+    price_mode = data.pop("catalogue_price_mode", None)
+
+    for key, val in data.items():
+        if key == "whatsapp_number" and val is not None:
+            digits = "".join(ch for ch in str(val) if ch.isdigit())
+            setattr(company, key, digits)
+        elif hasattr(company, key):
+            setattr(company, key, val.strip() if isinstance(val, str) else val)
+
+    if price_mode:
+        row = db.query(SystemSetting).filter(SystemSetting.key == "catalogue_price_mode").first()
+        if row:
+            row.value = price_mode
+        else:
+            db.add(SystemSetting(key="catalogue_price_mode", value=price_mode, description="Public catalogue mode"))
+
+    if "gst_rate_percent" in data and data["gst_rate_percent"] is not None:
+        gst_row = db.query(SystemSetting).filter(SystemSetting.key == "gst_rate_percent").first()
+        if gst_row:
+            gst_row.value = str(data["gst_rate_percent"])
+        else:
+            db.add(SystemSetting(key="gst_rate_percent", value=str(data["gst_rate_percent"]), description="GST Rate %"))
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="COMPANY_SETTINGS_UPDATED",
+        entity_type="COMPANY",
+        entity_id=str(company.id),
+        details={"updated_fields": sorted(list(data.keys()))},
+    )
+    db.commit()
+    db.refresh(company)
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"company_updated": True})
+    return serialize_company(company, db)
+
+
+@router.put("/users/{user_id}")
+@router.patch("/users/{user_id}")
+def block_admin_edit_personal_details(
+    user_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+):
+    """Enforce strict privacy boundary: Admin cannot edit Customer or Employee personal profile fields."""
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Privacy policy: Administrator cannot edit Customer or Employee personal details. Users edit their own profile.",
+    )
 
 
 @router.post("/backup")

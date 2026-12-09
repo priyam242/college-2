@@ -1782,7 +1782,7 @@ def test_login_rate_limit_hero_carousel_and_wood_deduplication_v6(client):
     from app import main as app_main
     from app.routes.auth import clear_login_rate_limits
 
-    assert app_main.DB_SCHEMA_VERSION == "2026.12.v10"
+    assert app_main.DB_SCHEMA_VERSION == "2026.12.v11"
     clear_login_rate_limits()
 
     # 1. Brute-force rate limiter: 8 failed attempts -> 401, 9th -> 429 Too Many Requests
@@ -2368,6 +2368,129 @@ def test_simplified_employee_workflow_reopen_auto_primary_and_quote_order(client
     j_reopened = next(j for j in emp_jobs_reopened if j["id"] == job_id)
     assert j_reopened["simple_status"] == "PENDING"
     assert j_reopened["completed_at"] is None
+
+
+def test_dynamic_admin_master_control_and_user_privacy_lock(client):
+    """Verify 100% dynamic Company/WhatsApp/Hero/Bank control, Product supported_materials & Category Edit, plus Strict User Privacy Lock."""
+    admin_hdr = {"Authorization": f"Bearer {_login(client, 'admin@khodelpattern.com', 'Admin@123')}"}
+    cust_hdr = {"Authorization": f"Bearer {_login(client, 'customer@khodelpattern.com', 'Cust@123')}"}
+    emp_hdr = {"Authorization": f"Bearer {_login(client, 'employee@khodelpattern.com', 'Emp@123')}"}
+
+    # 1. Admin dynamically updates Company, WhatsApp, Hero, and Invoice Bank details
+    r_co = client.put(
+        "/api/admin/company",
+        headers=admin_hdr,
+        json={
+            "whatsapp_number": "+91 98250-11223",
+            "hero_title": "Odhav CNC Pattern Tooling Specialists",
+            "bank_name": "HDFC Bank",
+            "bank_branch": "Odhav Industrial Branch",
+            "bank_account_holder": "Khodel Pattern Craft",
+            "account_number": "50200099887766",
+            "ifsc_code": "HDFC0001234",
+            "bank_upi_id": "khodelpattern@hdfcbank",
+            "catalogue_price_mode": "INDICATIVE_REF",
+        },
+    )
+    assert r_co.status_code == 200, r_co.text
+    co_data = r_co.json()
+    assert co_data["whatsapp_number"] == "919825011223"
+    assert co_data["hero_title"] == "Odhav CNC Pattern Tooling Specialists"
+    assert co_data["bank_name"] == "HDFC Bank"
+    assert co_data["bank_branch"] == "Odhav Industrial Branch"
+    assert co_data["ifsc_code"] == "HDFC0001234"
+    assert co_data["bank_upi_id"] == "khodelpattern@hdfcbank"
+    assert co_data["catalogue_price_mode"] == "INDICATIVE_REF"
+
+    # Non-admin CANNOT edit company settings
+    assert client.put("/api/admin/company", headers=cust_hdr, json={"whatsapp_number": "910000000000"}).status_code == 403
+    assert client.put("/api/admin/company", headers=emp_hdr, json={"whatsapp_number": "910000000000"}).status_code == 403
+
+    # Home bundle immediately reflects dynamic Admin edits
+    bundle = client.get("/api/catalogue/home-bundle").json()
+    assert bundle["company"]["whatsapp_number"] == "919825011223"
+    assert bundle["company"]["hero_title"] == "Odhav CNC Pattern Tooling Specialists"
+    assert bundle["company"]["bank_name"] == "HDFC Bank"
+
+    # 2. Admin Category Edit & Product Edit with dynamic supported_materials
+    cats = client.get("/api/catalogue/categories").json()
+    wood_cat = next(c for c in cats if "Wooden" in c["name"])
+    r_cat_edit = client.put(
+        f"/api/catalogue/categories/{wood_cat['id']}",
+        headers=admin_hdr,
+        json={"description": "Seasoned Burma Teak & Pine Engineering Patterns"},
+    )
+    assert r_cat_edit.status_code == 200, r_cat_edit.text
+
+    prods = client.get("/api/catalogue/products").json()
+    p0 = prods[0]
+    r_prod_edit = client.put(
+        f"/api/catalogue/products/{p0['id']}",
+        headers=admin_hdr,
+        json={"supported_materials": "African Teak Wood, CNC Aluminium 6061, SG Iron"},
+    )
+    assert r_prod_edit.status_code == 200, r_prod_edit.text
+    assert r_prod_edit.json()["supported_materials_list"] == [
+        "African Teak Wood",
+        "CNC Aluminium 6061",
+        "SG Iron",
+    ]
+
+    # 3. Strict User Privacy Boundary: Admin CANNOT edit Customer/Employee personal details
+    users = client.get("/api/admin/users", headers=admin_hdr).json()
+    emp_rec = next(u for u in users if u["email"] == "employee@khodelpattern.com")
+    cust_rec = next(u for u in users if u["email"] == "customer@khodelpattern.com")
+    r_block_put = client.put(f"/api/admin/users/{emp_rec['id']}", headers=admin_hdr, json={"full_name": "Forced Name"})
+    r_block_patch = client.patch(f"/api/admin/users/{cust_rec['id']}", headers=admin_hdr, json={"phone": "+91 9898989898"})
+    assert r_block_put.status_code == 403
+    assert r_block_patch.status_code == 403
+
+    # 4. Employee & Customer CAN edit their OWN personal details via PUT /api/auth/profile
+    r_emp_self = client.put(
+        "/api/auth/profile",
+        headers=emp_hdr,
+        json={"full_name": "Workshop Lead Craftsman", "phone": "9825055443", "department": "5-Axis CNC Bay"},
+    )
+    assert r_emp_self.status_code == 200, r_emp_self.text
+    assert r_emp_self.json()["full_name"] == "Workshop Lead Craftsman"
+    assert r_emp_self.json()["phone"] == "+91 9825055443"
+    assert r_emp_self.json()["department"] == "5-Axis CNC Bay"
+
+    r_cust_self = client.put(
+        "/api/auth/profile",
+        headers=cust_hdr,
+        json={"full_name": "Priyesh Patel", "phone": "9898123456", "company_name": "Patel Pumps & Valves"},
+    )
+    assert r_cust_self.status_code == 200, r_cust_self.text
+    assert r_cust_self.json()["full_name"] == "Priyesh Patel"
+    assert r_cust_self.json()["business_profile"]["company_name"] == "Patel Pumps & Valves"
+
+    # Restore clean default demo company & user display values after verifying dynamic update
+    client.put(
+        "/api/admin/company",
+        headers=admin_hdr,
+        json={
+            "whatsapp_number": "919979231737",
+            "hero_title": "Precision Wooden & Metallic Foundry Patterns",
+            "bank_name": "State Bank of India",
+            "bank_branch": "Odhav Industrial Estate Branch",
+            "account_number": "3098451200481",
+            "ifsc_code": "SBIN0004125",
+            "bank_upi_id": "khodelpattern@sbi",
+            "catalogue_price_mode": "CUSTOM_QUOTE",
+        },
+    )
+    client.put(
+        "/api/auth/profile",
+        headers=emp_hdr,
+        json={"full_name": "Workshop Staff", "phone": "9825011223", "department": "CNC & Pattern Shop"},
+    )
+    client.put(
+        "/api/auth/profile",
+        headers=cust_hdr,
+        json={"full_name": "Customer Account", "phone": "9879144556", "company_name": "Customer Account"},
+    )
+
 
 
 

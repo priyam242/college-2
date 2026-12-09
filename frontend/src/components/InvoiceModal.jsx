@@ -6,6 +6,7 @@ import { realtimeBus } from '../services/realtime';
 export default function InvoiceModal({
   invoice,
   quotation = null,
+  companyInfo = null,
   onClose,
   onPaid,
   canPay = false,
@@ -34,17 +35,22 @@ export default function InvoiceModal({
       ).toLocaleDateString('en-IN')
     : null;
 
-  const seller = invoice?.seller || {
-    name: KPC_BRAND.name,
-    address: KPC_BRAND.address,
-    gstin: KPC_BRAND.gstin,
-    state_code: KPC_BRAND.stateCode,
-    state_name: KPC_BRAND.stateName,
-    phone: `${KPC_BRAND.phoneLandline} | ${KPC_BRAND.phoneMobile}`,
-    email: KPC_BRAND.email,
-    bank_name: '',
-    account_number: '',
-    ifsc_code: '',
+  const seller = invoice?.seller || quotation?.seller || {
+    name: companyInfo?.name || KPC_BRAND.name,
+    address: companyInfo?.address || KPC_BRAND.address,
+    gstin: companyInfo?.gstin || KPC_BRAND.gstin,
+    state_code: companyInfo?.state_code || KPC_BRAND.stateCode,
+    state_name: companyInfo?.state_code && companyInfo.state_code !== '24' ? `Code ${companyInfo.state_code}` : KPC_BRAND.stateName,
+    phone: companyInfo
+      ? `${companyInfo.phone_landline || KPC_BRAND.phoneLandline} | ${companyInfo.phone_mobile || KPC_BRAND.phoneMobile}`
+      : `${KPC_BRAND.phoneLandline} | ${KPC_BRAND.phoneMobile}`,
+    email: companyInfo?.email || KPC_BRAND.email,
+    bank_name: companyInfo?.bank_name || '',
+    bank_branch: companyInfo?.bank_branch || '',
+    bank_account_holder: companyInfo?.bank_account_holder || companyInfo?.name || KPC_BRAND.name,
+    account_number: companyInfo?.account_number || '',
+    ifsc_code: companyInfo?.ifsc_code || '',
+    bank_upi_id: companyInfo?.bank_upi_id || '',
   };
 
   const posCode = String(doc.place_of_supply_code || '24').padStart(2, '0');
@@ -73,7 +79,7 @@ export default function InvoiceModal({
       }));
 
   const grandTotal = Number(invoice ? invoice.total_amount_inr : quotation.total_inr || 0);
-  const hsnCode = invoice?.hsn_sac_code || quotation?.items?.[0]?.hsn_code || '8480';
+  const hsnCode = invoice?.hsn_sac_code || quotation?.items?.[0]?.hsn_code || companyInfo?.hsn_code || '8480';
   const payments = invoice?.payments || [];
 
   const handlePay = async (e) => {
@@ -268,8 +274,16 @@ export default function InvoiceModal({
                 {seller.bank_name ? (
                   <div className="small text-muted">
                     <strong>Bank Details:</strong> {seller.bank_name}
+                    {seller.bank_branch ? ` (${seller.bank_branch})` : ''}
                     <br />
+                    {seller.bank_account_holder ? (
+                      <>
+                        A/C Name: {seller.bank_account_holder}
+                        <br />
+                      </>
+                    ) : null}
                     A/C: {seller.account_number} | IFSC: {seller.ifsc_code}
+                    {seller.bank_upi_id ? ` | UPI: ${seller.bank_upi_id}` : ''}
                   </div>
                 ) : (
                   <div className="small text-muted">
@@ -341,7 +355,7 @@ export default function InvoiceModal({
                 under HSN {hsnCode} and that all particulars are true and correct.
               </div>
               <div className="text-end ms-3" style={{ minWidth: '210px' }}>
-                <div className="fw-bold text-kpc-navy">For Khodel Pattern Craft</div>
+                <div className="fw-bold text-kpc-navy">For {seller.name}</div>
                 <div className="text-muted mt-4 pt-2 border-top">Authorised Signatory</div>
               </div>
             </div>

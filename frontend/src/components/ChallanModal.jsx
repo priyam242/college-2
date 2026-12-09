@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { KPC_BRAND } from '../constants';
 
-export default function ChallanModal({ order, delivery = null, onClose }) {
+export default function ChallanModal({ order, delivery = null, companyInfo = null, onClose }) {
   useEffect(() => {
     const onAfterPrint = () => document.body.classList.remove('printing-invoice');
     window.addEventListener('afterprint', onAfterPrint);
@@ -53,12 +53,15 @@ export default function ChallanModal({ order, delivery = null, onClose }) {
             {/* Plant Consignor Header */}
             <div className="d-flex flex-wrap justify-content-between align-items-start border-bottom border-2 border-dark pb-3 mb-3 gap-2">
               <div>
-                <h4 className="fw-bold text-kpc-navy mb-0">{KPC_BRAND.name}</h4>
-                <div className="small text-muted">Precision Wooden &amp; Metallic Foundry Pattern Tooling</div>
-                <div className="small">{KPC_BRAND.address}</div>
-                <div className="small">Phone: {KPC_BRAND.phoneLandline} | {KPC_BRAND.phoneMobile}</div>
+                <h4 className="fw-bold text-kpc-navy mb-0">{companyInfo?.name || KPC_BRAND.name}</h4>
+                <div className="small text-muted">{companyInfo?.tagline || 'Precision Wooden & Metallic Foundry Pattern Tooling'}</div>
+                <div className="small">{companyInfo?.address || KPC_BRAND.address}</div>
+                <div className="small">
+                  Phone: {companyInfo?.phone_landline || KPC_BRAND.phoneLandline} |{' '}
+                  {companyInfo?.phone_mobile || KPC_BRAND.phoneMobile}
+                </div>
                 <div className="small fw-bold font-mono text-kpc-navy mt-1">
-                  GSTIN: {KPC_BRAND.gstin} | State: {KPC_BRAND.stateName} ({KPC_BRAND.stateCode})
+                  GSTIN: {companyInfo?.gstin || KPC_BRAND.gstin} | State Code: {companyInfo?.state_code || KPC_BRAND.stateCode}
                 </div>
               </div>
               <div className="text-end font-mono">
@@ -73,7 +76,7 @@ export default function ChallanModal({ order, delivery = null, onClose }) {
                   <strong>Dispatch Date:</strong> {activeDelivery.dispatch_date || new Date().toLocaleDateString('en-IN')}
                 </div>
                 <div className="small">
-                  <strong>HSN Code:</strong> 8480 (Foundry Moulding Patterns)
+                  <strong>HSN Code:</strong> {companyInfo?.hsn_code || '8480'} (Foundry Moulding Patterns)
                 </div>
               </div>
             </div>
