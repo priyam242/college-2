@@ -22,6 +22,14 @@ def client():
         TEST_DB_PATH.unlink()
 
     test_engine = create_engine(TEST_DB_URL, connect_args={"check_same_thread": False})
+    from sqlalchemy import event
+
+    @event.listens_for(test_engine, "connect")
+    def _set_sqlite_fk_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
 
     Base.metadata.create_all(bind=test_engine)
@@ -689,7 +697,7 @@ def test_supabase_url_normalization_and_sanitization():
     assert "supa=" not in norm_url
     assert "connection_limit" not in norm_url
     assert cargs.get("sslmode") == "require"
-    assert cargs.get("connect_timeout") == 5
+    assert cargs.get("connect_timeout") == 8
 
     sanitized = _sanitize_error_reason(RuntimeError("could not connect to postgres://u:SuperSecret99@host/db"), norm_url)
     assert "SuperSecret99" not in sanitized
@@ -1067,6 +1075,171 @@ def test_schema_auto_migration_and_legacy_owner_repair(client: TestClient):
         legacy_engine.dispose()
         if legacy_db_path.exists():
             legacy_db_path.unlink()
+
+
+def test_strict_fk_user_delete_and_legacy_cleanup(client):
+    """Under PRAGMA foreign_keys=ON, deleting Customer with BusinessProfile/RFQ/Quote/Order/Invoice/Notif/AuditLog
+    and Employee assigned to ProductionJob/ProductionUpdate must succeed cleanly (HTTP 200),
+    and cleanup_legacy_demo_rows must remove seeded demo suppliers/materials & rename legacy names."""
+    from app.main import cleanup_legacy_demo_rows
+    from app.models import AuditLog, BusinessProfile, InventoryStock, Notification, RawMaterial, Supplier, User
+
+    admin_tok = _login(client, "admin@khodelpattern.com", "Admin@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+
+    # Verify SQLite PRAGMA foreign_keys=ON is active on overridden session
+    r_cust = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Rajesh Mehta",
+            "email": "fk_cust@example.com",
+            "phone": "9825011122",
+            "password": "CustDelete@123",
+            "company_name": "FK Foundry Castings Pvt Ltd",
+            "gstin": "24AABCF1234A1Z9",
+            "city": "Ahmedabad",
+        },
+    )
+    assert r_cust.status_code == 201, r_cust.text
+    cust_id = r_cust.json()["user"]["id"]
+    cust_tok = _login(client, "fk_cust@example.com", "CustDelete@123")
+    cust_hdr = {"Authorization": f"Bearer {cust_tok}"}
+
+    r_emp = client.post(
+        "/api/admin/employees",
+        headers=admin_hdr,
+        json={
+            "full_name": "Ramesh Prajapati",
+            "email": "fk_emp@khodelpattern.com",
+            "phone": "9898011122",
+            "department": "5-Axis CNC Bay",
+            "password": "EmpDelete@123",
+        },
+    )
+    assert r_emp.status_code == 201, r_emp.text
+    emp_id = r_emp.json()["id"]
+    emp_tok = _login(client, "fk_emp@khodelpattern.com", "EmpDelete@123")
+    emp_hdr = {"Authorization": f"Bearer {emp_tok}"}
+
+    # Submit RFQ -> Admin Quotation -> Customer Accept -> Assign Employee -> Stage Update
+    r_rfq = client.post(
+        "/api/rfqs",
+        headers=cust_hdr,
+        data={
+            "title": "FK Strict Delete Test Pattern",
+            "order_type": "CUSTOM_MODIFIED",
+            "pattern_type": "Split Pattern",
+            "material_preference": "Aluminium 6061",
+            "casting_alloy": "Grey Cast Iron",
+            "shrinkage_allowance": "1.0%",
+            "draft_angle": "1.5°",
+            "core_box_required": "false",
+            "length_mm": "400",
+            "width_mm": "300",
+            "height_mm": "150",
+            "complexity": "MEDIUM",
+            "core_boxes_count": "0",
+            "quantity": "1",
+        },
+    )
+    assert r_rfq.status_code == 201, r_rfq.text
+    rfq_id = r_rfq.json()["id"]
+
+    r_q = client.post(
+        "/api/quotations",
+        headers=admin_hdr,
+        json={
+            "rfq_id": rfq_id,
+            "lead_time_days": 10,
+            "remarks": "FK delete verification quote",
+            "items": [
+                {"description": "Match Plate Tooling", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 25000}
+            ],
+        },
+    )
+    assert r_q.status_code == 201, r_q.text
+    quote_id = r_q.json()["id"]
+
+    r_acc = client.post(
+        f"/api/quotations/{quote_id}/decision",
+        headers=cust_hdr,
+        json={
+            "action": "ACCEPT",
+            "advance_payment_mode": "NEFT",
+            "advance_utr_ref": "UTR-FK-DELETE-01",
+            "advance_amount_inr": 14750,
+            "billing_gstin": "24AABCF1234A1Z9",
+            "shipping_address": "Odhav GIDC",
+        },
+    )
+    assert r_acc.status_code == 200, r_acc.text
+    order_id = r_acc.json()["created_order"]["id"]
+
+    r_assign = client.post(
+        "/api/orders/jobs/assign",
+        headers=admin_hdr,
+        json={
+            "order_id": order_id,
+            "assigned_employee_id": emp_id,
+            "priority": "HIGH",
+            "workstation": "VMC Bay 1",
+            "instructions": "Run FK check job",
+        },
+    )
+    assert r_assign.status_code == 200, r_assign.text
+    job_id = r_assign.json()["job_id"]
+
+    r_upd = client.post(
+        f"/api/orders/jobs/{job_id}/progress",
+        headers=emp_hdr,
+        data={"stage": "WOOD_CNC_MACHINING", "progress_percent": "45", "remarks": "CNC cutting started"},
+    )
+    assert r_upd.status_code == 200, r_upd.text
+
+    # Add Notification + legacy Supplier/Material rows and verify cleanup_legacy_demo_rows
+    db_gen = app.dependency_overrides[get_db_session]()
+    db = next(db_gen)
+    try:
+        from sqlalchemy import text as sql_text
+        assert db.execute(sql_text("PRAGMA foreign_keys")).scalar() == 1
+        db.add(Notification(user_id=cust_id, title="FK Test", message="Notif row"))
+        db.add(AuditLog(user_id=cust_id, actor_email="fk_cust@example.com", actor_role="CUSTOMER", action="TEST_ROW", entity_type="USER", entity_id=str(cust_id)))
+        sup = Supplier(name="Gujarat Timber & Teak Impex", gstin="24AAAGT1111A1Z1", phone="+91 9825000001", city="Ahmedabad")
+        db.add(sup)
+        db.flush()
+        mat = RawMaterial(code="RM-TEAK-01", name="Burma Teak", category="Timber", unit="CFT", unit_cost_inr=3500, reorder_level=10, supplier_id=sup.id)
+        db.add(mat)
+        db.flush()
+        db.add(InventoryStock(raw_material_id=mat.id, quantity_on_hand=48.0, warehouse_location="Bay 1"))
+        db.commit()
+
+        summary = cleanup_legacy_demo_rows(db)
+        assert summary["renamed_users"] == 2
+        assert summary["removed_materials"] >= 1
+        assert summary["removed_suppliers"] >= 1
+        assert db.query(User).filter(User.id == cust_id).first().full_name == "Customer Account"
+        assert db.query(User).filter(User.id == emp_id).first().full_name == "Workshop Staff"
+        assert db.query(BusinessProfile).filter(BusinessProfile.user_id == cust_id).first() is not None
+    finally:
+        try:
+            next(db_gen)
+        except StopIteration:
+            pass
+
+    # Delete Employee first (keeps job & production logs reassigned cleanly without 500)
+    r_del_emp = client.delete(f"/api/admin/users/{emp_id}", headers=admin_hdr)
+    assert r_del_emp.status_code == 200, r_del_emp.text
+    assert r_del_emp.json()["deleted"] is True
+
+    # Delete Customer (cascades cleanly through Payments, Invoices, ProductionUpdates, Jobs, OrderItems, Orders, Quotations, RFQs, Notifications, AuditLogs, BusinessProfile)
+    r_del_cust = client.delete(f"/api/admin/users/{cust_id}", headers=admin_hdr)
+    assert r_del_cust.status_code == 200, r_del_cust.text
+    assert r_del_cust.json()["deleted"] is True
+
+    # Deleted users cannot log in anymore
+    assert client.post("/api/auth/login", json={"email": "fk_cust@example.com", "password": "CustDelete@123"}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": "fk_emp@khodelpattern.com", "password": "EmpDelete@123"}).status_code == 401
+
 
 
 

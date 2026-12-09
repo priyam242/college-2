@@ -260,7 +260,9 @@ async def delete_user_account(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db_session),
 ):
-    """Permanently delete a Customer or Employee account while safely cleaning up FK links."""
+    """Permanently delete a Customer or Employee account while cleaning ALL FK links in strict child-first order."""
+    from ..models import AIPriceEstimate, BusinessProfile, OrderItem, QuotationItem, RFQDocument
+
     user = db.query(User).options(joinedload(User.role)).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -270,71 +272,103 @@ async def delete_user_account(
     target_email = user.email
     target_role = user.role.name if user.role else "CUSTOMER"
 
-    # Unlink / reassign staff references so shop-floor logs and POs remain intact
-    db.query(ProductionJob).filter(ProductionJob.assigned_employee_id == user.id).update(
-        {ProductionJob.assigned_employee_id: None}, synchronize_session=False
-    )
-    db.query(ProductionUpdate).filter(ProductionUpdate.updated_by_id == user.id).update(
-        {ProductionUpdate.updated_by_id: current_user.id}, synchronize_session=False
-    )
-    db.query(ProductionIssue).filter(ProductionIssue.reported_by_id == user.id).update(
-        {ProductionIssue.reported_by_id: current_user.id}, synchronize_session=False
-    )
-    db.query(PurchaseOrder).filter(PurchaseOrder.created_by_id == user.id).update(
-        {PurchaseOrder.created_by_id: current_user.id}, synchronize_session=False
-    )
-    db.query(Quotation).filter(
-        Quotation.created_by_id == user.id, Quotation.customer_id != user.id
-    ).update({Quotation.created_by_id: current_user.id}, synchronize_session=False)
+    try:
+        # 1. Reassign / unlink staff references so shop-floor logs and POs remain intact
+        db.query(ProductionJob).filter(ProductionJob.assigned_employee_id == user.id).update(
+            {ProductionJob.assigned_employee_id: None}, synchronize_session=False
+        )
+        db.query(ProductionUpdate).filter(ProductionUpdate.updated_by_id == user.id).update(
+            {ProductionUpdate.updated_by_id: current_user.id}, synchronize_session=False
+        )
+        db.query(ProductionIssue).filter(ProductionIssue.reported_by_id == user.id).update(
+            {ProductionIssue.reported_by_id: current_user.id}, synchronize_session=False
+        )
+        db.query(PurchaseOrder).filter(PurchaseOrder.created_by_id == user.id).update(
+            {PurchaseOrder.created_by_id: current_user.id}, synchronize_session=False
+        )
+        db.query(Quotation).filter(
+            Quotation.created_by_id == user.id, Quotation.customer_id != user.id
+        ).update({Quotation.created_by_id: current_user.id}, synchronize_session=False)
 
-    # Clear user-owned nullable references
-    db.query(AuditLog).filter(AuditLog.user_id == user.id).update(
-        {AuditLog.user_id: None}, synchronize_session=False
-    )
-    db.query(Inquiry).filter(Inquiry.user_id == user.id).update(
-        {Inquiry.user_id: None}, synchronize_session=False
-    )
-    db.query(AIInteraction).filter(AIInteraction.user_id == user.id).update(
-        {AIInteraction.user_id: None}, synchronize_session=False
-    )
+        # 2. Clear user-owned nullable references and direct feedback/notifications
+        db.query(AuditLog).filter(AuditLog.user_id == user.id).update(
+            {AuditLog.user_id: None}, synchronize_session=False
+        )
+        db.query(Inquiry).filter(Inquiry.user_id == user.id).update(
+            {Inquiry.user_id: None}, synchronize_session=False
+        )
+        db.query(AIInteraction).filter(AIInteraction.user_id == user.id).update(
+            {AIInteraction.user_id: None}, synchronize_session=False
+        )
+        db.query(Notification).filter(Notification.user_id == user.id).delete(synchronize_session=False)
+        db.query(Complaint).filter(Complaint.user_id == user.id).delete(synchronize_session=False)
+        db.query(Review).filter(Review.user_id == user.id).delete(synchronize_session=False)
 
-    # Delete user-owned feedback and notifications
-    db.query(Notification).filter(Notification.user_id == user.id).delete(synchronize_session=False)
-    db.query(Complaint).filter(Complaint.user_id == user.id).delete(synchronize_session=False)
-    db.query(Review).filter(Review.user_id == user.id).delete(synchronize_session=False)
+        # 3. Delete customer orders + ALL nested order child tables in strict child-first order
+        order_ids = [
+            oid for (oid,) in db.query(CustomerOrder.id).filter(CustomerOrder.customer_id == user.id).all()
+        ]
+        if order_ids:
+            job_ids = [
+                jid for (jid,) in db.query(ProductionJob.id).filter(ProductionJob.order_id.in_(order_ids)).all()
+            ]
+            if job_ids:
+                db.query(ProductionIssue).filter(ProductionIssue.job_id.in_(job_ids)).delete(synchronize_session=False)
+                db.query(ProductionUpdate).filter(ProductionUpdate.job_id.in_(job_ids)).delete(synchronize_session=False)
+                db.query(ProductionJob).filter(ProductionJob.id.in_(job_ids)).delete(synchronize_session=False)
 
-    # Delete customer orders + child billing records safely
-    customer_orders = db.query(CustomerOrder).filter(CustomerOrder.customer_id == user.id).all()
-    if customer_orders:
-        order_ids = [o.id for o in customer_orders]
-        db.query(Payment).filter(Payment.order_id.in_(order_ids)).delete(synchronize_session=False)
-        db.query(CustomerInvoice).filter(CustomerInvoice.order_id.in_(order_ids)).delete(synchronize_session=False)
-        db.query(Delivery).filter(Delivery.order_id.in_(order_ids)).delete(synchronize_session=False)
-        for o in customer_orders:
-            db.delete(o)
+            db.query(Payment).filter(Payment.order_id.in_(order_ids)).delete(synchronize_session=False)
+            db.query(CustomerInvoice).filter(CustomerInvoice.order_id.in_(order_ids)).delete(synchronize_session=False)
+            db.query(Delivery).filter(Delivery.order_id.in_(order_ids)).delete(synchronize_session=False)
+            db.query(Complaint).filter(Complaint.order_id.in_(order_ids)).delete(synchronize_session=False)
+            db.query(Review).filter(Review.order_id.in_(order_ids)).delete(synchronize_session=False)
+            db.query(OrderItem).filter(OrderItem.order_id.in_(order_ids)).delete(synchronize_session=False)
+            db.query(CustomerOrder).filter(CustomerOrder.id.in_(order_ids)).delete(synchronize_session=False)
+
+        db.query(CustomerInvoice).filter(CustomerInvoice.customer_id == user.id).delete(synchronize_session=False)
+
+        # 4. Collect RFQs & Quotations (including quotations tied to user's RFQs or created by user)
+        rfq_ids = [rid for (rid,) in db.query(RFQ.id).filter(RFQ.customer_id == user.id).all()]
+        quote_filters = [Quotation.customer_id == user.id]
+        if rfq_ids:
+            quote_filters.append(Quotation.rfq_id.in_(rfq_ids))
+        from sqlalchemy import or_
+        quote_ids = [qid for (qid,) in db.query(Quotation.id).filter(or_(*quote_filters)).all()]
+
+        if quote_ids:
+            db.query(CustomerOrder).filter(CustomerOrder.quotation_id.in_(quote_ids)).update(
+                {CustomerOrder.quotation_id: None}, synchronize_session=False
+            )
+            db.query(QuotationItem).filter(QuotationItem.quotation_id.in_(quote_ids)).delete(synchronize_session=False)
+            db.query(Quotation).filter(Quotation.id.in_(quote_ids)).delete(synchronize_session=False)
+
+        if rfq_ids:
+            db.query(AIPriceEstimate).filter(AIPriceEstimate.rfq_id.in_(rfq_ids)).delete(synchronize_session=False)
+            db.query(RFQDocument).filter(RFQDocument.rfq_id.in_(rfq_ids)).delete(synchronize_session=False)
+            db.query(RFQ).filter(RFQ.id.in_(rfq_ids)).delete(synchronize_session=False)
+
+        # 5. Explicitly remove 1-to-1 BusinessProfile before deleting User
+        db.query(BusinessProfile).filter(BusinessProfile.user_id == user.id).delete(synchronize_session=False)
         db.flush()
 
-    db.query(CustomerInvoice).filter(CustomerInvoice.customer_id == user.id).delete(synchronize_session=False)
+        # Expire user so ORM doesn't attempt redundant stale cascades on deleted children
+        db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
+        db.flush()
 
-    for q in db.query(Quotation).filter(Quotation.customer_id == user.id).all():
-        db.delete(q)
-    for r in db.query(RFQ).filter(RFQ.customer_id == user.id).all():
-        db.delete(r)
-    db.flush()
-
-    db.delete(user)
-
-    record_audit_and_notification(
-        db=db,
-        actor_id=current_user.id,
-        actor_email=current_user.email,
-        actor_role="ADMIN",
-        action="USER_DELETED",
-        entity_type="USER",
-        entity_id=str(user_id),
-        details={"email": target_email, "role_name": target_role},
-    )
-    db.commit()
+        record_audit_and_notification(
+            db=db,
+            actor_id=current_user.id,
+            actor_email=current_user.email,
+            actor_role="ADMIN",
+            action="USER_DELETED",
+            entity_type="USER",
+            entity_id=str(user_id),
+            details={"email": target_email, "role_name": target_role},
+        )
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Account deletion failed safely: {exc}")
 
     await ws_manager.broadcast_event(
         "USER_DELETED",

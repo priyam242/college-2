@@ -8,8 +8,18 @@ import CADPreviewModal from './CADPreviewModal';
 import PasswordInput from './PasswordInput';
 import ChangePasswordCard from './ChangePasswordCard';
 import AdminMediaHub from './AdminMediaHub';
+import Sidebar from './Sidebar';
 
-export default function AdminPortal({ user, refreshTrigger, requestedTab }) {
+export default function AdminPortal({
+  user,
+  refreshTrigger,
+  requestedTab,
+  sidebarCollapsed = false,
+  mobileSidebarOpen = false,
+  onCloseMobileSidebar,
+  onGoPublicHome,
+  onLogout,
+}) {
   const [tab, setTab] = useState(requestedTab?.tab || 'dashboard');
   const [kpis, setKpis] = useState(null);
   const [rfqs, setRfqs] = useState([]);
@@ -821,40 +831,61 @@ export default function AdminPortal({ user, refreshTrigger, requestedTab }) {
 
   const activePhotoProd = photoModalProdId ? products.find((p) => p.id === photoModalProdId) : null;
 
+  const adminSidebarGroups = [
+    {
+      heading: 'OPERATIONS',
+      items: [
+        { key: 'dashboard', label: 'Overview & KPIs', icon: 'bi-speedometer2' },
+        { key: 'rfqs', label: 'Customer RFQs & Quotes', icon: 'bi-file-earmark-ruled', badge: rfqs.length },
+        { key: 'production', label: 'Active Orders & Jobs', icon: 'bi-gear-wide-connected', badge: orders.length },
+      ],
+    },
+    {
+      heading: 'CATALOGUE & MEDIA',
+      items: [
+        { key: 'catalogue', label: 'Pattern Catalogue', icon: 'bi-box-seam', badge: products.length },
+        { key: 'media', label: 'Media & Image Hub', icon: 'bi-images' },
+      ],
+    },
+    {
+      heading: 'PLANT & PEOPLE',
+      items: [
+        { key: 'users', label: 'Team & User Accounts', icon: 'bi-people', badge: usersList.length },
+        { key: 'inventory', label: 'Raw Materials & Suppliers', icon: 'bi-boxes', badge: materials.length },
+        { key: 'billing', label: 'GST Invoices & Support', icon: 'bi-receipt', badge: invoices.length },
+        { key: 'audit', label: 'Audit & Settings', icon: 'bi-shield-check' },
+      ],
+    },
+  ];
+
   return (
-    <div className="kpc-portal-shell container-fluid px-3 px-lg-4">
-      <div className="kpc-card p-3 mb-3 d-flex flex-column gap-3">
-        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div className="kpc-portal-layout">
+      <Sidebar
+        mode="portal"
+        role="ADMIN"
+        user={user}
+        activeKey={tab}
+        onSelect={setTab}
+        groups={adminSidebarGroups}
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={onCloseMobileSidebar}
+        onGoPublicHome={onGoPublicHome}
+        onLogout={onLogout}
+      />
+      <div className="kpc-portal-main">
+        <div className="kpc-card p-3 p-md-4 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
           <div>
             <span className="badge bg-kpc-cobalt font-mono">ADMINISTRATION &amp; OPERATIONS PORTAL</span>
             <h3 className="fw-bold text-kpc-slate mb-0 mt-1">
-              Khodel Pattern Craft Operations <small className="text-muted fs-6">({user.full_name})</small>
+              Khodel Pattern Craft Operations{' '}
+              <small className="text-muted fs-6 fw-normal">· {user.full_name}</small>
             </h3>
           </div>
           <span className="badge bg-light text-kpc-slate border font-mono px-3 py-2">
             GIDC Unit Status: Operational
           </span>
         </div>
-        <ul className="nav nav-pills kpc-nav-pills kpc-tabs-bar border-top pt-2">
-          {[
-            ['dashboard', 'KPIs & Alerts'],
-            ['rfqs', `Customer RFQs & Quotations (${rfqs.length})`],
-            ['production', `Orders & Jobs (${orders.length})`],
-            ['catalogue', `Catalogue (${products.length})`],
-            ['media', 'Media & Image Hub'],
-            ['users', `Team & Users (${usersList.length})`],
-            ['inventory', `Inventory & POs (${materials.length})`],
-            ['billing', `Invoices & Support (${invoices.length})`],
-            ['audit', 'Audit & Settings'],
-          ].map(([key, label]) => (
-            <li key={key} className="nav-item">
-              <button className={`nav-link ${tab === key ? 'active' : ''}`} onClick={() => setTab(key)}>
-                {label}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
 
       {connError && (
         <div className="alert alert-warning py-2 small d-flex justify-content-between align-items-center">
@@ -2693,6 +2724,7 @@ export default function AdminPortal({ user, refreshTrigger, requestedTab }) {
           onClose={() => setPreviewDoc(null)}
         />
       )}
+      </div>
     </div>
   );
 }

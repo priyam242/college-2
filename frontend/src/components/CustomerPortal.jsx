@@ -6,9 +6,21 @@ import ProductionTracker from './ProductionTracker';
 import InvoiceModal from './InvoiceModal';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
+import Sidebar from './Sidebar';
 
-export default function CustomerPortal({ user, refreshTrigger, prefilledProduct, onClearPrefill, requestedTab }) {
-  const [tab, setTab] = useState(prefilledProduct ? 'rfq' : requestedTab?.tab || 'orders');
+export default function CustomerPortal({
+  user,
+  refreshTrigger,
+  prefilledProduct,
+  onClearPrefill,
+  requestedTab,
+  sidebarCollapsed = false,
+  mobileSidebarOpen = false,
+  onCloseMobileSidebar,
+  onGoPublicHome,
+  onLogout,
+}) {
+  const [tab, setTab] = useState(prefilledProduct ? 'rfq' : requestedTab?.tab || 'overview');
   const [rfqs, setRfqs] = useState([]);
   const [quotes, setQuotes] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -285,35 +297,47 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
     }
   };
 
+  const customerSidebarGroups = [
+    {
+      heading: 'CUSTOMER WORKSPACE',
+      items: [
+        { key: 'overview', label: 'Overview', icon: 'bi-speedometer2' },
+        { key: 'rfq', label: 'New Custom CAD Inquiry', icon: 'bi-file-earmark-plus', badge: rfqs.length },
+        { key: 'quotes', label: 'My Inquiries & Quotes', icon: 'bi-file-earmark-check', badge: quotes.length },
+        { key: 'orders', label: 'Active Orders & Live Tracking', icon: 'bi-gear-wide-connected', badge: orders.length },
+        { key: 'invoices', label: 'GST Invoices & Payments', icon: 'bi-receipt', badge: invoices.length },
+        { key: 'support', label: 'Support & Reviews', icon: 'bi-headset' },
+        { key: 'profile', label: 'Profile & Password', icon: 'bi-person-gear' },
+      ],
+    },
+  ];
+
   return (
-    <div className="kpc-portal-shell container-fluid px-3 px-lg-4">
-      <div className="kpc-card p-3 mb-3 d-flex flex-column flex-xl-row justify-content-between align-items-xl-center gap-3">
-        <div>
-          <span className="badge bg-kpc-cobalt font-mono">CUSTOMER B2B PORTAL</span>
-          <h3 className="fw-bold text-kpc-slate mb-0 mt-1">
-            {user.business_profile?.company_name || user.full_name}
-            <small className="text-muted fs-6 ms-2 font-mono">
-              GSTIN: {user.business_profile?.gstin || 'Not Set'}
-            </small>
-          </h3>
-        </div>
-        <div className="d-flex flex-wrap align-items-center gap-2">
-          <ul className="nav nav-pills kpc-nav-pills kpc-tabs-bar">
-            {[
-              ['orders', `Live Orders (${orders.length})`],
-              ['rfq', `Engineering RFQ (${rfqs.length})`],
-              ['quotes', `Quotations (${quotes.length})`],
-              ['invoices', `GST Invoices (${invoices.length})`],
-              ['profile', 'Profile & Password'],
-              ['support', 'Support & Reviews'],
-            ].map(([key, label]) => (
-              <li key={key} className="nav-item">
-                <button className={`nav-link ${tab === key ? 'active' : ''}`} onClick={() => setTab(key)}>
-                  {label}
-                </button>
-              </li>
-            ))}
-          </ul>
+    <div className="kpc-portal-layout">
+      <Sidebar
+        mode="portal"
+        role="CUSTOMER"
+        user={user}
+        activeKey={tab}
+        onSelect={setTab}
+        groups={customerSidebarGroups}
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={onCloseMobileSidebar}
+        onGoPublicHome={onGoPublicHome}
+        onLogout={onLogout}
+      />
+      <div className="kpc-portal-main">
+        <div className="kpc-card p-3 p-md-4 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
+          <div>
+            <span className="badge bg-kpc-cobalt font-mono">CUSTOMER B2B PORTAL</span>
+            <h3 className="fw-bold text-kpc-slate mb-0 mt-1">
+              {user.business_profile?.company_name || user.full_name}
+              <small className="text-muted fs-6 ms-2 font-mono">
+                GSTIN: {user.business_profile?.gstin || 'Not Set'}
+              </small>
+            </h3>
+          </div>
           <a
             href="https://wa.me/919979231737?text=Hello%20KPC,%20I%20am%20following%20up%20on%20my%20B2B%20portal%20order/RFQ."
             target="_blank"
@@ -321,10 +345,9 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
             className="btn btn-sm btn-success"
             title="Direct WhatsApp Quote Desk (+91 9979231737)"
           >
-            <i className="bi bi-whatsapp me-1"></i>WhatsApp
+            <i className="bi bi-whatsapp me-1"></i>WhatsApp Engineer
           </a>
         </div>
-      </div>
 
       {connError && (
         <div className="alert alert-warning py-2 small d-flex justify-content-between align-items-center">
@@ -339,6 +362,67 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
         <div className="alert alert-info py-2 small d-flex justify-content-between align-items-center">
           <span>{feedback}</span>
           <button className="btn-close btn-sm" onClick={() => setFeedback('')}></button>
+        </div>
+      )}
+
+      {/* Overview Dashboard */}
+      {tab === 'overview' && (
+        <div className="d-grid gap-3">
+          <div className="row g-3">
+            <div className="col-6 col-md-3">
+              <div className="kpc-card kpc-kpi-card p-3 h-100">
+                <div className="small text-muted">Custom CAD Inquiries</div>
+                <div className="fs-3 fw-bold text-kpc-slate font-mono">{rfqs.length}</div>
+              </div>
+            </div>
+            <div className="col-6 col-md-3">
+              <div className="kpc-card kpc-kpi-card accent-amber p-3 h-100">
+                <div className="small text-muted">Official Quotes Received</div>
+                <div className="fs-3 fw-bold text-kpc-amber font-mono">{quotes.length}</div>
+              </div>
+            </div>
+            <div className="col-6 col-md-3">
+              <div className="kpc-card kpc-kpi-card p-3 h-100">
+                <div className="small text-muted">Active Tooling Orders</div>
+                <div className="fs-3 fw-bold text-kpc-cobalt font-mono">{orders.length}</div>
+              </div>
+            </div>
+            <div className="col-6 col-md-3">
+              <div className="kpc-card kpc-kpi-card accent-slate p-3 h-100">
+                <div className="small text-muted">GST Tax Invoices</div>
+                <div className="fs-3 fw-bold text-kpc-slate font-mono">{invoices.length}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="kpc-card p-4">
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+              <div>
+                <h5 className="fw-bold text-kpc-slate mb-1">Quick B2B Tooling Actions</h5>
+                <div className="small text-muted">
+                  Upload 2D/3D CAD files, accept quotations, or monitor 11-stage CNC &amp; wood fabrication progress.
+                </div>
+              </div>
+              <div className="d-flex flex-wrap gap-2">
+                <button type="button" className="btn btn-sm btn-kpc-amber fw-semibold" onClick={() => setTab('rfq')}>
+                  <i className="bi bi-file-earmark-plus me-1"></i>New Custom CAD Inquiry
+                </button>
+                <button type="button" className="btn btn-sm btn-kpc-cobalt" onClick={() => setTab('quotes')}>
+                  <i className="bi bi-file-earmark-check me-1"></i>Review Quotations ({quotes.length})
+                </button>
+                <button type="button" className="btn btn-sm btn-outline-kpc-slate" onClick={() => onGoPublicHome?.()}>
+                  <i className="bi bi-grid me-1"></i>Browse Pattern Catalogue
+                </button>
+              </div>
+            </div>
+            {orders.length > 0 && orders[0]?.jobs?.length > 0 ? (
+              <ProductionTracker job={orders[0].jobs[0]} />
+            ) : (
+              <div className="p-3 bg-light border rounded small text-muted">
+                No active shop-floor orders yet. Browse our pattern catalogue or submit a custom CAD inquiry to begin.
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1265,6 +1349,7 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

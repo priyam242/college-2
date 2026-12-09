@@ -81,7 +81,7 @@ def _normalize_db_url(raw_url: str) -> Tuple[str, dict]:
     is_supabase_or_vercel = (
         IS_VERCEL or "supabase.com" in host or "supabase.co" in host
     )
-    connect_args = {"connect_timeout": 5}
+    connect_args = {"connect_timeout": 8}
     if is_supabase_or_vercel and not has_sslmode:
         connect_args["sslmode"] = "require"
 
@@ -95,19 +95,29 @@ DB_FALLBACK_REASON: Optional[str] = None
 
 def _create_resilient_engine():
     global DB_FALLBACK_REASON
+    from sqlalchemy import event
+    from sqlalchemy.pool import NullPool
+
     candidate_raw = _raw_env_url or ("" if IS_VERCEL else _clean_raw_url(settings.DATABASE_URL))
     db_url, pg_connect_args = _normalize_db_url(candidate_raw)
 
     if db_url.startswith("postgresql"):
         try:
-            engine_kwargs = {
-                "connect_args": pg_connect_args,
-                "poolclass": QueuePool,
-                "pool_size": 2,
-                "max_overflow": 3,
-                "pool_recycle": 240,
-                "pool_pre_ping": True,
-            }
+            if IS_VERCEL:
+                engine_kwargs = {
+                    "connect_args": pg_connect_args,
+                    "poolclass": NullPool,
+                }
+            else:
+                engine_kwargs = {
+                    "connect_args": pg_connect_args,
+                    "poolclass": QueuePool,
+                    "pool_size": 1,
+                    "max_overflow": 1,
+                    "pool_timeout": 10,
+                    "pool_recycle": 120,
+                    "pool_pre_ping": True,
+                }
             pg_engine = create_engine(db_url, **engine_kwargs)
             with pg_engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
@@ -130,6 +140,13 @@ def _create_resilient_engine():
         connect_args={"check_same_thread": False},
         pool_pre_ping=True,
     )
+
+    @event.listens_for(sqlite_engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     return sqlite_engine, "sqlite"
 
 
@@ -142,5 +159,8 @@ def get_db_session() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()

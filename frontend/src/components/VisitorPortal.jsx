@@ -15,6 +15,7 @@ export default function VisitorPortal({
   initialMediaAssets = null,
   refreshTrigger,
   externalSearch = '',
+  externalCategory = '',
   storeSection = 'home',
   scrollSeq = 0,
   onOpenAuth,
@@ -82,13 +83,28 @@ export default function VisitorPortal({
   }, [externalSearch]);
 
   useEffect(() => {
+    if (externalCategory === 'ALL') {
+      setSelectedCat('');
+    } else if (externalCategory) {
+      const matched = categories.find(
+        (c) => String(c.id) === String(externalCategory) || c.name.toLowerCase() === String(externalCategory).toLowerCase()
+      );
+      setSelectedCat(matched ? String(matched.id) : String(externalCategory));
+    }
+  }, [externalCategory, categories]);
+
+  useEffect(() => {
     if (!scrollSeq) return;
     if (storeSection === 'all_products') {
       document.getElementById('catalogue')?.scrollIntoView({ behavior: 'smooth' });
-    } else if (storeSection === 'gallery') {
+    } else if (storeSection === 'infrastructure') {
+      document.getElementById('infrastructure')?.scrollIntoView({ behavior: 'smooth' });
+    } else if (storeSection === 'gallery' || storeSection === 'portfolio') {
       document.getElementById('portfolio')?.scrollIntoView({ behavior: 'smooth' });
+    } else if (storeSection === 'contact') {
+      document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' });
     } else if (storeSection === 'home') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, [storeSection, scrollSeq]);
 
@@ -244,24 +260,40 @@ export default function VisitorPortal({
         </div>
       </section>
 
-      {/* 4-Step Engineering & Manufacturing Process Strip */}
+      {/* How Our Pattern Order Process Works — 4-Step Visual Timeline */}
       <section className="bg-white border-bottom py-4">
         <div className="container">
-          <div className="row g-3 text-center text-md-start">
+          <div className="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+            <div>
+              <span className="badge bg-kpc-cobalt font-mono mb-1">END-TO-END FOUNDRY WORKFLOW</span>
+              <h5 className="fw-bold text-kpc-slate mb-0">How Our Pattern Order Process Works</h5>
+            </div>
+            <span className="small text-muted font-mono">
+              Transparent Engineering · Official GST Quote · Live 11-Stage Tracking
+            </span>
+          </div>
+          <div className="row g-3">
             {[
-              ['01', 'CAD / CAM 3D Modeling', 'STEP, IGES, STL, DWG & PDF checks for shrinkage & draft allowance.', 'bi-box-seam'],
-              ['02', '5-Axis CNC & Teak Craft', 'High-speed billet machining & seasoned Burma Teak fabrication.', 'bi-cpu'],
-              ['03', 'CMM Metrology & Coating', '±0.05 mm dimensional QC, dowel alignment & industrial epoxy coat.', 'bi-rulers'],
-              ['04', 'Foundry-Ready Dispatch', 'Complete Cope/Drag, Match Plate & Core Box assembly delivered GST-billed.', 'bi-truck'],
-            ].map(([step, title, desc, icon]) => (
+              ['1', 'Select Pattern or Upload CAD', 'Choose a standard tooling reference or attach .STEP, .IGES, .DWG, or .PDF drawings.', 'bi-box-seam'],
+              ['2', 'Engineering Review & Official GST Quote', 'Our pattern engineers verify shrinkage & draft allowance and send an itemised GST quote.', 'bi-file-earmark-check'],
+              ['3', '5-Axis CNC / Burma Teak Fabrication', 'Precision VMC aluminum/cast-iron machining or seasoned Burma Teak joinery at Odhav Unit-1.', 'bi-cpu'],
+              ['4', 'CMM QC Report & Foundry Dispatch', '±0.05 mm CMM inspection, epoxy pattern coating & GST-billed dispatch ready for moulding.', 'bi-truck'],
+            ].map(([step, title, desc, icon], idx, arr) => (
               <div key={step} className="col-md-6 col-lg-3">
-                <div className="p-3 rounded-3 border bg-light h-100 d-flex align-items-start gap-3">
-                  <div className="rounded-2 bg-kpc-slate text-white px-2 py-1 font-mono fw-bold small">{step}</div>
-                  <div>
-                    <div className="fw-bold text-kpc-slate small mb-1">
-                      <i className={`bi ${icon} text-kpc-cobalt me-1`}></i>{title}
-                    </div>
-                    <div className="text-muted" style={{ fontSize: '0.78rem', lineHeight: '1.45' }}>{desc}</div>
+                <div className="kpc-process-card">
+                  <div className="d-flex align-items-center justify-content-between mb-2">
+                    <span className="kpc-process-num">{step}</span>
+                    {idx < arr.length - 1 ? (
+                      <i className="bi bi-arrow-right text-kpc-amber d-none d-lg-inline"></i>
+                    ) : (
+                      <i className="bi bi-check2-circle text-success"></i>
+                    )}
+                  </div>
+                  <div className="fw-bold text-kpc-slate small mb-1">
+                    <i className={`bi ${icon} text-kpc-cobalt me-1`}></i>{title}
+                  </div>
+                  <div className="text-muted" style={{ fontSize: '0.78rem', lineHeight: '1.45' }}>
+                    {desc}
                   </div>
                 </div>
               </div>
@@ -658,7 +690,7 @@ export default function VisitorPortal({
           </div>
         </div>
 
-        <div className="row g-4">
+        <div id="contact" className="row g-4 kpc-section-anchor">
           <div className="col-lg-6">
             <div className="kpc-card p-4 h-100 d-flex flex-column justify-content-between">
               <div>

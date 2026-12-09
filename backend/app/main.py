@@ -112,6 +112,47 @@ def repair_legacy_owner_name(db: Session) -> int:
     return updated
 
 
+def cleanup_legacy_demo_rows(db: Session) -> dict:
+    """One-time safe cleanup removing legacy seeded fake suppliers/materials and renaming legacy demo users."""
+    from .models import InventoryStock, POItem, PurchaseOrder, RawMaterial, Supplier, User
+
+    renamed_users = 0
+    for u in db.query(User).filter(User.full_name.ilike("%Ramesh Prajapati%")).all():
+        u.full_name = "Workshop Staff"
+        renamed_users += 1
+    for u in db.query(User).filter(User.full_name.ilike("%Rajesh Mehta%")).all():
+        u.full_name = "Customer Account"
+        renamed_users += 1
+
+    removed_materials = 0
+    legacy_codes = ["RM-TEAK-01", "RM-AL6061-02", "RM-CI260-03"]
+    for mat in db.query(RawMaterial).filter(RawMaterial.code.in_(legacy_codes)).all():
+        po_item_refs = db.query(POItem).filter(POItem.raw_material_id == mat.id).count()
+        if po_item_refs == 0:
+            db.query(InventoryStock).filter(InventoryStock.raw_material_id == mat.id).delete(
+                synchronize_session=False
+            )
+            db.query(RawMaterial).filter(RawMaterial.id == mat.id).delete(synchronize_session=False)
+            removed_materials += 1
+
+    removed_suppliers = 0
+    legacy_suppliers = ["Gujarat Timber & Teak Impex", "Aarav Alloys & Metal Corporation"]
+    for sup in db.query(Supplier).filter(Supplier.name.in_(legacy_suppliers)).all():
+        po_refs = db.query(PurchaseOrder).filter(PurchaseOrder.supplier_id == sup.id).count()
+        mat_refs = db.query(RawMaterial).filter(RawMaterial.supplier_id == sup.id).count()
+        if po_refs == 0 and mat_refs == 0:
+            db.query(Supplier).filter(Supplier.id == sup.id).delete(synchronize_session=False)
+            removed_suppliers += 1
+
+    if renamed_users or removed_materials or removed_suppliers:
+        db.commit()
+    return {
+        "renamed_users": renamed_users,
+        "removed_materials": removed_materials,
+        "removed_suppliers": removed_suppliers,
+    }
+
+
 def ensure_database_initialized() -> None:
     global _BOOTSTRAPPED
     if _BOOTSTRAPPED:
@@ -123,6 +164,7 @@ def ensure_database_initialized() -> None:
         seed_database(db)
         ensure_site_media_seeded(db)
         repair_legacy_owner_name(db)
+        cleanup_legacy_demo_rows(db)
         _BOOTSTRAPPED = True
     finally:
         db.close()

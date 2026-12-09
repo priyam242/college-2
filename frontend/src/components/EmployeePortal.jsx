@@ -5,9 +5,25 @@ import { realtimeBus } from '../services/realtime';
 import ProductionTracker from './ProductionTracker';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
+import Sidebar from './Sidebar';
 
-export default function EmployeePortal({ user, refreshTrigger, requestedTab }) {
+export default function EmployeePortal({
+  user,
+  refreshTrigger,
+  requestedTab,
+  sidebarCollapsed = false,
+  mobileSidebarOpen = false,
+  onCloseMobileSidebar,
+  onGoPublicHome,
+  onLogout,
+}) {
   const [tab, setTab] = useState(requestedTab?.tab || 'jobs');
+
+  useEffect(() => {
+    if (requestedTab?.tab) {
+      setTab(requestedTab.tab);
+    }
+  }, [requestedTab]);
   const [jobs, setJobs] = useState([]);
   const [materials, setMaterials] = useState([]);
   const [selectedJob, setSelectedJob] = useState(null);
@@ -139,33 +155,46 @@ export default function EmployeePortal({ user, refreshTrigger, requestedTab }) {
     }
   };
 
+  const employeeSidebarGroups = [
+    {
+      heading: 'SHOP-FLOOR WORKSPACE',
+      items: [
+        { key: 'jobs', label: 'Assigned Shop-Floor Jobs', icon: 'bi-hammer', badge: jobs.length },
+        { key: 'qc', label: 'Stage & QC Updates', icon: 'bi-sliders' },
+        { key: 'issues', label: 'Reported Shop Issues', icon: 'bi-exclamation-triangle' },
+        { key: 'materials', label: 'Raw Material Issue', icon: 'bi-boxes', badge: materials.length },
+        { key: 'profile', label: 'Profile & Password', icon: 'bi-person-gear' },
+      ],
+    },
+  ];
+
   return (
-    <div className="kpc-portal-shell container">
-      <div className="kpc-card p-3 mb-4 d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3">
-        <div>
-          <span className="badge bg-kpc-cobalt font-mono">EMPLOYEE SHOP-FLOOR PORTAL</span>
-          <h4 className="fw-bold text-kpc-slate mb-0 mt-1">
-            {user.full_name} — <span className="text-muted fs-6">{user.department || 'CNC & Pattern Fabrication'}</span>
-          </h4>
+    <div className="kpc-portal-layout">
+      <Sidebar
+        mode="portal"
+        role="EMPLOYEE"
+        user={user}
+        activeKey={tab}
+        onSelect={setTab}
+        groups={employeeSidebarGroups}
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={onCloseMobileSidebar}
+        onGoPublicHome={onGoPublicHome}
+        onLogout={onLogout}
+      />
+      <div className="kpc-portal-main">
+        <div className="kpc-card p-3 p-md-4 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <span className="badge bg-kpc-cobalt font-mono">EMPLOYEE SHOP-FLOOR PORTAL</span>
+            <h4 className="fw-bold text-kpc-slate mb-0 mt-1">
+              {user.full_name} — <span className="text-muted fs-6">{user.department || 'CNC & Pattern Fabrication'}</span>
+            </h4>
+          </div>
+          <span className="badge bg-light text-kpc-slate border font-mono px-3 py-2">
+            Active Jobs: {jobs.length}
+          </span>
         </div>
-        <ul className="nav nav-pills kpc-nav-pills kpc-tabs-bar">
-          <li className="nav-item">
-            <button className={`nav-link ${tab === 'jobs' ? 'active' : ''}`} onClick={() => setTab('jobs')}>
-              Assigned Jobs ({jobs.length})
-            </button>
-          </li>
-          <li className="nav-item">
-            <button className={`nav-link ${tab === 'materials' ? 'active' : ''}`} onClick={() => setTab('materials')}>
-              Raw Material Issue
-            </button>
-          </li>
-          <li className="nav-item">
-            <button className={`nav-link ${tab === 'profile' ? 'active' : ''}`} onClick={() => setTab('profile')}>
-              Profile &amp; Password
-            </button>
-          </li>
-        </ul>
-      </div>
 
       {connError && (
         <div className="alert alert-warning py-2 small d-flex justify-content-between align-items-center">
@@ -183,7 +212,7 @@ export default function EmployeePortal({ user, refreshTrigger, requestedTab }) {
         </div>
       )}
 
-      {tab === 'jobs' && (
+      {(tab === 'jobs' || tab === 'qc' || tab === 'issues') && (
         <div className="row g-4">
           <div className="col-lg-4">
             <div className="kpc-card p-3">
@@ -258,7 +287,8 @@ export default function EmployeePortal({ user, refreshTrigger, requestedTab }) {
                 </div>
 
                 <div className="row g-3">
-                  <div className="col-md-7">
+                  {tab !== 'issues' && (
+                    <div className={tab === 'qc' ? 'col-12' : 'col-md-7'}>
                     <form onSubmit={(e) => handleStageUpdate(e, false)} className="kpc-card p-3 h-100">
                       <h6 className="fw-bold text-kpc-slate mb-3">
                         <i className="bi bi-sliders text-kpc-cobalt me-1"></i>Update Production Stage &amp; Progress
@@ -329,8 +359,10 @@ export default function EmployeePortal({ user, refreshTrigger, requestedTab }) {
                       </div>
                     </form>
                   </div>
+                  )}
 
-                  <div className="col-md-5">
+                  {tab !== 'qc' && (
+                    <div className={tab === 'issues' ? 'col-12' : 'col-md-5'}>
                     <form onSubmit={handleReportIssue} className="kpc-card p-3 h-100">
                       <h6 className="fw-bold text-kpc-slate mb-3">
                         <i className="bi bi-exclamation-triangle text-kpc-amber me-1"></i>Report Issue / Delay
@@ -383,6 +415,7 @@ export default function EmployeePortal({ user, refreshTrigger, requestedTab }) {
                       </button>
                     </form>
                   </div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -466,6 +499,7 @@ export default function EmployeePortal({ user, refreshTrigger, requestedTab }) {
           onClose={() => setPreviewDoc(null)}
         />
       )}
+      </div>
     </div>
   );
 }

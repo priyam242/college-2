@@ -8,6 +8,7 @@ import ProductDetailPage from './components/ProductDetailPage';
 import CustomerPortal from './components/CustomerPortal';
 import EmployeePortal from './components/EmployeePortal';
 import AdminPortal from './components/AdminPortal';
+import Sidebar from './components/Sidebar';
 
 const HOME_BUNDLE_CACHE_KEY = 'kpc_home_bundle_v1';
 let memoryHomeBundle = null;
@@ -40,6 +41,10 @@ export default function App() {
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [scrollSeq, setScrollSeq] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
+  const [publicCategory, setPublicCategory] = useState('ALL');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
   const [authModal, setAuthModal] = useState({ open: false, tab: 'login', defaultRole: 'CUSTOMER' });
   const [pendingPatternInquiry, setPendingPatternInquiry] = useState(null);
   const [prefilledRfqProduct, setPrefilledRfqProduct] = useState(null);
@@ -228,26 +233,93 @@ export default function App() {
     }
   };
 
+  const loadNotifications = useCallback(async (activeUser) => {
+    if (!activeUser) {
+      setNotifications([]);
+      return;
+    }
+    try {
+      const notifs = await apiFetch('/api/billing/notifications');
+      setNotifications(Array.isArray(notifs) ? notifs : []);
+    } catch {
+      // Ignore notification fetch failure during cold start
+    }
+  }, []);
+
+  useEffect(() => {
+    loadNotifications(user);
+  }, [user, refreshTrigger, loadNotifications]);
+
+  const handleMarkNotifsRead = async () => {
+    if (!user) return;
+    try {
+      await apiFetch('/api/billing/notifications/read-all', { method: 'POST' });
+      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    } catch {
+      // Ignore
+    }
+  };
+
   const handleLogout = () => {
     clearTabAuth();
     setUser(null);
+    setNotifications([]);
     setActiveInquiryCount(0);
     setPendingPatternInquiry(null);
+    setSelectedProduct(null);
+    setMobileSidebarOpen(false);
+    setPublicCategory('ALL');
     setViewMode('home');
     notifyToast('Signed out successfully', 'info');
   };
 
+  const handleLogoGoHome = () => {
+    setMobileSidebarOpen(false);
+    setSelectedProduct(null);
+    setSearchTerm('');
+    setPublicCategory('ALL');
+    setViewMode('home');
+    if (window.location.hash || window.location.search) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const handleToggleSidebar = () => {
+    if (viewMode === 'portal' && user) {
+      if (window.innerWidth >= 992) {
+        setSidebarCollapsed((prev) => !prev);
+      } else {
+        setMobileSidebarOpen((prev) => !prev);
+      }
+      return;
+    }
+    setMobileSidebarOpen((prev) => !prev);
+  };
+
   const handleNavigateView = (nextView) => {
+    setMobileSidebarOpen(false);
     if (nextView === 'custom_rfq') {
       handleRequestCustomRfq(null);
       return;
     }
+    setSelectedProduct(null);
     setViewMode(nextView);
     setScrollSeq((s) => s + 1);
     if (nextView === 'home') {
       setSearchTerm('');
+      setPublicCategory('ALL');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSelectPublicCategory = (catKey) => {
+    setPublicCategory(catKey);
+    setSelectedProduct(null);
+    setViewMode('all_products');
+    setScrollSeq((s) => s + 1);
   };
 
   const handleNavigatePortalTab = (tabKey) => {
@@ -256,6 +328,7 @@ export default function App() {
   };
 
   const handleSearchSubmit = () => {
+    setSelectedProduct(null);
     setViewMode('all_products');
     setScrollSeq((s) => s + 1);
   };
@@ -297,18 +370,48 @@ export default function App() {
       <Navbar
         user={user}
         viewMode={viewMode}
-        onNavigateView={handleNavigateView}
-        onNavigatePortalTab={handleNavigatePortalTab}
+        notifications={notifications}
+        onLogoGoHome={handleLogoGoHome}
+        onToggleSidebar={handleToggleSidebar}
+        onGoPublicHome={handleLogoGoHome}
+        onGoDashboard={() => {
+          setMobileSidebarOpen(false);
+          setViewMode('portal');
+        }}
+        onOpenPortalTab={handleNavigatePortalTab}
         searchTerm={searchTerm}
         onSearchChange={setSearchTerm}
         onSearchSubmit={handleSearchSubmit}
-        activeInquiryCount={activeInquiryCount}
-        onOpenAuth={(tab = 'login', defaultRole = 'CUSTOMER') =>
-          setAuthModal({ open: true, tab, defaultRole })
+        onMarkNotifsRead={handleMarkNotifsRead}
+        onOpenAuth={(defaultRole = 'CUSTOMER') =>
+          setAuthModal({ open: true, tab: 'login', defaultRole })
         }
         onLogout={handleLogout}
-        logoUrl={logoUrl}
       />
+
+      {!(viewMode === 'portal' && user) && (
+        <Sidebar
+          mode="drawer"
+          user={user}
+          mobileOpen={mobileSidebarOpen}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
+          onGoPublicHome={handleLogoGoHome}
+          onGoDashboard={() => setViewMode('portal')}
+          onOpenAuth={(defaultRole = 'CUSTOMER') =>
+            setAuthModal({ open: true, tab: 'login', defaultRole })
+          }
+          onLogout={handleLogout}
+          categories={categories}
+          activeCategory={publicCategory}
+          onSelectPublicCategory={handleSelectPublicCategory}
+          onNavigateSection={(secKey) => {
+            setSelectedProduct(null);
+            setViewMode(secKey);
+            setScrollSeq((s) => s + 1);
+          }}
+          onOpenCustomRfq={() => handleRequestCustomRfq(null)}
+        />
+      )}
 
       {/* Non-blocking Top-Right Action Toast */}
       {toast && (
@@ -326,9 +429,27 @@ export default function App() {
       <main className="flex-grow-1">
         {viewMode === 'portal' && user ? (
           user.role_name === 'ADMIN' ? (
-            <AdminPortal user={user} refreshTrigger={refreshTrigger} requestedTab={requestedPortalTab} />
+            <AdminPortal
+              user={user}
+              refreshTrigger={refreshTrigger}
+              requestedTab={requestedPortalTab}
+              sidebarCollapsed={sidebarCollapsed}
+              mobileSidebarOpen={mobileSidebarOpen}
+              onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
+              onGoPublicHome={handleLogoGoHome}
+              onLogout={handleLogout}
+            />
           ) : user.role_name === 'EMPLOYEE' ? (
-            <EmployeePortal user={user} refreshTrigger={refreshTrigger} requestedTab={requestedPortalTab} />
+            <EmployeePortal
+              user={user}
+              refreshTrigger={refreshTrigger}
+              requestedTab={requestedPortalTab}
+              sidebarCollapsed={sidebarCollapsed}
+              mobileSidebarOpen={mobileSidebarOpen}
+              onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
+              onGoPublicHome={handleLogoGoHome}
+              onLogout={handleLogout}
+            />
           ) : (
             <CustomerPortal
               user={user}
@@ -336,6 +457,11 @@ export default function App() {
               prefilledProduct={prefilledRfqProduct}
               onClearPrefill={() => setPrefilledRfqProduct(null)}
               requestedTab={requestedPortalTab}
+              sidebarCollapsed={sidebarCollapsed}
+              mobileSidebarOpen={mobileSidebarOpen}
+              onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
+              onGoPublicHome={handleLogoGoHome}
+              onLogout={handleLogout}
             />
           )
         ) : viewMode === 'product' && syncedSelectedProduct ? (
@@ -354,6 +480,7 @@ export default function App() {
             initialMediaAssets={siteMedia}
             refreshTrigger={refreshTrigger}
             externalSearch={searchTerm}
+            externalCategory={publicCategory}
             storeSection={viewMode}
             scrollSeq={scrollSeq}
             onOpenAuth={(tab = 'login') => setAuthModal({ open: true, tab, defaultRole: 'CUSTOMER' })}
