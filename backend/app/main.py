@@ -1,3 +1,6 @@
+import logging
+import re
+import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,24 +47,28 @@ from app.routes import (
     quotations,
     rfq,
 )
+from app.auth import get_password_hash
 from app.seed import ensure_site_media_seeded, seed_database
 from app.ws_manager import ws_manager
 
+logger = logging.getLogger("kpc.main")
 _BOOTSTRAPPED = False
-DB_SCHEMA_VERSION = "2026.12.v3"
+DB_SCHEMA_VERSION = "2026.12.v4"
 
 
-def _default_sql_literal(col) -> Optional[str]:
-    if col.default is None or not getattr(col.default, "is_scalar", False):
-        return None
-    val = col.default.arg
-    if isinstance(val, bool):
-        return "TRUE" if val else "FALSE"
-    if isinstance(val, (int, float)):
-        return str(val)
-    if isinstance(val, str):
-        escaped = val.replace("'", "''")
-        return f"'{escaped}'"
+def _default_sql_literal(col, dialect_name: str = "") -> Optional[str]:
+    if col.default is not None and getattr(col.default, "is_scalar", False):
+        val = col.default.arg
+        if isinstance(val, bool):
+            return "TRUE" if val else "FALSE"
+        if isinstance(val, (int, float)):
+            return str(val)
+        if isinstance(val, str):
+            escaped = val.replace("'", "''")
+            return f"'{escaped}'"
+    if "DATE" in str(col.type).upper() or "TIME" in str(col.type).upper():
+        if col.default is not None and callable(getattr(col.default, "arg", None)):
+            return "CURRENT_TIMESTAMP"
     return None
 
 
@@ -79,7 +86,7 @@ def ensure_schema_migrations(target_engine) -> list[str]:
                 if col.name in existing_cols:
                     continue
                 col_type_sql = col.type.compile(dialect=target_engine.dialect)
-                default_lit = _default_sql_literal(col)
+                default_lit = _default_sql_literal(col, target_engine.dialect.name)
                 clause = ""
                 if not col.nullable and default_lit is not None:
                     clause = f" NOT NULL DEFAULT {default_lit}"
@@ -90,6 +97,76 @@ def ensure_schema_migrations(target_engine) -> list[str]:
                 )
                 added.append(f"{table.name}.{col.name}")
     return added
+
+
+def repair_default_accounts(db: Session) -> dict:
+    """Guarantee default Admin, Employee, and Customer accounts exist with valid native bcrypt hashes."""
+    from .models import BusinessProfile
+
+    roles_map = {}
+    for role_name, desc in [
+        ("ADMIN", "KPC Plant Owner / ERP Administrator"),
+        ("EMPLOYEE", "CNC / Pattern Shop Engineer"),
+        ("CUSTOMER", "Foundry / OEM B2B Buyer"),
+    ]:
+        role = db.query(Role).filter(Role.name == role_name).first()
+        if not role:
+            role = Role(name=role_name, description=desc)
+            db.add(role)
+            db.flush()
+        roles_map[role_name] = role
+
+    defaults = [
+        ("admin@khodelpattern.com", "Admin@123", "ADMIN", "Kaushik Mistry (Proprietor)", "+91 9979231737", "Management & QA"),
+        ("employee@khodelpattern.com", "Emp@123", "EMPLOYEE", "Workshop Staff", "+91 9825011223", "CNC & Pattern Shop"),
+        ("customer@khodelpattern.com", "Cust@123", "CUSTOMER", "Customer Account", "+91 9879144556", "Procurement"),
+    ]
+    created = 0
+    repaired_hashes = 0
+    for email, plain_pw, role_name, full_name, phone, dept in defaults:
+        user = db.query(User).filter(func.lower(User.email) == email).first()
+        if not user:
+            user = User(
+                role_id=roles_map[role_name].id,
+                full_name=full_name,
+                email=email,
+                phone=phone,
+                password_hash=get_password_hash(plain_pw),
+                department=dept,
+                status="ACTIVE",
+            )
+            db.add(user)
+            db.flush()
+            created += 1
+        else:
+            pw_hash = user.password_hash or ""
+            is_valid_bcrypt = (
+                isinstance(pw_hash, str)
+                and pw_hash.startswith(("$2a$", "$2b$", "$2y$"))
+                and len(pw_hash) >= 59
+            )
+            if not is_valid_bcrypt:
+                user.password_hash = get_password_hash(plain_pw)
+                repaired_hashes += 1
+        if role_name == "CUSTOMER":
+            has_profile = db.query(BusinessProfile).filter(BusinessProfile.user_id == user.id).first()
+            if not has_profile:
+                db.add(
+                    BusinessProfile(
+                        user_id=user.id,
+                        company_name="Customer Account",
+                        gstin="",
+                        industry_type="Foundry & Engineering",
+                        billing_address="G.I.D.C. Estate, Odhav, Ahmedabad - 382415",
+                        shipping_address="G.I.D.C. Estate, Odhav, Ahmedabad - 382415",
+                        city="Ahmedabad",
+                        state="Gujarat",
+                        pincode="382415",
+                    )
+                )
+    if created or repaired_hashes:
+        db.commit()
+    return {"created": created, "repaired_hashes": repaired_hashes}
 
 
 def repair_legacy_owner_name(db: Session) -> int:
@@ -210,13 +287,15 @@ def ensure_database_initialized() -> None:
     finally:
         fast_db.close()
 
-    Base.metadata.create_all(bind=engine)
-    ensure_schema_migrations(engine)
-    db = SessionLocal()
+    db = None
     try:
+        Base.metadata.create_all(bind=engine)
+        ensure_schema_migrations(engine)
+        db = SessionLocal()
         seed_database(db)
         ensure_site_media_seeded(db)
         repair_legacy_owner_name(db)
+        repair_default_accounts(db)
         cleanup_legacy_demo_rows(db)
         repair_seeded_media_duplicates_and_order(db)
         ver_row = db.query(SystemSetting).filter(SystemSetting.key == "db_schema_version").first()
@@ -232,8 +311,13 @@ def ensure_database_initialized() -> None:
             )
         db.commit()
         _BOOTSTRAPPED = True
+    except Exception as exc:
+        logger.exception("Database initialization failed during bootstrap: %s", exc)
+        if db is not None:
+            db.rollback()
     finally:
-        db.close()
+        if db is not None:
+            db.close()
 
 
 @asynccontextmanager
@@ -253,6 +337,13 @@ app = FastAPI(
 ensure_database_initialized()
 
 app.add_middleware(GZipMiddleware, minimum_size=500)
+
+
+@app.middleware("http")
+async def lazy_bootstrap_guard(request: Request, call_next):
+    if not _BOOTSTRAPPED and request.url.path.startswith("/api"):
+        ensure_database_initialized()
+    return await call_next(request)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -280,13 +371,31 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 @app.exception_handler(SQLAlchemyError)
 async def sqlalchemy_exception_handler(request: Request, exc: SQLAlchemyError):
     """Never expose raw database exceptions to clients; return RFC 7807 JSON."""
+    traceback.print_exc()
     return JSONResponse(
         status_code=500,
         content={
             "type": "https://httpstatuses.com/500",
             "title": "Database Operation Failed",
             "status": 500,
-            "detail": "An internal persistence error occurred. Please check input constraints.",
+            "detail": f"Database error ({type(exc).__name__}). Please verify schema/constraints.",
+            "instance": str(request.url.path),
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Return structured sanitized JSON instead of opaque unformatted 500 responses."""
+    traceback.print_exc()
+    safe_msg = re.sub(r"://[^@\s]+@", "://***@", str(exc))[:200]
+    return JSONResponse(
+        status_code=500,
+        content={
+            "type": "https://httpstatuses.com/500",
+            "title": "Internal Server Error",
+            "status": 500,
+            "detail": f"{type(exc).__name__}: {safe_msg}",
             "instance": str(request.url.path),
         },
     )

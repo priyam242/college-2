@@ -1676,6 +1676,99 @@ def test_single_trip_portal_bootstrap_and_upload_limits(client):
         assert "unit_cost_inr" not in m
 
 
+def test_native_bcrypt_and_dynamic_schema_migration_v4(monkeypatch):
+    """Verify passlib-free native bcrypt + dynamic column recovery across 4 tables without 500s."""
+    import sqlite3
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine, inspect, text
+    from sqlalchemy.orm import sessionmaker
+    import app.main as main_mod
+    from app.auth import get_password_hash, needs_rehash, verify_password
+    from app.database import Base
+
+    # 1. Native bcrypt verification & edge-case safety
+    h10 = get_password_hash("Admin@123")
+    assert h10.startswith("$2b$10$")
+    assert verify_password("Admin@123", h10) is True
+    assert verify_password("WrongPass", h10) is False
+    assert verify_password("Admin@123", "not-a-valid-bcrypt-hash") is False
+    assert verify_password("", h10) is False
+    assert needs_rehash(h10) is False
+    assert needs_rehash("$2a$12$abcdefghijklmnopqrstuv12345678901234567890123456789012") is True
+
+    # 2. Simulate pre-existing legacy DB missing 5 columns across users, rfqs, quotations, customer_invoices
+    legacy_db_path = Path("test_temp_legacy_v4.db")
+    if legacy_db_path.exists():
+        legacy_db_path.unlink()
+
+    legacy_engine = create_engine(
+        f"sqlite:///./{legacy_db_path.name}", connect_args={"check_same_thread": False}
+    )
+    Base.metadata.create_all(bind=legacy_engine)
+    with legacy_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE users DROP COLUMN department"))
+        conn.execute(text("ALTER TABLE rfqs DROP COLUMN external_cad_url"))
+        conn.execute(text("ALTER TABLE rfqs DROP COLUMN order_type"))
+        conn.execute(text("ALTER TABLE quotations DROP COLUMN cgst_inr"))
+        conn.execute(text("ALTER TABLE customer_invoices DROP COLUMN place_of_supply_code"))
+
+    insp_before = inspect(legacy_engine)
+    assert "department" not in {c["name"] for c in insp_before.get_columns("users")}
+    assert "external_cad_url" not in {c["name"] for c in insp_before.get_columns("rfqs")}
+    assert "order_type" not in {c["name"] for c in insp_before.get_columns("rfqs")}
+    assert "cgst_inr" not in {c["name"] for c in insp_before.get_columns("quotations")}
+    assert "place_of_supply_code" not in {c["name"] for c in insp_before.get_columns("customer_invoices")}
+
+    LegacySession = sessionmaker(autocommit=False, autoflush=False, bind=legacy_engine)
+
+    def override_get_db():
+        db = LegacySession()
+        try:
+            yield db
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    monkeypatch.setattr(main_mod, "engine", legacy_engine)
+    monkeypatch.setattr(main_mod, "SessionLocal", LegacySession)
+    monkeypatch.setattr(main_mod, "_BOOTSTRAPPED", False)
+    main_mod.app.dependency_overrides[main_mod.get_db_session] = override_get_db
+
+    try:
+        main_mod.ensure_database_initialized()
+        insp_after = inspect(legacy_engine)
+        assert "department" in {c["name"] for c in insp_after.get_columns("users")}
+        assert "external_cad_url" in {c["name"] for c in insp_after.get_columns("rfqs")}
+        assert "order_type" in {c["name"] for c in insp_after.get_columns("rfqs")}
+        assert "cgst_inr" in {c["name"] for c in insp_after.get_columns("quotations")}
+        assert "place_of_supply_code" in {c["name"] for c in insp_after.get_columns("customer_invoices")}
+
+        # Corrupt employee hash briefly and verify repair_default_accounts fixes it when re-bootstrapped
+        with LegacySession() as s:
+            s.execute(text("UPDATE users SET password_hash = 'broken' WHERE email = 'employee@khodelpattern.com'"))
+            s.execute(text("UPDATE system_settings SET value = '2026.12.v3' WHERE key = 'db_schema_version'"))
+            s.commit()
+        monkeypatch.setattr(main_mod, "_BOOTSTRAPPED", False)
+
+        with TestClient(main_mod.app) as c:
+            r_adm = c.post("/api/auth/login", json={"email": "admin@khodelpattern.com", "password": "Admin@123"})
+            assert r_adm.status_code == 200, r_adm.text
+            tok = r_adm.json()["access_token"]
+            r_boot = c.get("/api/bootstrap/admin", headers={"Authorization": f"Bearer {tok}"})
+            assert r_boot.status_code == 200, r_boot.text
+
+            r_emp = c.post("/api/auth/login", json={"email": "employee@khodelpattern.com", "password": "Emp@123"})
+            assert r_emp.status_code == 200, r_emp.text
+    finally:
+        main_mod.app.dependency_overrides.clear()
+        legacy_engine.dispose()
+        if legacy_db_path.exists():
+            legacy_db_path.unlink()
+
+
+
 
 
 

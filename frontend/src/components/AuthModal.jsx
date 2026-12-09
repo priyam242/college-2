@@ -83,15 +83,27 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
   };
 
   return (
-    <div className="modal d-block" style={{ backgroundColor: 'rgba(15, 44, 89, 0.68)', zIndex: 1060 }}>
+    <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', backdropFilter: 'blur(3px)', zIndex: 1060 }}>
       <div className="modal-dialog modal-lg modal-dialog-centered">
-        <div className="modal-content border-0 shadow-lg overflow-hidden">
-          <div className="modal-header bg-kpc-slate text-white">
-            <div className="d-flex align-items-center gap-2">
-              <KPCLogo size={36} />
+        <div className="modal-content border-0 shadow-lg overflow-hidden rounded-4">
+          <div
+            className="modal-header text-white border-0 px-4 py-3"
+            style={{ backgroundColor: '#0B132B' }}
+          >
+            <div className="d-flex align-items-center gap-3">
+              <div
+                className="d-flex align-items-center justify-content-center rounded-3 flex-shrink-0"
+                style={{
+                  padding: '6px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                }}
+              >
+                <KPCLogo size={38} />
+              </div>
               <div>
-                <h5 className="modal-title mb-0">{KPC_BRAND.name} — Sign In</h5>
-                <small className="text-white-50">
+                <h5 className="modal-title mb-0 fw-bold">{KPC_BRAND.name}</h5>
+                <small style={{ color: '#94A3B8', fontSize: '0.78rem' }}>
                   Foundry Pattern Ordering, Custom CAD RFQs &amp; Workshop ERP
                 </small>
               </div>
@@ -107,91 +119,107 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
               </div>
             )}
 
-            {/* Clear Role Selector */}
-            <div className="row g-2 mb-3">
-              <div className="col-sm-5">
-                <button
-                  type="button"
-                  onClick={() => selectRole('CUSTOMER')}
-                  className={`w-100 text-start p-3 rounded-3 border transition ${
-                    loginRole === 'CUSTOMER'
-                      ? 'border-2 border-primary bg-primary bg-opacity-10'
-                      : 'bg-light border-secondary border-opacity-25'
-                  }`}
-                >
-                  <div className="fw-bold text-kpc-slate small">
-                    <i className="bi bi-person-badge me-1 text-kpc-cobalt"></i>👤 Customer
-                  </div>
-                  <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                    Buy Patterns, Track Orders &amp; Custom RFQs
-                  </div>
-                </button>
-              </div>
-              <div className="col-sm-5">
-                <button
-                  type="button"
-                  onClick={() => selectRole('EMPLOYEE')}
-                  className={`w-100 text-start p-3 rounded-3 border transition ${
-                    loginRole === 'EMPLOYEE'
-                      ? 'border-2 border-primary bg-primary bg-opacity-10'
-                      : 'bg-light border-secondary border-opacity-25'
-                  }`}
-                >
-                  <div className="fw-bold text-kpc-slate small">
-                    <i className="bi bi-wrench-adjustable me-1 text-kpc-cobalt"></i>🛠 Employee
-                  </div>
-                  <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                    Workshop &amp; CNC Staff Login
-                  </div>
-                </button>
-              </div>
-              <div className="col-sm-2">
-                <button
-                  type="button"
-                  onClick={() => selectRole('ADMIN')}
-                  className={`w-100 h-100 text-center p-2 rounded-3 border ${
-                    loginRole === 'ADMIN'
-                      ? 'border-2 border-dark bg-kpc-slate text-white'
-                      : 'bg-white text-muted border-secondary border-opacity-25'
-                  }`}
-                  title="Master Administrator Login"
-                >
-                  <i className="bi bi-shield-lock d-block fs-6 mb-1"></i>
-                  <span style={{ fontSize: '0.72rem' }} className="fw-semibold">Admin</span>
-                </button>
-              </div>
+            {/* Equal 3-Column Segmented Role Switcher */}
+            <div
+              className="mb-3"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, 1fr)',
+                gap: '6px',
+                padding: '6px',
+                backgroundColor: '#F1F5F9',
+                borderRadius: '12px',
+              }}
+            >
+              {[
+                { key: 'CUSTOMER', label: 'Customer', icon: 'bi-person-badge' },
+                { key: 'EMPLOYEE', label: 'Workshop Staff', icon: 'bi-wrench-adjustable' },
+                { key: 'ADMIN', label: 'Admin', icon: 'bi-shield-lock' },
+              ].map((role) => {
+                const active = loginRole === role.key;
+                return (
+                  <button
+                    key={role.key}
+                    type="button"
+                    data-testid={`role-tab-${role.key}`}
+                    onClick={() => selectRole(role.key)}
+                    className="btn border-0 rounded-3 py-2 px-2 d-flex flex-column align-items-center justify-content-center"
+                    style={{
+                      backgroundColor: active ? '#FFFFFF' : 'transparent',
+                      color: active ? '#0B132B' : '#475569',
+                      boxShadow: active ? '0 2px 8px rgba(15, 23, 42, 0.08)' : 'none',
+                      fontWeight: active ? 700 : 500,
+                      fontSize: '0.84rem',
+                      transition: 'all 0.15s ease',
+                    }}
+                  >
+                    <i
+                      className={`bi ${role.icon} mb-1`}
+                      style={{
+                        fontSize: '1.05rem',
+                        color: active ? '#2563EB' : '#64748B',
+                      }}
+                    ></i>
+                    <span>{role.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
-            {loginRole === 'CUSTOMER' && (
-              <div className="d-flex justify-content-between align-items-center bg-light rounded px-3 py-2 mb-3 border">
-                <span className="small text-muted">
-                  {mode === 'login' ? 'New customer looking to order tooling?' : 'Already have a KPC customer account?'}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-kpc-cobalt fw-semibold"
-                  onClick={() => {
-                    setMode(mode === 'login' ? 'register' : 'login');
-                    setError('');
+            {loginRole === 'CUSTOMER' ? (
+              <div className="mb-3">
+                <div
+                  className="d-grid mb-2"
+                  style={{
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: '4px',
+                    padding: '4px',
+                    backgroundColor: '#F8FAFC',
+                    borderRadius: '10px',
+                    border: '1px solid #E2E8F0',
                   }}
                 >
-                  {mode === 'login' ? 'New Customer? Create Account' : 'Back to Customer Sign In'}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('login');
+                      setError('');
+                    }}
+                    className="btn btn-sm border-0 rounded-2 fw-semibold py-1"
+                    style={{
+                      backgroundColor: mode === 'login' ? '#0B132B' : 'transparent',
+                      color: mode === 'login' ? '#FFFFFF' : '#475569',
+                    }}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('register');
+                      setError('');
+                    }}
+                    className="btn btn-sm border-0 rounded-2 fw-semibold py-1"
+                    style={{
+                      backgroundColor: mode === 'register' ? '#0B132B' : 'transparent',
+                      color: mode === 'register' ? '#FFFFFF' : '#475569',
+                    }}
+                  >
+                    Create New Account
+                  </button>
+                </div>
+                <p className="text-muted small mb-0">
+                  {mode === 'login'
+                    ? 'Order patterns, upload custom CAD drawings, and track live fabrication.'
+                    : 'Register your foundry or OEM buyer account to request custom quotes.'}
+                </p>
               </div>
-            )}
-
-            {loginRole === 'EMPLOYEE' && (
-              <div className="alert alert-light border small py-2 mb-3 text-muted">
-                <i className="bi bi-building-lock me-2 text-kpc-cobalt"></i>
-                Employee accounts are issued by KPC Admin. Contact Odhav Unit-1 Supervisor for credential resets.
-              </div>
-            )}
-
-            {loginRole === 'ADMIN' && (
-              <div className="alert alert-light border small py-2 mb-3 text-muted">
-                <i className="bi bi-shield-check me-2 text-kpc-cobalt"></i>
-                Khodel Pattern Craft Administration &amp; Operations Sign In.
-              </div>
+            ) : (
+              <p className="text-muted small mb-3">
+                {loginRole === 'EMPLOYEE'
+                  ? 'Workshop & CNC staff portal — credentials are issued by KPC Admin.'
+                  : 'Plant administration, customer RFQs, quotations, and workshop dispatch.'}
+              </p>
             )}
 
             {error && <div className="alert alert-danger py-2 small">{error}</div>}
@@ -236,10 +264,21 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
                     required
                   />
                 </div>
-                <button type="submit" disabled={loading} className="btn btn-kpc-navy w-100 fw-semibold py-2">
-                  {loading
-                    ? 'Authenticating...'
-                    : `Sign In as ${loginRole === 'ADMIN' ? 'Admin' : loginRole === 'EMPLOYEE' ? 'Employee' : 'Customer'}`}
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="btn btn-kpc-navy w-100 fw-semibold py-2 d-flex align-items-center justify-content-center"
+                >
+                  {loading ? (
+                    <>
+                      <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                      <span>Signing in...</span>
+                    </>
+                  ) : (
+                    `Sign In as ${
+                      loginRole === 'ADMIN' ? 'Admin' : loginRole === 'EMPLOYEE' ? 'Workshop Staff' : 'Customer'
+                    }`
+                  )}
                 </button>
               </form>
             ) : (

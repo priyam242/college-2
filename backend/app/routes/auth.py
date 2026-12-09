@@ -236,9 +236,9 @@ def login(payload: UserLoginRequest, db: Session = Depends(get_db_session)):
         raise HTTPException(status_code=403, detail="Account is disabled")
 
     # Upgrade legacy higher-cost bcrypt hashes transparently to fast 10-round hashes on login
-    from app.auth import pwd_context
+    from app.auth import needs_rehash
 
-    if pwd_context.needs_update(user.password_hash):
+    if needs_rehash(user.password_hash):
         user.password_hash = get_password_hash(payload.password)
 
     role_name = user.role.name if user.role else "CUSTOMER"
