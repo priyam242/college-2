@@ -35,6 +35,22 @@ from app.ws_manager import record_audit_and_notification, ws_manager
 router = APIRouter(prefix="/api/orders", tags=["Orders & Production Tracking"])
 
 
+def _compute_simple_job_status(job: ProductionJob) -> str:
+    if (
+        job.status == "COMPLETED"
+        or job.completed_at is not None
+        or job.current_stage in ("ORDER_COMPLETED", "DELIVERED_ACCEPTED")
+    ):
+        return "COMPLETED"
+    if (
+        getattr(job, "started_at", None) is not None
+        or job.progress_percent >= 25
+        or job.current_stage not in ("ORDER_CREATED", "ORDER_CONFIRMED", "CAD_CAM_LAYOUT")
+    ):
+        return "PENDING"
+    return "NEW_INSTRUCTION"
+
+
 def _serialize_job(job: ProductionJob) -> dict:
     rfq = job.order.quotation.rfq if (job.order and job.order.quotation) else None
     rfq_docs = []
@@ -50,11 +66,23 @@ def _serialize_job(job: ProductionJob) -> dict:
         ]
     raw_notes = (rfq.notes or "") if rfq else ""
     clean_notes = raw_notes.replace("[[TYPE:STANDARD]]", "").replace("[[TYPE:CUSTOM]]", "").strip()
+    consumed_parts = []
+    for u in sorted(job.updates, key=lambda x: x.id):
+        if getattr(u, "consumed_material_name", None) and getattr(u, "consumed_qty", None):
+            unit_str = f" {u.consumed_unit}" if getattr(u, "consumed_unit", None) else ""
+            consumed_parts.append(f"{u.consumed_qty}{unit_str} {u.consumed_material_name}")
     return {
         "id": job.id,
         "job_code": job.job_code,
         "order_id": job.order_id,
         "order_number": job.order.order_number if job.order else "",
+        "order_status": job.order.status if job.order else "",
+        "status": job.status,
+        "simple_status": _compute_simple_job_status(job),
+        "start_date": job.start_date.isoformat() if job.start_date else None,
+        "started_at": job.started_at.isoformat() if getattr(job, "started_at", None) else None,
+        "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+        "consumed_materials_summary": ", ".join(consumed_parts) if consumed_parts else None,
         "customer_company": (
             job.order.customer.business_profile.company_name
             if job.order and job.order.customer and job.order.customer.business_profile
@@ -160,7 +188,7 @@ def _serialize_order(o: CustomerOrder) -> dict:
                 "unit_price_inr": float(it.unit_price_inr),
                 "line_total_inr": float(it.line_total_inr),
             }
-            for it in o.items
+            for it in sorted(o.items, key=lambda x: x.id or 0)
         ],
         "jobs": [_serialize_job(j) for j in o.production_jobs],
         "deliveries": [
@@ -334,35 +362,19 @@ async def assign_production_job(
     return {"job_id": job.id, "job_code": job.job_code, "assigned_employee": emp.full_name, "stage": job.current_stage}
 
 
-@router.post("/jobs/{job_id}/progress")
-async def update_job_progress(
-    job_id: int,
-    stage: str = Form(...),
-    progress_percent: int = Form(...),
-    remarks: str = Form(...),
-    consumed_material_id: Optional[int] = Form(None),
-    consumed_qty: Optional[float] = Form(None),
-    photo: Optional[UploadFile] = File(None),
-    current_user: User = Depends(require_roles("EMPLOYEE", "ADMIN")),
-    db: Session = Depends(get_db_session),
-):
-    if stage not in PRODUCTION_STAGES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid stage '{stage}'. Allowed: {', '.join(PRODUCTION_STAGES)}",
-        )
-    if not (0 <= progress_percent <= 100):
-        raise HTTPException(status_code=400, detail="progress_percent must be between 0 and 100")
-
-    job = (
-        db.query(ProductionJob)
-        .options(joinedload(ProductionJob.order))
-        .filter(ProductionJob.id == job_id)
-        .first()
-    )
-    if not job:
-        raise HTTPException(status_code=404, detail="Production job not found")
-
+async def _apply_progress_update(
+    *,
+    job: ProductionJob,
+    stage: str,
+    progress_percent: int,
+    remarks: str,
+    consumed_material_id: Optional[int],
+    consumed_qty: Optional[float],
+    photo: Optional[UploadFile],
+    current_user: User,
+    db: Session,
+    force_complete: bool = False,
+) -> dict:
     consumed_name = None
     consumed_unit = None
     consumed_val = None
@@ -418,12 +430,20 @@ async def update_job_progress(
             "production-qc", photo.filename, photo_bytes, photo_mime
         )
 
+    now = datetime.now(timezone.utc)
+    if getattr(job, "started_at", None) is None and (
+        progress_percent >= 25 or stage not in ("ORDER_CREATED", "ORDER_CONFIRMED", "CAD_CAM_LAYOUT")
+    ):
+        job.started_at = now
+
     job.current_stage = stage
     job.progress_percent = progress_percent
-    if stage == "ORDER_COMPLETED" or progress_percent == 100:
+    if force_complete or stage == "ORDER_COMPLETED" or progress_percent == 100:
         job.status = "COMPLETED"
         job.progress_percent = 100
-        job.completed_at = datetime.now(timezone.utc)
+        job.completed_at = now
+        if getattr(job, "started_at", None) is None:
+            job.started_at = job.start_date or now
     else:
         job.status = "ACTIVE"
 
@@ -510,6 +530,7 @@ async def update_job_progress(
         "stage": job.current_stage,
         "progress_percent": job.progress_percent,
         "status": job.status,
+        "simple_status": _compute_simple_job_status(job),
         "photo_path": photo_path,
         "consumed_material_name": consumed_name,
         "consumed_qty": consumed_val,
@@ -517,6 +538,218 @@ async def update_job_progress(
         "remaining_stock": remaining_stock,
         "is_low_stock": is_low_stock,
     }
+
+
+@router.post("/jobs/{job_id}/start")
+async def start_production_job(
+    job_id: int,
+    current_user: User = Depends(require_roles("EMPLOYEE", "ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    job = (
+        db.query(ProductionJob)
+        .options(joinedload(ProductionJob.order))
+        .filter(ProductionJob.id == job_id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="Production job not found")
+    if current_user.role.name == "EMPLOYEE" and job.assigned_employee_id != current_user.id:
+        raise HTTPException(status_code=403, detail="This job is not assigned to you")
+
+    now = datetime.now(timezone.utc)
+    if getattr(job, "started_at", None) is None:
+        job.started_at = now
+    job.status = "ACTIVE"
+    job.completed_at = None
+    if job.current_stage in ("ORDER_CREATED", "ORDER_CONFIRMED", "CAD_CAM_LAYOUT"):
+        job.current_stage = "WOOD_CNC_MACHINING"
+    job.progress_percent = max(job.progress_percent or 0, 40)
+    if job.order and job.order.status in ("ORDER_CREATED", "ORDER_CONFIRMED", "CAD_CAM_LAYOUT"):
+        job.order.status = job.current_stage
+
+    db.add(
+        ProductionUpdate(
+            job_id=job.id,
+            updated_by_id=current_user.id,
+            stage=job.current_stage,
+            progress_percent=job.progress_percent,
+            remarks=f"Work started on workshop floor by {current_user.full_name}.",
+        )
+    )
+    db.commit()
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role=current_user.role.name,
+        action="PRODUCTION_JOB_STARTED",
+        entity_type="PRODUCTION_JOB",
+        entity_id=str(job.id),
+        details={"job_code": job.job_code, "started_by": current_user.full_name},
+        notify_role="ADMIN",
+        notify_title=f"Job {job.job_code} Started",
+        notify_message=f"{current_user.full_name} started fabrication for {job.title}.",
+        link_tab="production",
+    )
+    await ws_manager.broadcast_event(
+        "PRODUCTION_UPDATED",
+        {"job_id": job.id, "job_code": job.job_code, "simple_status": "PENDING"},
+        target_roles=["ADMIN", "CUSTOMER", "EMPLOYEE"],
+    )
+    return {
+        "job_id": job.id,
+        "job_code": job.job_code,
+        "status": job.status,
+        "simple_status": "PENDING",
+        "started_at": job.started_at.isoformat(),
+    }
+
+
+@router.post("/jobs/{job_id}/complete")
+async def complete_production_job(
+    job_id: int,
+    remarks: Optional[str] = Form("Pattern fabrication and workshop quality check completed."),
+    consumed_material_id: Optional[int] = Form(None),
+    consumed_qty: Optional[float] = Form(None),
+    photo: Optional[UploadFile] = File(None),
+    current_user: User = Depends(require_roles("EMPLOYEE", "ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    job = (
+        db.query(ProductionJob)
+        .options(joinedload(ProductionJob.order))
+        .filter(ProductionJob.id == job_id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="Production job not found")
+    if current_user.role.name == "EMPLOYEE" and job.assigned_employee_id != current_user.id:
+        raise HTTPException(status_code=403, detail="This job is not assigned to you")
+
+    clean_remarks = (remarks or "").strip() or "Pattern fabrication and workshop quality check completed."
+    return await _apply_progress_update(
+        job=job,
+        stage="READY_FOR_DISPATCH",
+        progress_percent=100,
+        remarks=clean_remarks,
+        consumed_material_id=consumed_material_id,
+        consumed_qty=consumed_qty,
+        photo=photo,
+        current_user=current_user,
+        db=db,
+        force_complete=True,
+    )
+
+
+@router.post("/jobs/{job_id}/reopen")
+async def reopen_production_job(
+    job_id: int,
+    payload: Optional[OrderCancelRequest] = None,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    job = (
+        db.query(ProductionJob)
+        .options(joinedload(ProductionJob.order), joinedload(ProductionJob.assigned_employee))
+        .filter(ProductionJob.id == job_id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="Production job not found")
+
+    reason = (payload.reason if payload and payload.reason else "").strip() or "Reopened by Admin for QC / rework."
+    now = datetime.now(timezone.utc)
+    job.status = "ACTIVE"
+    job.completed_at = None
+    if getattr(job, "started_at", None) is None:
+        job.started_at = now
+    job.current_stage = "WOOD_CNC_MACHINING"
+    job.progress_percent = 60
+    if job.order and job.order.status in ("READY_FOR_DISPATCH", "ORDER_COMPLETED", "DELIVERED_ACCEPTED"):
+        job.order.status = "WOOD_CNC_MACHINING"
+
+    db.add(
+        ProductionUpdate(
+            job_id=job.id,
+            updated_by_id=current_user.id,
+            stage=job.current_stage,
+            progress_percent=job.progress_percent,
+            remarks=f"Reopened to Pending by Admin: {reason}",
+        )
+    )
+    db.commit()
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="PRODUCTION_JOB_REOPENED",
+        entity_type="PRODUCTION_JOB",
+        entity_id=str(job.id),
+        details={"job_code": job.job_code, "reason": reason},
+        notify_role="EMPLOYEE",
+        notify_user_id=job.assigned_employee_id,
+        notify_title=f"Job {job.job_code} Reopened",
+        notify_message=f"Admin reopened {job.job_code} to Pending: {reason}",
+        link_tab="jobs",
+    )
+    await ws_manager.broadcast_event(
+        "PRODUCTION_UPDATED",
+        {"job_id": job.id, "job_code": job.job_code, "simple_status": "PENDING"},
+        target_roles=["ADMIN", "CUSTOMER", "EMPLOYEE"],
+    )
+    return {
+        "job_id": job.id,
+        "job_code": job.job_code,
+        "status": job.status,
+        "simple_status": "PENDING",
+    }
+
+
+@router.post("/jobs/{job_id}/progress")
+async def update_job_progress(
+    job_id: int,
+    stage: str = Form(...),
+    progress_percent: int = Form(...),
+    remarks: str = Form(...),
+    consumed_material_id: Optional[int] = Form(None),
+    consumed_qty: Optional[float] = Form(None),
+    photo: Optional[UploadFile] = File(None),
+    current_user: User = Depends(require_roles("EMPLOYEE", "ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    if stage not in PRODUCTION_STAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid stage '{stage}'. Allowed: {', '.join(PRODUCTION_STAGES)}",
+        )
+    if not (0 <= progress_percent <= 100):
+        raise HTTPException(status_code=400, detail="progress_percent must be between 0 and 100")
+
+    job = (
+        db.query(ProductionJob)
+        .options(joinedload(ProductionJob.order))
+        .filter(ProductionJob.id == job_id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="Production job not found")
+
+    return await _apply_progress_update(
+        job=job,
+        stage=stage,
+        progress_percent=progress_percent,
+        remarks=remarks,
+        consumed_material_id=consumed_material_id,
+        consumed_qty=consumed_qty,
+        photo=photo,
+        current_user=current_user,
+        db=db,
+        force_complete=False,
+    )
 
 
 @router.get("/updates/{update_id}/photo")

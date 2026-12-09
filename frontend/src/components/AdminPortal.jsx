@@ -38,12 +38,6 @@ function formatSettingDisplay(setting) {
   return setting.value;
 }
 
-function buildWhatsAppHref(phoneRaw, messageText) {
-  const digits = String(phoneRaw || '919979231737').replace(/\D/g, '');
-  const normalized = digits.length === 10 ? `91${digits}` : digits || '919979231737';
-  return `https://wa.me/${normalized}?text=${encodeURIComponent(messageText)}`;
-}
-
 function inferMaterialProfile(materialName) {
   const m = String(materialName || '').toLowerCase();
   if (m.includes('alum')) {
@@ -528,6 +522,20 @@ export default function AdminPortal({
       await loadAll();
     } catch (err) {
       setFeedback(`Dispatch Error: ${err.message}`);
+    }
+  };
+
+  const handleReopenJob = async (job) => {
+    try {
+      await apiFetch(`/api/orders/jobs/${job.id}/reopen`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Reopened by Admin for QC / rework verification' }),
+      });
+      realtimeBus.publishLocal('PRODUCTION_UPDATED', { jobId: job.id });
+      setFeedback(`Job ${job.job_code} reopened to Pending for ${job.assigned_employee_name}.`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Reopen Error: ${err.message}`);
     }
   };
 
@@ -1336,17 +1344,6 @@ export default function AdminPortal({
                                 <i className="bi bi-pencil-square me-1"></i>Revise &amp; Resend
                               </button>
                             )}
-                            <a
-                              href={buildWhatsAppHref(
-                                q.customer_phone,
-                                `Hello ${q.customer_company || 'Sir/Madam'}, Khodel Pattern Craft has issued Official GST Quotation ${q.quote_number} for ${q.rfq_title || q.rfq_number} (Grand Total: INR ${Number(q.total_inr || 0).toLocaleString('en-IN')}). Sign in on our portal to review & confirm.`
-                              )}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="btn btn-sm btn-success py-0"
-                            >
-                              <i className="bi bi-whatsapp me-1"></i>WhatsApp
-                            </a>
                           </div>
                         </td>
                       </tr>
@@ -1368,7 +1365,25 @@ export default function AdminPortal({
                 <div>
                   <span className="badge bg-kpc-slate font-mono me-2">{ord.order_number}</span>
                   <strong>{ord.customer_company}</strong>
-                  <span className="badge bg-kpc-cobalt font-mono ms-2">{ord.status}</span>
+                  {(!ord.jobs || ord.jobs.length === 0 || !ord.jobs[0]?.assigned_employee_id) ? (
+                    <span className="badge bg-secondary ms-2">Pending Assignment</span>
+                  ) : ord.status === 'SHIPPED_IN_TRANSIT' ? (
+                    <span className="badge bg-info text-dark ms-2">Dispatched</span>
+                  ) : ['DELIVERED_ACCEPTED', 'ORDER_COMPLETED'].includes(ord.status) ? (
+                    <span className="badge bg-success ms-2">Completed &amp; Delivered</span>
+                  ) : ord.jobs[0]?.simple_status === 'COMPLETED' ? (
+                    <span className="badge bg-success ms-2">
+                      Completed by {ord.jobs[0].assigned_employee_name}
+                    </span>
+                  ) : ord.jobs[0]?.simple_status === 'PENDING' ? (
+                    <span className="badge bg-warning text-dark ms-2">
+                      Pending with {ord.jobs[0].assigned_employee_name}
+                    </span>
+                  ) : (
+                    <span className="badge bg-kpc-cobalt ms-2">
+                      Assigned to {ord.jobs[0].assigned_employee_name}
+                    </span>
+                  )}
                   <span className={`badge ms-2 ${ord.payment_status === 'PAID' ? 'bg-success' : 'bg-warning text-dark'}`}>
                     Pay: {ord.payment_status}
                   </span>
@@ -1398,17 +1413,6 @@ export default function AdminPortal({
                           <i className="bi bi-printer me-1"></i>Delivery Challan
                         </button>
                       )}
-                      <a
-                        href={buildWhatsAppHref(
-                          ord.customer_phone,
-                          `Hello ${ord.customer_company || 'Sir/Madam'}, update on Khodel Pattern Craft Order ${ord.order_number} (Status: ${ord.status}). Track live progress & download your GST Invoice on our portal.`
-                        )}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn btn-sm btn-success"
-                      >
-                        <i className="bi bi-whatsapp me-1"></i>WhatsApp Alert
-                      </a>
                       <button
                         className="btn btn-sm btn-outline-danger"
                         onClick={() => handleAdminCancelOrder(ord.id)}
@@ -1434,7 +1438,16 @@ export default function AdminPortal({
 
               {ord.jobs.map((job) => (
                 <div key={job.id} className="mb-2">
-                  <div className="d-flex justify-content-end mb-1">
+                  <div className="d-flex flex-wrap justify-content-end gap-2 mb-1">
+                    {job.simple_status === 'COMPLETED' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-warning text-dark py-0 fw-semibold"
+                        onClick={() => handleReopenJob(job)}
+                      >
+                        <i className="bi bi-arrow-counterclockwise me-1"></i>Reopen to Pending
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm btn-outline-kpc-slate py-0"

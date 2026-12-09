@@ -54,7 +54,7 @@ from app.ws_manager import ws_manager
 
 logger = logging.getLogger("kpc.main")
 _BOOTSTRAPPED = False
-DB_SCHEMA_VERSION = "2026.12.v9"
+DB_SCHEMA_VERSION = "2026.12.v10"
 
 
 def _default_sql_literal(col, dialect_name: str = "") -> Optional[str]:

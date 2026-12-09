@@ -56,6 +56,7 @@ export default function ProductDetailPage({
   const [cadFiles, setCadFiles] = useState([]);
   const [externalCadUrl, setExternalCadUrl] = useState('');
   const [cadError, setCadError] = useState('');
+  const [showAdvancedSpecs, setShowAdvancedSpecs] = useState(false);
 
   useEffect(() => {
     setActivePhotoIdx(0);
@@ -400,135 +401,77 @@ export default function ProductDetailPage({
               </div>
             </div>
 
-            {/* 3. Required Dimensions */}
-            <div className="mb-3">
-              <div className="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-1">
-                <label className="form-label small fw-bold text-kpc-slate mb-0">
-                  3. Required Dimensions (mm) — Length × Width × Height
-                </label>
-                {orderType === 'STANDARD' ? (
-                  <span className="badge bg-light text-kpc-slate border font-mono" style={{ fontSize: '0.68rem' }}>
-                    <i className="bi bi-lock-fill me-1 text-kpc-amber"></i>
-                    Locked to standard reference geometry — select Custom Modified Size to enter custom dimensions
-                  </span>
-                ) : (
+            {/* 3. Custom L×W×H ONLY when Custom Size / Drawing is selected */}
+            {orderType === 'CUSTOM' ? (
+              <div className="mb-3">
+                <div className="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-1">
+                  <label className="form-label small fw-bold text-kpc-slate mb-0">
+                    Required Dimensions (mm) &mdash; Length &times; Width &times; Height
+                  </label>
                   <span className="badge bg-info bg-opacity-10 text-kpc-cobalt border font-mono" style={{ fontSize: '0.68rem' }}>
-                    <i className="bi bi-unlock-fill me-1"></i>Custom L×W×H Editable
+                    Custom L&times;W&times;H
                   </span>
-                )}
-              </div>
-              <div className="row g-2">
-                <div className="col-4">
-                  <div className="input-group input-group-sm">
-                    <span className="input-group-text">L</span>
-                    <input
-                      type="number"
-                      min="10"
-                      readOnly={orderType === 'STANDARD'}
-                      aria-label="Length in mm"
-                      className={`form-control font-mono ${orderType === 'STANDARD' ? 'bg-light text-secondary' : ''}`}
-                      value={lengthMm}
-                      onChange={(e) => setLengthMm(e.target.value)}
-                      required
-                    />
-                  </div>
                 </div>
-                <div className="col-4">
-                  <div className="input-group input-group-sm">
-                    <span className="input-group-text">W</span>
-                    <input
-                      type="number"
-                      min="10"
-                      readOnly={orderType === 'STANDARD'}
-                      aria-label="Width in mm"
-                      className={`form-control font-mono ${orderType === 'STANDARD' ? 'bg-light text-secondary' : ''}`}
-                      value={widthMm}
-                      onChange={(e) => setWidthMm(e.target.value)}
-                      required
-                    />
+                <div className="row g-2">
+                  <div className="col-4">
+                    <div className="input-group input-group-sm">
+                      <span className="input-group-text">L</span>
+                      <input
+                        type="number"
+                        min="10"
+                        aria-label="Length in mm"
+                        className="form-control font-mono"
+                        value={lengthMm}
+                        onChange={(e) => setLengthMm(e.target.value)}
+                        required
+                      />
+                    </div>
                   </div>
-                </div>
-                <div className="col-4">
-                  <div className="input-group input-group-sm">
-                    <span className="input-group-text">H</span>
-                    <input
-                      type="number"
-                      min="10"
-                      readOnly={orderType === 'STANDARD'}
-                      aria-label="Height in mm"
-                      className={`form-control font-mono ${orderType === 'STANDARD' ? 'bg-light text-secondary' : ''}`}
-                      value={heightMm}
-                      onChange={(e) => setHeightMm(e.target.value)}
-                      required
-                    />
+                  <div className="col-4">
+                    <div className="input-group input-group-sm">
+                      <span className="input-group-text">W</span>
+                      <input
+                        type="number"
+                        min="10"
+                        aria-label="Width in mm"
+                        className="form-control font-mono"
+                        value={widthMm}
+                        onChange={(e) => setWidthMm(e.target.value)}
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div className="col-4">
+                    <div className="input-group input-group-sm">
+                      <span className="input-group-text">H</span>
+                      <input
+                        type="number"
+                        min="10"
+                        aria-label="Height in mm"
+                        className="form-control font-mono"
+                        value={heightMm}
+                        onChange={(e) => setHeightMm(e.target.value)}
+                        required
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="mb-3 px-3 py-2 rounded bg-light border small d-flex justify-content-between align-items-center">
+                <span className="text-muted">Standard Reference Size:</span>
+                <strong className="font-mono text-kpc-slate">{product.dimensions_mm || `${lengthMm} x ${widthMm} x ${heightMm} mm`}</strong>
+              </div>
+            )}
 
-            {/* 4. Foundry Technicals */}
-            <div className="row g-2 mb-3">
-              <div className="col-6 col-md-3">
-                <label className="form-label small fw-bold text-kpc-slate mb-1">Casting Metal</label>
-                <select
-                  className="form-select form-select-sm"
-                  value={castingAlloy}
-                  onChange={(e) => setCastingAlloy(e.target.value)}
-                >
-                  <option>Grey Cast Iron</option>
-                  <option>SG / Ductile Iron</option>
-                  <option>Aluminium Alloy</option>
-                  <option>Cast Steel</option>
-                  <option>Brass / Bronze</option>
-                </select>
-              </div>
-              <div className="col-6 col-md-3">
-                <label className="form-label small fw-bold text-kpc-slate mb-1">Shrinkage</label>
-                <select
-                  className="form-select form-select-sm font-mono"
-                  value={shrinkage}
-                  onChange={(e) => setShrinkage(e.target.value)}
-                >
-                  <option value="1.0%">1.0% (CI / Al)</option>
-                  <option value="1.5%">1.5% (SG / Brass)</option>
-                  <option value="2.0%">2.0% (Steel)</option>
-                  <option value="2.5%">2.5% (Mn Steel)</option>
-                </select>
-              </div>
-              <div className="col-6 col-md-3">
-                <label className="form-label small fw-bold text-kpc-slate mb-1">Draft Angle</label>
-                <select
-                  className="form-select form-select-sm font-mono"
-                  value={draftAngle}
-                  onChange={(e) => setDraftAngle(e.target.value)}
-                >
-                  <option value="1°">1°</option>
-                  <option value="1.5°">1.5°</option>
-                  <option value="2°">2°</option>
-                  <option value="3°">3°</option>
-                </select>
-              </div>
-              <div className="col-6 col-md-3">
-                <label className="form-label small fw-bold text-kpc-slate mb-1">Core Box Req?</label>
-                <select
-                  className="form-select form-select-sm"
-                  value={coreBoxRequired ? 'yes' : 'no'}
-                  onChange={(e) => setCoreBoxRequired(e.target.value === 'yes')}
-                >
-                  <option value="yes">Yes Required</option>
-                  <option value="no">No Core Box</option>
-                </select>
-              </div>
-            </div>
-
-            {/* 5. CAD / Sample Upload */}
+            {/* 3. Upload Drawing / Sample Photo */}
             <div className="mb-3">
               <label className="form-label small fw-bold text-kpc-slate mb-1">
-                5. Upload 2D/3D CAD Drawing or Sample Photo{' '}
+                3. Upload Drawing or Sample Photo{' '}
                 {orderType === 'STANDARD' ? (
-                  <span className="fw-normal text-muted">(Optional for Standard Pattern)</span>
+                  <span className="fw-normal text-muted">(Optional)</span>
                 ) : (
-                  <span className="badge bg-kpc-amber text-white ms-1">Recommended for Custom</span>
+                  <span className="badge bg-kpc-amber text-white ms-1">Recommended</span>
                 )}
               </label>
               <input
@@ -549,34 +492,104 @@ export default function ProductDetailPage({
               />
               {cadError && <div className="alert alert-danger py-1 px-2 mt-1 mb-0 small">{cadError}</div>}
               <div className="form-text" style={{ fontSize: '0.73rem' }}>
-                Supported formats (Max 10 MB/file): .pdf, .dwg, .step, .igs, .stl, .png, .jpg
-              </div>
-              <div className="mt-2">
-                <label className="form-label small text-muted mb-1">
-                  Large 3D Assembly (&gt;10 MB)? Paste Google Drive / OneDrive / WeTransfer CAD Link (Optional)
-                </label>
-                <input
-                  type="url"
-                  className="form-control form-control-sm"
-                  value={externalCadUrl}
-                  onChange={(e) => setExternalCadUrl(e.target.value)}
-                  placeholder="https://drive.google.com/..."
-                />
+                Max 10 MB/file (.pdf, .dwg, .step, .igs, .stl, .png, .jpg)
               </div>
             </div>
 
-            {/* 6. Special Foundry Notes / Urgency */}
+            {/* 4. Notes / Requirements */}
             <div className="mb-3">
               <label className="form-label small fw-bold text-kpc-slate mb-1">
-                6. Special Foundry Notes / Delivery Urgency
+                4. Notes / Requirements
               </label>
               <textarea
                 rows="2"
                 className="form-control form-control-sm"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Specify parting line preference, gating/riser layout, moulding machine bolster, or urgent target date..."
+                placeholder="Tell us your casting metal, delivery urgency, or any special instructions..."
               ></textarea>
+            </div>
+
+            {/* Closed-by-default Collapsible Advanced Foundry Specs */}
+            <div className="border rounded mb-3 bg-light">
+              <button
+                type="button"
+                className="btn btn-sm w-100 d-flex justify-content-between align-items-center text-kpc-slate fw-semibold px-3 py-2 text-start"
+                onClick={() => setShowAdvancedSpecs((prev) => !prev)}
+                aria-expanded={showAdvancedSpecs}
+              >
+                <span>➕ Advanced Foundry Specs (Optional — Shrinkage, Draft Angle, Core Box, Cloud Link)</span>
+                <i className={`bi ${showAdvancedSpecs ? 'bi-chevron-up' : 'bi-chevron-down'}`}></i>
+              </button>
+              {showAdvancedSpecs && (
+                <div className="p-3 border-top bg-white">
+                  <div className="row g-2 mb-2">
+                    <div className="col-6 col-md-3">
+                      <label className="form-label small fw-bold text-kpc-slate mb-1">Casting Metal</label>
+                      <select
+                        className="form-select form-select-sm"
+                        value={castingAlloy}
+                        onChange={(e) => setCastingAlloy(e.target.value)}
+                      >
+                        <option>Grey Cast Iron</option>
+                        <option>SG / Ductile Iron</option>
+                        <option>Aluminium Alloy</option>
+                        <option>Cast Steel</option>
+                        <option>Brass / Bronze</option>
+                      </select>
+                    </div>
+                    <div className="col-6 col-md-3">
+                      <label className="form-label small fw-bold text-kpc-slate mb-1">Shrinkage</label>
+                      <select
+                        className="form-select form-select-sm font-mono"
+                        value={shrinkage}
+                        onChange={(e) => setShrinkage(e.target.value)}
+                      >
+                        <option value="1.0%">1.0% (CI / Al)</option>
+                        <option value="1.5%">1.5% (SG / Brass)</option>
+                        <option value="2.0%">2.0% (Steel)</option>
+                        <option value="2.5%">2.5% (Mn Steel)</option>
+                      </select>
+                    </div>
+                    <div className="col-6 col-md-3">
+                      <label className="form-label small fw-bold text-kpc-slate mb-1">Draft Angle</label>
+                      <select
+                        className="form-select form-select-sm font-mono"
+                        value={draftAngle}
+                        onChange={(e) => setDraftAngle(e.target.value)}
+                      >
+                        <option value="1°">1°</option>
+                        <option value="1.5°">1.5°</option>
+                        <option value="2°">2°</option>
+                        <option value="3°">3°</option>
+                      </select>
+                    </div>
+                    <div className="col-6 col-md-3">
+                      <label className="form-label small fw-bold text-kpc-slate mb-1">Core Box Req?</label>
+                      <select
+                        className="form-select form-select-sm"
+                        value={coreBoxRequired ? 'yes' : 'no'}
+                        onChange={(e) => setCoreBoxRequired(e.target.value === 'yes')}
+                      >
+                        <option value="yes">Yes Required</option>
+                        <option value="no">No Core Box</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="form-label small text-muted mb-1">
+                      Large 3D Assembly (&gt;10 MB)? Paste Google Drive / OneDrive / WeTransfer CAD Link (Optional)
+                    </label>
+                    <input
+                      type="url"
+                      className="form-control form-control-sm"
+                      value={externalCadUrl}
+                      onChange={(e) => setExternalCadUrl(e.target.value)}
+                      placeholder="https://drive.google.com/..."
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Action CTAs */}
@@ -596,7 +609,7 @@ export default function ProductDetailPage({
                 rel="noreferrer"
                 className="btn btn-outline-success fw-semibold"
               >
-                <i className="bi bi-whatsapp me-2"></i>Discuss on WhatsApp with Engineer ({KPC_BRAND.phoneMobile})
+                <i className="bi bi-whatsapp me-2"></i>Discuss This Pattern on WhatsApp
               </a>
             </div>
           </form>

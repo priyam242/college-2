@@ -483,7 +483,20 @@ async def upload_product_images(
     if not files:
         raise HTTPException(status_code=400, detail="At least one image file is required")
 
-    has_existing = db.query(ProductImage).filter(ProductImage.product_id == product_id).count() > 0
+    existing_imgs = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
+    has_existing = len(existing_imgs) > 0
+    has_real_existing = any(
+        (img.mime_type and img.mime_type != "image/svg+xml")
+        or (
+            img.image_url
+            and (
+                img.image_url.startswith("/api/catalogue/images/db/")
+                or img.image_url.startswith("http")
+                or (img.image_url.startswith("/images/") and not img.image_url.lower().endswith(".svg"))
+            )
+        )
+        for img in existing_imgs
+    )
     uploaded_ids = []
 
     for idx, upload in enumerate(files):
@@ -504,11 +517,15 @@ async def upload_product_images(
                 detail=f"Image '{upload.filename}' exceeds 2 MB limit. Please compress or pick an image under 2 MB.",
             )
 
-        set_primary = (make_primary and idx == 0) or (not has_existing and idx == 0)
+        is_real_upload = ext != ".svg"
+        should_auto_primary = is_real_upload and not has_real_existing
+        set_primary = (make_primary and idx == 0) or should_auto_primary or (not has_existing and idx == 0)
         if set_primary:
             db.query(ProductImage).filter(ProductImage.product_id == product_id).update(
                 {"is_primary": False}
             )
+            if is_real_upload:
+                has_real_existing = True
 
         mime = upload.content_type or MIME_BY_EXT.get(ext, "image/png")
         if ext == ".svg":

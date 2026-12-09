@@ -286,7 +286,10 @@ class Quotation(Base):
     rfq = relationship("RFQ", back_populates="quotations")
     customer = relationship("User", foreign_keys=[customer_id])
     items = relationship(
-        "QuotationItem", back_populates="quotation", cascade="all, delete-orphan"
+        "QuotationItem",
+        back_populates="quotation",
+        cascade="all, delete-orphan",
+        order_by="QuotationItem.id.asc()",
     )
 
 
@@ -330,7 +333,12 @@ class CustomerOrder(Base):
 
     customer = relationship("User")
     quotation = relationship("Quotation")
-    items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
+    items = relationship(
+        "OrderItem",
+        back_populates="order",
+        cascade="all, delete-orphan",
+        order_by="OrderItem.id.asc()",
+    )
     production_jobs = relationship("ProductionJob", back_populates="order", cascade="all, delete-orphan")
     invoices = relationship("CustomerInvoice", back_populates="order")
     payments = relationship("Payment", back_populates="order")
@@ -367,6 +375,7 @@ class ProductionJob(Base):
     instructions = Column(Text, nullable=True)
     status = Column(String(50), default="ACTIVE", nullable=False)
     start_date = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    started_at = Column(DateTime(timezone=True), nullable=True)
     target_end_date = Column(String(50), nullable=True)
     completed_at = Column(DateTime(timezone=True), nullable=True)
 

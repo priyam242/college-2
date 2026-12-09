@@ -89,7 +89,7 @@ def _serialize_quotation(q: Quotation) -> dict:
                 "unit_price_inr": float(it.unit_price_inr),
                 "line_total_inr": float(it.line_total_inr),
             }
-            for it in q.items
+            for it in sorted(q.items, key=lambda x: x.id or 0)
         ],
     }
 

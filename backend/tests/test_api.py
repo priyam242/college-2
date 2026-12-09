@@ -1782,7 +1782,7 @@ def test_login_rate_limit_hero_carousel_and_wood_deduplication_v6(client):
     from app import main as app_main
     from app.routes.auth import clear_login_rate_limits
 
-    assert app_main.DB_SCHEMA_VERSION == "2026.12.v9"
+    assert app_main.DB_SCHEMA_VERSION == "2026.12.v10"
     clear_login_rate_limits()
 
     # 1. Brute-force rate limiter: 8 failed attempts -> 401, 9th -> 429 Too Many Requests
@@ -2201,6 +2201,173 @@ def test_two_door_auth_matrix_inline_bootstrap_and_static_cdn_images(client):
     r_sync = client.get("/api/sync/version")
     assert r_sync.status_code == 200
     assert isinstance(r_sync.json().get("version"), int)
+
+
+def test_simplified_employee_workflow_reopen_auto_primary_and_quote_order(client):
+    """Verify Start Work -> PENDING -> Mark Completed, Admin Reopen, Auto-Primary real photo promotion & quote item ordering."""
+    from app.routes.auth import clear_login_rate_limits
+    clear_login_rate_limits()
+
+    admin_hdr = {"Authorization": f"Bearer {_login(client, 'admin@khodelpattern.com', 'Admin@123')}"}
+    emp_hdr = {"Authorization": f"Bearer {_login(client, 'employee@khodelpattern.com', 'Emp@123')}"}
+    cust_hdr = {"Authorization": f"Bearer {_login(client, 'customer@khodelpattern.com', 'Cust@123')}"}
+
+    # 1. Auto-Primary Real Photo Rule: Create product (gets placeholder SVG primary), upload real PNG without make_primary=true
+    cats = client.get("/api/catalogue/categories").json()
+    r_prod = client.post(
+        "/api/catalogue/products",
+        headers=admin_hdr,
+        json={
+            "sku": "KPC-TEST-AUTO-PRI",
+            "name": "Auto Primary Test Pattern",
+            "category_id": cats[0]["id"],
+            "pattern_type": "Split Pattern",
+            "material": "Burma Teak",
+            "dimensions_mm": "400 x 300 x 200 mm",
+            "tolerance_grade": "±0.05 mm",
+            "surface_finish": "Epoxy Primer",
+            "application": "Pump Casings",
+            "base_price_inr": 25000,
+            "lead_time_days": 10,
+            "description": "Auto-primary real photo promotion test pattern.",
+        },
+    )
+    assert r_prod.status_code == 201, r_prod.text
+    prod_id = r_prod.json()["id"]
+    assert r_prod.json()["image_url"].endswith(".svg")
+
+    r_up = client.post(
+        f"/api/catalogue/products/{prod_id}/images",
+        headers=admin_hdr,
+        data={"make_primary": "false"},
+        files={"files": ("real-pattern.png", b"\x89PNG\r\n\x1a\n" + b"0" * 64, "image/png")},
+    )
+    assert r_up.status_code == 201, r_up.text
+    prod_after = r_up.json()
+    assert prod_after["image_url"].startswith("/api/catalogue/images/db/"), prod_after["image_url"]
+    assert prod_after["images"][0]["is_primary"] is True
+    assert prod_after["images"][0]["image_url"].startswith("/api/catalogue/images/db/")
+
+    # 2. RFQ -> Quote with 3 ordered items -> Accept -> Assign Employee
+    r_rfq = client.post(
+        "/api/rfqs",
+        headers=cust_hdr,
+        data={
+            "title": "Pump Volute Simplified Flow Test",
+            "pattern_type": "Split Pattern",
+            "material_preference": "Seasoned Burma Teak",
+            "length_mm": "500",
+            "width_mm": "400",
+            "height_mm": "250",
+            "quantity": "1",
+        },
+    )
+    assert r_rfq.status_code == 201, r_rfq.text
+    rfq_id = r_rfq.json()["id"]
+
+    r_q = client.post(
+        "/api/quotations",
+        headers=admin_hdr,
+        json={
+            "rfq_id": rfq_id,
+            "lead_time_days": 12,
+            "validity_days": 15,
+            "items": [
+                {"description": "Pattern Fabrication (Teak)", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 30000},
+                {"description": "Core Box Tooling", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 6000},
+                {"description": "Coating & CMM Inspection", "hsn_code": "8480", "quantity": 1, "unit": "Lot", "unit_price_inr": 3000},
+            ],
+        },
+    )
+    assert r_q.status_code == 201, r_q.text
+    q_data = r_q.json()
+    assert [it["description"] for it in q_data["items"]] == [
+        "Pattern Fabrication (Teak)",
+        "Core Box Tooling",
+        "Coating & CMM Inspection",
+    ]
+
+    r_acc = client.post(
+        f"/api/quotations/{q_data['id']}/decision",
+        headers=cust_hdr,
+        json={"action": "ACCEPT", "advance_payment_mode": "UPI", "advance_utr_ref": "UTR-SIMP-01"},
+    )
+    assert r_acc.status_code == 200, r_acc.text
+    order_id = r_acc.json()["created_order"]["id"]
+
+    emp_user = next(u for u in client.get("/api/admin/users", headers=admin_hdr).json() if u["email"] == "employee@khodelpattern.com")
+    r_assign = client.post(
+        "/api/orders/jobs/assign",
+        headers=admin_hdr,
+        json={"order_id": order_id, "assigned_employee_id": emp_user["id"], "instructions": "Verify draft 2 deg and finish cleanly."},
+    )
+    assert r_assign.status_code == 200, r_assign.text
+    job_id = r_assign.json()["job_id"]
+
+    # Newly assigned job must have simple_status == NEW_INSTRUCTION
+    emp_jobs = client.get("/api/orders/jobs", headers=emp_hdr).json()
+    j0 = next(j for j in emp_jobs if j["id"] == job_id)
+    assert j0["simple_status"] == "NEW_INSTRUCTION"
+
+    # 3. Employee clicks Start Work -> simple_status becomes PENDING
+    r_start = client.post(f"/api/orders/jobs/{job_id}/start", headers=emp_hdr)
+    assert r_start.status_code == 200, r_start.text
+    assert r_start.json()["simple_status"] == "PENDING"
+    assert r_start.json()["started_at"]
+
+    # 4. Employee clicks Mark Work Completed (with raw material deduction)
+    r_sup = client.post(
+        "/api/inventory/suppliers",
+        headers=admin_hdr,
+        json={"name": "Odhav Simplified Wood Co", "phone": "+91 9825011223", "city": "Ahmedabad"},
+    )
+    assert r_sup.status_code == 201, r_sup.text
+    r_mat = client.post(
+        "/api/inventory/materials",
+        headers=admin_hdr,
+        json={
+            "code": "RM-SIMP-TEAK",
+            "name": "Burma Teak Log",
+            "category": "Timber",
+            "unit": "CFT",
+            "unit_cost_inr": 3500,
+            "reorder_level": 5,
+            "initial_quantity": 20,
+            "supplier_id": r_sup.json()["id"],
+        },
+    )
+    assert r_mat.status_code == 201, r_mat.text
+    mat_id = r_mat.json()["id"]
+
+    r_comp = client.post(
+        f"/api/orders/jobs/{job_id}/complete",
+        headers=emp_hdr,
+        data={"remarks": "Pattern smooth and finished", "consumed_material_id": str(mat_id), "consumed_qty": "4.5"},
+    )
+    assert r_comp.status_code == 200, r_comp.text
+    comp_json = r_comp.json()
+    assert comp_json["simple_status"] == "COMPLETED"
+    assert comp_json["status"] == "COMPLETED"
+    assert comp_json["remaining_stock"] == 15.5
+
+    emp_jobs_after = client.get("/api/orders/jobs", headers=emp_hdr).json()
+    j_done = next(j for j in emp_jobs_after if j["id"] == job_id)
+    assert j_done["simple_status"] == "COMPLETED"
+    assert j_done["completed_at"] is not None
+    assert "4.5 CFT Burma Teak Log" in (j_done["consumed_materials_summary"] or "")
+
+    # 5. Admin clicks Reopen to Pending -> simple_status returns to PENDING & completed_at cleared
+    r_reopen = client.post(
+        f"/api/orders/jobs/{job_id}/reopen",
+        headers=admin_hdr,
+        json={"reason": "Edge polish touch-up"},
+    )
+    assert r_reopen.status_code == 200, r_reopen.text
+    assert r_reopen.json()["simple_status"] == "PENDING"
+    emp_jobs_reopened = client.get("/api/orders/jobs", headers=emp_hdr).json()
+    j_reopened = next(j for j in emp_jobs_reopened if j["id"] == job_id)
+    assert j_reopened["simple_status"] == "PENDING"
+    assert j_reopened["completed_at"] is None
 
 
 

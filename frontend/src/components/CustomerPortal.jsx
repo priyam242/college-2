@@ -11,12 +11,106 @@ import {
 import { apiBootstrapOnce, apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { validateCadFiles } from '../utils/imageCompressor';
-import ProductionTracker from './ProductionTracker';
 import InvoiceModal from './InvoiceModal';
 import ChallanModal from './ChallanModal';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
 import Sidebar from './Sidebar';
+
+function formatShortDate(isoStr) {
+  if (!isoStr) return '—';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr).slice(0, 10);
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function SimpleCustomerOrderTracker({ order }) {
+  if (!order) return null;
+  const job = order.jobs?.[0] || null;
+  const jobSimple = job?.simple_status || (job?.status === 'COMPLETED' ? 'COMPLETED' : null);
+  const isDelivered = ['DELIVERED_ACCEPTED', 'ORDER_COMPLETED'].includes(order.status);
+  const isDispatched =
+    ['READY_FOR_DISPATCH', 'SHIPPED_IN_TRANSIT'].includes(order.status) || jobSimple === 'COMPLETED';
+  const isCancelled = order.status === 'CANCELLED';
+
+  const activeStep = isCancelled
+    ? 1
+    : isDelivered
+    ? 5
+    : isDispatched
+    ? 4
+    : (job?.assigned_employee_id || job?.started_at)
+    ? 3
+    : 2;
+
+  const steps = [
+    { num: 1, label: '1. Inquiry / Quote' },
+    { num: 2, label: '2. Order Confirmed' },
+    { num: 3, label: '3. Pending (In Fabrication)' },
+    { num: 4, label: '4. Completed & Dispatched' },
+  ];
+
+  const primaryTitle = order.items?.[0]?.item_name || job?.title || order.order_number;
+
+  return (
+    <div className="p-3 border rounded bg-light">
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+          <div className="fw-bold text-kpc-slate">{primaryTitle}</div>
+          <div className="small text-muted">
+            {job?.assigned_employee_id
+              ? `Assigned Craftsman: ${job.assigned_employee_name || 'Workshop Team'}`
+              : 'Queued for workshop allocation'}
+          </div>
+        </div>
+        <div>
+          {isCancelled ? (
+            <span className="badge bg-danger font-mono px-2 py-1">CANCELLED</span>
+          ) : isDelivered ? (
+            <span className="badge bg-success font-mono px-2 py-1">&#9989; COMPLETED</span>
+          ) : isDispatched ? (
+            <span className="badge bg-kpc-cobalt font-mono px-2 py-1">
+              {order.status === 'SHIPPED_IN_TRANSIT' ? 'DISPATCHED IN TRANSIT' : 'READY FOR DISPATCH'}
+            </span>
+          ) : (
+            <span className="badge bg-warning text-dark font-mono px-2 py-1">&#9203; PENDING</span>
+          )}
+        </div>
+      </div>
+
+      <div className="row g-2">
+        {steps.map((st) => {
+          const isDone = activeStep > st.num;
+          const isCurrent = activeStep === st.num && !isCancelled;
+          return (
+            <div key={st.num} className="col-6 col-md-3">
+              <div
+                className={`p-2 rounded border h-100 small d-flex align-items-center gap-2 ${
+                  isDone
+                    ? 'bg-success bg-opacity-10 border-success text-success fw-semibold'
+                    : isCurrent
+                    ? 'bg-warning bg-opacity-25 border-warning text-dark fw-bold'
+                    : 'bg-white text-muted'
+                }`}
+              >
+                <i
+                  className={`bi ${
+                    isDone
+                      ? 'bi-check-circle-fill text-success'
+                      : isCurrent
+                      ? 'bi-hourglass-split text-dark'
+                      : 'bi-circle text-muted'
+                  }`}
+                ></i>
+                <span>{st.label}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export default function CustomerPortal({
   user,
@@ -443,15 +537,6 @@ export default function CustomerPortal({
               );
             })()}
           </div>
-          <a
-            href="https://wa.me/919979231737?text=Hello%20KPC,%20I%20am%20following%20up%20on%20my%20B2B%20portal%20order/RFQ."
-            target="_blank"
-            rel="noreferrer"
-            className="btn btn-sm btn-success py-0 px-2"
-            title="Direct WhatsApp Quote Desk (+91 9979231737)"
-          >
-            <i className="bi bi-whatsapp me-1"></i>WhatsApp Engineer
-          </a>
         </div>
 
       {connError && (
@@ -520,8 +605,8 @@ export default function CustomerPortal({
                 </button>
               </div>
             </div>
-            {orders.length > 0 && orders[0]?.jobs?.length > 0 ? (
-              <ProductionTracker job={orders[0].jobs[0]} />
+            {orders.length > 0 ? (
+              <SimpleCustomerOrderTracker order={orders[0]} />
             ) : (
               <div className="p-3 bg-light border rounded small text-muted">
                 No active shop-floor orders yet. Browse our pattern catalogue or submit a custom CAD inquiry to begin.
@@ -531,143 +616,243 @@ export default function CustomerPortal({
         </div>
       )}
 
-      {/* Orders & Live Production Tracker */}
-      {tab === 'orders' && (
-        <div className="d-grid gap-3">
-          {orders.length === 0 ? (
-            <div className="kpc-card p-5 text-center text-muted">
-              No active orders yet. Submit an Engineering RFQ or accept a Quotation to start fabrication.
-            </div>
-          ) : (
-            orders.map((ord) => {
-              const currentStage = ord.jobs?.[0]?.current_stage || ord.status;
-              const canCancelBeforeMachining =
-                ord.status !== 'CANCELLED' && PRE_MACHINING_STAGES.includes(currentStage);
-              const canConfirmDelivery = ['READY_FOR_DISPATCH', 'SHIPPED_IN_TRANSIT'].includes(ord.status);
-              const canReview = ['DELIVERED_ACCEPTED', 'ORDER_COMPLETED'].includes(ord.status);
-              const matchingInv = invoices.find((inv) => inv.order_id === ord.id);
+      {/* RentShield-Style Active & Pending Orders + Completed Ledger */}
+      {tab === 'orders' && (() => {
+        const pendingQuotes = quotes.filter((q) => !['ACCEPTED', 'REJECTED'].includes(q.status));
+        const activeOrders = orders.filter(
+          (o) => !['DELIVERED_ACCEPTED', 'ORDER_COMPLETED', 'CANCELLED'].includes(o.status)
+        );
+        const completedOrders = orders.filter((o) =>
+          ['DELIVERED_ACCEPTED', 'ORDER_COMPLETED'].includes(o.status)
+        );
 
-              return (
-                <div key={ord.id} className="kpc-card p-3">
-                  <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
-                    <div>
-                      <span className="badge bg-kpc-slate me-2 fs-6 font-mono">{ord.order_number}</span>
-                      <span className="badge bg-kpc-cobalt me-2 font-mono">
-                        {STAGE_LABEL_MAP[ord.status] || ord.status}
-                      </span>
-                      <span className={`badge ${ord.payment_status === 'PAID' ? 'bg-success' : 'bg-warning text-dark'}`}>
-                        Payment: {ord.payment_status}
-                      </span>
-                    </div>
-                    <div className="text-end small font-mono">
-                      <strong>Total (incl. GST):</strong> {formatINR(ord.total_amount_inr)} |{' '}
-                      <strong>ETA:</strong> {ord.expected_delivery_date}
-                    </div>
-                  </div>
-                  {ord.jobs && ord.jobs.length > 0 ? (
-                    ord.jobs.map((job) => <ProductionTracker key={job.id} job={job} />)
-                  ) : (
-                    <div className="small text-muted">Production job queued for scheduling.</div>
-                  )}
+        return (
+          <div className="d-grid gap-4">
+            {/* TOP SECTION: Active & Pending Orders / Quotes */}
+            <div className="d-grid gap-3">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h5 className="fw-bold text-kpc-slate mb-0">
+                  <i className="bi bi-hourglass-split text-kpc-amber me-2"></i>
+                  Active &amp; Pending Orders ({activeOrders.length})
+                </h5>
+                {pendingQuotes.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-kpc-cobalt fw-semibold"
+                    onClick={() => setTab('quotes')}
+                  >
+                    <i className="bi bi-file-earmark-check me-1"></i>
+                    {pendingQuotes.length} Pending Quote{pendingQuotes.length > 1 ? 's' : ''} Awaiting Your Approval
+                  </button>
+                )}
+              </div>
 
-                  {ord.deliveries && ord.deliveries.length > 0 && (
-                    <div className="alert alert-light border mt-2 mb-0 py-2 px-3 small d-flex flex-wrap justify-content-between align-items-center gap-2">
-                      <div>
-                        <i className="bi bi-truck text-kpc-cobalt me-1"></i>
-                        <strong>Dispatch Challan {ord.deliveries[ord.deliveries.length - 1].challan_number}:</strong>{' '}
-                        {ord.deliveries[ord.deliveries.length - 1].transporter_name}
-                        {ord.deliveries[ord.deliveries.length - 1].vehicle_number
-                          ? ` • Vehicle: ${ord.deliveries[ord.deliveries.length - 1].vehicle_number}`
-                          : ''}
-                        {ord.deliveries[ord.deliveries.length - 1].lr_number
-                          ? ` • LR: ${ord.deliveries[ord.deliveries.length - 1].lr_number}`
-                          : ''}
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-outline-kpc-slate py-0"
-                        onClick={() => setSelectedChallanOrder(ord)}
-                      >
-                        <i className="bi bi-printer me-1"></i>Delivery Challan
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top">
-                    <div className="small text-muted">
-                      {!canCancelBeforeMachining &&
-                        !['CANCELLED', 'DELIVERED_ACCEPTED', 'ORDER_COMPLETED'].includes(ord.status) && (
-                          <span>
-                            <i className="bi bi-shield-lock me-1"></i>
-                            Machining in progress — cancellation requires Admin approval
-                          </span>
-                        )}
-                    </div>
-                    <div className="d-flex flex-wrap gap-2">
-                      {ord.rfq_id && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-outline-kpc-cobalt"
-                          onClick={() => handleRepeatOrder(ord.rfq_id)}
-                        >
-                          <i className="bi bi-arrow-repeat me-1"></i>Repeat This Pattern Order
-                        </button>
-                      )}
-                      {matchingInv && (
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${
-                            matchingInv.balance_due_inr > 0 ? 'btn-kpc-cobalt' : 'btn-outline-kpc-slate'
-                          }`}
-                          onClick={() => setSelectedInvoice(matchingInv)}
-                        >
-                          <i className="bi bi-printer me-1"></i>
-                          {matchingInv.balance_due_inr > 0
-                            ? `GST Invoice / Pay Balance (${formatINR(matchingInv.balance_due_inr)})`
-                            : 'GST Tax Invoice'}
-                        </button>
-                      )}
-                      {canConfirmDelivery && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-success fw-semibold"
-                          onClick={() => handleConfirmDelivery(ord.id)}
-                        >
-                          <i className="bi bi-box-seam-check me-1"></i>Mark Delivered &amp; Accepted
-                        </button>
-                      )}
-                      {canReview && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-kpc-amber fw-semibold"
-                          onClick={() => setTab('support')}
-                        >
-                          <i className="bi bi-star-fill me-1"></i>Post Verified Review
-                        </button>
-                      )}
-                      {canCancelBeforeMachining && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-outline-danger"
-                          onClick={() => handleCancelOrder(ord.id)}
-                        >
-                          Cancel Order (Pre-Machining)
-                        </button>
-                      )}
-                    </div>
-                  </div>
+              {activeOrders.length === 0 ? (
+                <div className="kpc-card p-4 text-center text-muted">
+                  No active orders in progress right now.
+                  {pendingQuotes.length > 0
+                    ? ' You have pending quotations ready for review under Quotations.'
+                    : ' Submit a Pattern Inquiry or accept a Quotation to start fabrication.'}
                 </div>
-              );
-            })
-          )}
-        </div>
-      )}
+              ) : (
+                activeOrders.map((ord) => {
+                  const currentStage = ord.jobs?.[0]?.current_stage || ord.status;
+                  const canCancelBeforeMachining =
+                    ord.status !== 'CANCELLED' && PRE_MACHINING_STAGES.includes(currentStage);
+                  const canConfirmDelivery = ['READY_FOR_DISPATCH', 'SHIPPED_IN_TRANSIT'].includes(ord.status);
+                  const matchingInv = invoices.find((inv) => inv.order_id === ord.id);
 
-      {/* Engineering-Grade Custom RFQ Form + List */}
+                  return (
+                    <div key={ord.id} className="kpc-card p-3 p-md-4">
+                      <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                        <div>
+                          <span className="badge bg-kpc-slate me-2 fs-6 font-mono">{ord.order_number}</span>
+                          <span className={`badge ${ord.payment_status === 'PAID' ? 'bg-success' : 'bg-warning text-dark'}`}>
+                            Payment: {ord.payment_status}
+                          </span>
+                        </div>
+                        <div className="text-end small font-mono">
+                          <strong>Total (incl. GST):</strong> {formatINR(ord.total_amount_inr)} |{' '}
+                          <strong>ETA:</strong> {ord.expected_delivery_date}
+                        </div>
+                      </div>
+
+                      <SimpleCustomerOrderTracker order={ord} />
+
+                      {ord.deliveries && ord.deliveries.length > 0 && (
+                        <div className="alert alert-light border mt-3 mb-0 py-2 px-3 small d-flex flex-wrap justify-content-between align-items-center gap-2">
+                          <div>
+                            <i className="bi bi-truck text-kpc-cobalt me-1"></i>
+                            <strong>Dispatch Challan {ord.deliveries[ord.deliveries.length - 1].challan_number}:</strong>{' '}
+                            {ord.deliveries[ord.deliveries.length - 1].transporter_name}
+                            {ord.deliveries[ord.deliveries.length - 1].vehicle_number
+                              ? ` • Vehicle: ${ord.deliveries[ord.deliveries.length - 1].vehicle_number}`
+                              : ''}
+                            {ord.deliveries[ord.deliveries.length - 1].lr_number
+                              ? ` • LR: ${ord.deliveries[ord.deliveries.length - 1].lr_number}`
+                              : ''}
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-kpc-slate py-0"
+                            onClick={() => setSelectedChallanOrder(ord)}
+                          >
+                            <i className="bi bi-printer me-1"></i>Delivery Challan
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top">
+                        <div className="small text-muted">
+                          {!canCancelBeforeMachining && (
+                            <span>
+                              <i className="bi bi-shield-lock me-1"></i>
+                              Machining started — cancellation requires Admin approval
+                            </span>
+                          )}
+                        </div>
+                        <div className="d-flex flex-wrap gap-2">
+                          {ord.rfq_id && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-kpc-cobalt"
+                              onClick={() => handleRepeatOrder(ord.rfq_id)}
+                            >
+                              <i className="bi bi-arrow-repeat me-1"></i>Repeat Order
+                            </button>
+                          )}
+                          {matchingInv && (
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${
+                                matchingInv.balance_due_inr > 0 ? 'btn-kpc-cobalt' : 'btn-outline-kpc-slate'
+                              }`}
+                              onClick={() => setSelectedInvoice(matchingInv)}
+                            >
+                              <i className="bi bi-printer me-1"></i>
+                              {matchingInv.balance_due_inr > 0
+                                ? `GST Invoice / Pay Balance (${formatINR(matchingInv.balance_due_inr)})`
+                                : 'Download GST Bill'}
+                            </button>
+                          )}
+                          {canConfirmDelivery && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-success fw-semibold"
+                              onClick={() => handleConfirmDelivery(ord.id)}
+                            >
+                              <i className="bi bi-box-seam-check me-1"></i>Mark Delivered &amp; Accepted
+                            </button>
+                          )}
+                          {canCancelBeforeMachining && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-danger"
+                              onClick={() => handleCancelOrder(ord.id)}
+                            >
+                              Cancel Order
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* BOTTOM SECTION: Completed Orders & Past Records Ledger */}
+            <div className="kpc-card p-3 p-md-4">
+              <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                <h5 className="fw-bold text-kpc-slate mb-0">
+                  <i className="bi bi-check2-circle text-success me-2"></i>
+                  Completed Orders &amp; Past Records ({completedOrders.length})
+                </h5>
+                <span className="small text-muted">Permanent order, GST billing &amp; repeat order ledger</span>
+              </div>
+
+              {completedOrders.length === 0 ? (
+                <div className="text-muted small py-3 text-center">
+                  No completed orders yet. Delivered &amp; accepted pattern orders appear here permanently.
+                </div>
+              ) : (
+                <div className="table-responsive">
+                  <table className="table table-sm table-hover align-middle small mb-0">
+                    <thead className="table-light">
+                      <tr>
+                        <th style={{ minWidth: '125px' }}>Order #</th>
+                        <th style={{ minWidth: '210px' }}>Pattern Name</th>
+                        <th style={{ minWidth: '180px' }}>Specs</th>
+                        <th style={{ minWidth: '120px' }}>Total Paid</th>
+                        <th style={{ minWidth: '115px' }}>Completed Date</th>
+                        <th>Status</th>
+                        <th style={{ minWidth: '270px' }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {completedOrders.map((ord) => {
+                        const matchingInv = invoices.find((inv) => inv.order_id === ord.id);
+                        const patternTitle = ord.items?.[0]?.item_name || ord.jobs?.[0]?.title || ord.order_number;
+                        const materialSpec = ord.items?.[0]?.material || ord.jobs?.[0]?.material_preference || 'Custom Tooling';
+                        const doneDate = ord.jobs?.[0]?.completed_at || ord.deliveries?.[0]?.delivered_date || ord.created_at;
+                        return (
+                          <tr key={ord.id}>
+                            <td className="fw-bold text-kpc-slate font-mono">{ord.order_number}</td>
+                            <td className="fw-semibold text-kpc-slate">{patternTitle}</td>
+                            <td className="text-muted">
+                              {materialSpec} &bull; Qty {ord.items?.[0]?.quantity || 1}
+                            </td>
+                            <td className="fw-bold font-mono text-kpc-slate">{formatINR(ord.total_amount_inr)}</td>
+                            <td className="font-mono">{formatShortDate(doneDate)}</td>
+                            <td>
+                              <span className="badge bg-success font-mono">COMPLETED</span>
+                            </td>
+                            <td>
+                              <div className="d-flex flex-wrap gap-1">
+                                {matchingInv && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-kpc-slate py-0 px-2"
+                                    onClick={() => setSelectedInvoice(matchingInv)}
+                                  >
+                                    <i className="bi bi-printer me-1"></i>Download GST Bill
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-kpc-amber py-0 px-2"
+                                  onClick={() => setTab('support')}
+                                >
+                                  <i className="bi bi-star-fill me-1"></i>Write Review
+                                </button>
+                                {ord.rfq_id && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2"
+                                    onClick={() => handleRepeatOrder(ord.rfq_id)}
+                                  >
+                                    <i className="bi bi-arrow-repeat me-1"></i>Repeat Order
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Engineering-Grade Custom RFQ Form + Spacious Full-Width List */}
       {tab === 'rfq' && (
-        <div className="row g-4">
-          <div className="col-lg-5">
-            <form onSubmit={handleSubmitRFQ} className="kpc-card p-3">
+        <div className="d-grid gap-4">
+          <div>
+            <form onSubmit={handleSubmitRFQ} className="kpc-card p-3 p-md-4">
               <h5 className="fw-bold text-kpc-slate mb-3">
                 <i className="bi bi-file-earmark-plus text-kpc-cobalt me-2"></i>Engineering-Grade Pattern RFQ
               </h5>
@@ -923,18 +1108,18 @@ export default function CustomerPortal({
             </form>
           </div>
 
-          <div className="col-lg-7">
-            <div className="kpc-card p-3">
-              <h6 className="fw-bold text-kpc-slate border-bottom pb-2">My Submitted RFQs</h6>
+          <div>
+            <div className="kpc-card p-3 p-md-4">
+              <h6 className="fw-bold text-kpc-slate border-bottom pb-2">My Submitted RFQs ({rfqs.length})</h6>
               <div className="table-responsive">
                 <table className="table table-sm table-hover align-middle small">
                   <thead className="table-light">
                     <tr>
-                      <th>RFQ #</th>
-                      <th>Component &amp; Foundry Specs</th>
-                      <th>Dimensions</th>
-                      <th>CAD / Drawing</th>
-                      <th>Status</th>
+                      <th style={{ minWidth: '125px' }}>RFQ #</th>
+                      <th style={{ minWidth: '280px' }}>Component &amp; Foundry Specs</th>
+                      <th style={{ minWidth: '140px' }}>Dimensions</th>
+                      <th style={{ minWidth: '140px' }}>CAD / Drawing</th>
+                      <th style={{ minWidth: '210px' }}>Status</th>
                     </tr>
                   </thead>
                   <tbody>

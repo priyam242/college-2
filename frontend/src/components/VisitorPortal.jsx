@@ -546,14 +546,6 @@ export default function VisitorPortal({
               >
                 <i className="bi bi-geo-alt-fill me-1"></i>Google Maps Directions
               </a>
-              <a
-                href="https://wa.me/919979231737?text=Hello%20KPC%20Engineering%20Desk"
-                target="_blank"
-                rel="noreferrer"
-                className="btn btn-sm btn-success"
-              >
-                <i className="bi bi-whatsapp me-1"></i>WhatsApp Engineer
-              </a>
             </div>
           </div>
         </div>
@@ -906,14 +898,6 @@ export default function VisitorPortal({
                 <div className="kpc-card p-4 h-100">
                   <div className="d-flex justify-content-between align-items-center mb-3">
                     <h4 className="fw-bold text-kpc-slate mb-0">Send Business Inquiry</h4>
-                    <a
-                      href="https://wa.me/919979231737?text=Hello%20KPC%20Engineering%20Desk"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn btn-sm btn-success"
-                    >
-                      <i className="bi bi-whatsapp me-1"></i>WhatsApp Engineer
-                    </a>
                   </div>
                   {inqStatus && <div className="alert alert-info py-2 small">{inqStatus}</div>}
                   <form onSubmit={handleInquirySubmit}>
