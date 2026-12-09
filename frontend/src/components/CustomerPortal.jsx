@@ -20,6 +20,8 @@ import Sidebar from './Sidebar';
 
 export default function CustomerPortal({
   user,
+  initialBootstrap = null,
+  onConsumeBootstrap,
   refreshTrigger,
   prefilledProduct,
   onClearPrefill,
@@ -66,6 +68,8 @@ export default function CustomerPortal({
   const [feedback, setFeedback] = useState('');
   const [connError, setConnError] = useState(false);
   const hasLoadedRef = useRef(false);
+  const lastBootstrapRef = useRef(null);
+  const lastRefreshRef = useRef(refreshTrigger);
 
   const [rfqForm, setRfqForm] = useState({
     title: prefilledProduct ? `Custom ${prefilledProduct.name}` : '',
@@ -130,6 +134,35 @@ export default function CustomerPortal({
     }
   }, [prefilledProduct]);
 
+  const applyBootstrap = (boot) => {
+    hasLoadedRef.current = true;
+    setConnError(false);
+    const rfqD = Array.isArray(boot?.rfqs) ? boot.rfqs : [];
+    const qD = Array.isArray(boot?.quotations) ? boot.quotations : [];
+    const ordD = Array.isArray(boot?.orders) ? boot.orders : [];
+    const invD = Array.isArray(boot?.invoices) ? boot.invoices : [];
+    const prodD = Array.isArray(boot?.products) ? boot.products : [];
+    const inqD = Array.isArray(boot?.inquiries) ? boot.inquiries : [];
+    const compD = Array.isArray(boot?.complaints) ? boot.complaints : [];
+    setRfqs(rfqD);
+    setQuotes(qD);
+    setOrders(ordD);
+    setInvoices(invD);
+    setProducts(prodD);
+    setInquiries(inqD);
+    setComplaints(compD);
+    if (Array.isArray(boot?.notifications)) {
+      onNotificationsSync?.(boot.notifications);
+    }
+    const openRfqs = rfqD.filter((r) => !['CANCELLED', 'CLOSED', 'ACCEPTED'].includes(r.status)).length;
+    const openQuotes = qD.filter((q) => q.status === 'SENT').length;
+    const openOrders = ordD.filter((o) => !['ORDER_COMPLETED', 'CANCELLED'].includes(o.status)).length;
+    onBadgeCountSync?.(openRfqs + openQuotes + openOrders);
+    if (prodD.length > 0 && !reviewForm.product_id) {
+      setReviewForm((r) => ({ ...r, product_id: prodD[0].id }));
+    }
+  };
+
   const loadAll = async (force = false) => {
     const fetchOnce = () => apiBootstrapOnce('/api/bootstrap/customer', force);
     try {
@@ -140,32 +173,7 @@ export default function CustomerPortal({
         await new Promise((r) => setTimeout(r, 350));
         boot = await fetchOnce();
       }
-      hasLoadedRef.current = true;
-      setConnError(false);
-      const rfqD = Array.isArray(boot?.rfqs) ? boot.rfqs : [];
-      const qD = Array.isArray(boot?.quotations) ? boot.quotations : [];
-      const ordD = Array.isArray(boot?.orders) ? boot.orders : [];
-      const invD = Array.isArray(boot?.invoices) ? boot.invoices : [];
-      const prodD = Array.isArray(boot?.products) ? boot.products : [];
-      const inqD = Array.isArray(boot?.inquiries) ? boot.inquiries : [];
-      const compD = Array.isArray(boot?.complaints) ? boot.complaints : [];
-      setRfqs(rfqD);
-      setQuotes(qD);
-      setOrders(ordD);
-      setInvoices(invD);
-      setProducts(prodD);
-      setInquiries(inqD);
-      setComplaints(compD);
-      if (Array.isArray(boot?.notifications)) {
-        onNotificationsSync?.(boot.notifications);
-      }
-      const openRfqs = rfqD.filter((r) => !['CANCELLED', 'CLOSED', 'ACCEPTED'].includes(r.status)).length;
-      const openQuotes = qD.filter((q) => q.status === 'SENT').length;
-      const openOrders = ordD.filter((o) => !['ORDER_COMPLETED', 'CANCELLED'].includes(o.status)).length;
-      onBadgeCountSync?.(openRfqs + openQuotes + openOrders);
-      if (prodD.length > 0 && !reviewForm.product_id) {
-        setReviewForm((r) => ({ ...r, product_id: prodD[0].id }));
-      }
+      applyBootstrap(boot);
     } catch {
       if (!hasLoadedRef.current) {
         setConnError(true);
@@ -174,6 +182,15 @@ export default function CustomerPortal({
   };
 
   useEffect(() => {
+    const refreshChanged = lastRefreshRef.current !== refreshTrigger;
+    lastRefreshRef.current = refreshTrigger;
+    if (!refreshChanged && initialBootstrap) {
+      if (lastBootstrapRef.current !== initialBootstrap) {
+        lastBootstrapRef.current = initialBootstrap;
+        applyBootstrap(initialBootstrap);
+      }
+      return;
+    }
     loadAll();
   }, [refreshTrigger]);
 
@@ -368,10 +385,10 @@ export default function CustomerPortal({
 
   const customerSidebarGroups = [
     {
-      heading: 'CUSTOMER WORKSPACE',
+      heading: 'NAVIGATION',
       items: [
         { key: 'overview', label: 'Overview', icon: 'bi-speedometer2' },
-        { key: 'rfq', label: 'New Custom CAD Inquiry', icon: 'bi-file-earmark-plus', badge: rfqs.length },
+        { key: 'rfq', label: 'New Custom CAD Inquiry', icon: 'bi-file-earmark-plus' },
         { key: 'quotes', label: 'My Inquiries & Quotes', icon: 'bi-file-earmark-check', badge: quotes.length },
         { key: 'orders', label: 'Active Orders & Live Tracking', icon: 'bi-gear-wide-connected', badge: orders.length },
         { key: 'invoices', label: 'GST Invoices & Payments', icon: 'bi-receipt', badge: invoices.length },
@@ -407,10 +424,24 @@ export default function CustomerPortal({
             <span className="text-muted fw-semibold">Buyer Portal</span>
             <span className="text-muted">/</span>
             <span className="fw-bold text-kpc-slate">{activeCustomerTabLabel}</span>
-            <span className="text-muted d-none d-md-inline">
-              &middot; {user.business_profile?.company_name || user.full_name}
-              {user.business_profile?.gstin ? ` (${user.business_profile.gstin})` : ''}
-            </span>
+            {(() => {
+              const rawCompany = (user.business_profile?.company_name || '').trim();
+              const cleanCompany =
+                rawCompany && !['none', 'null', 'n/a', 'na', 'unregistered'].includes(rawCompany.toLowerCase())
+                  ? rawCompany
+                  : '';
+              const cleanGstin =
+                user.business_profile?.gstin && user.business_profile.gstin.toLowerCase() !== 'none'
+                  ? user.business_profile.gstin
+                  : '';
+              if (!cleanCompany) return null;
+              return (
+                <span className="text-muted d-none d-md-inline">
+                  &middot; {cleanCompany}
+                  {cleanGstin ? ` (${cleanGstin})` : ''}
+                </span>
+              );
+            })()}
           </div>
           <a
             href="https://wa.me/919979231737?text=Hello%20KPC,%20I%20am%20following%20up%20on%20my%20B2B%20portal%20order/RFQ."

@@ -22,6 +22,7 @@ from app.database import (
     SessionLocal,
     engine,
     get_db_session,
+    register_init_callback,
 )
 from app.models import (
     AuditLog,
@@ -53,7 +54,7 @@ from app.ws_manager import ws_manager
 
 logger = logging.getLogger("kpc.main")
 _BOOTSTRAPPED = False
-DB_SCHEMA_VERSION = "2026.12.v7"
+DB_SCHEMA_VERSION = "2026.12.v9"
 
 
 def _default_sql_literal(col, dialect_name: str = "") -> Optional[str]:
@@ -234,10 +235,29 @@ def cleanup_legacy_demo_rows(db: Session) -> dict:
 
 
 def repair_seeded_media_duplicates_and_order(db: Session) -> dict:
-    """Ensure KPC-WD-101, #2 Woodworking, and #1 Wooden Tooling use distinct visuals and gap-free gallery order."""
-    from .models import SiteMediaAsset
+    """Ensure KPC-WD-101, #2 Woodworking, and #1 Wooden Tooling use distinct visuals, static CDN paths, and gap-free order."""
+    from .models import Product, ProductImage, SiteMediaAsset
 
     updated_images = 0
+    static_product_map = {
+        "KPC-WD-101": "/images/wooden-pattern.jpg",
+        "KPC-AL-201": "/images/metallic-cnc-pattern.jpg",
+        "KPC-CB-301": "/images/corebox-pattern.jpg",
+    }
+    for sku, static_url in static_product_map.items():
+        prod = db.query(Product).filter(Product.sku == sku).first()
+        if not prod:
+            continue
+        for pimg in db.query(ProductImage).filter(ProductImage.product_id == prod.id).all():
+            if (
+                pimg.image_url
+                and pimg.image_url.startswith("/api/catalogue/images/db/")
+                and "?v=" not in pimg.image_url
+            ):
+                pimg.image_url = static_url
+                pimg.image_data = None
+                pimg.mime_type = None
+                updated_images += 1
 
     def _is_seeded_wood_dup(asset: SiteMediaAsset) -> bool:
         if asset.image_url == "/images/wooden-pattern.jpg":
@@ -360,17 +380,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+register_init_callback(ensure_database_initialized)
 # Ensure cold-start initialization on serverless platforms (e.g. Vercel)
 ensure_database_initialized()
 
 app.add_middleware(GZipMiddleware, minimum_size=500)
-
-
-@app.middleware("http")
-async def lazy_bootstrap_guard(request: Request, call_next):
-    if not _BOOTSTRAPPED and request.url.path.startswith("/api"):
-        ensure_database_initialized()
-    return await call_next(request)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -456,9 +470,9 @@ def health_check():
 
 
 @app.get("/api/sync/version")
-def get_sync_version(db: Session = Depends(get_db_session)):
-    """Lightweight DB-backed monotonic sync version for serverless polling alongside BroadcastChannel."""
-    return bootstrap.compute_sync_version(db)
+def get_sync_version():
+    """Zero-SQL in-memory sync version for lightweight serverless polling alongside BroadcastChannel."""
+    return ws_manager.get_sync_snapshot()
 
 
 @app.websocket("/ws/updates")

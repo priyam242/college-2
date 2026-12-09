@@ -98,7 +98,7 @@ class RealtimeSyncBus {
       }
     };
     poll();
-    this._pollTimer = setInterval(poll, 8000);
+    this._pollTimer = setInterval(poll, 15000);
   }
 
   publishLocal(event, payload = {}) {

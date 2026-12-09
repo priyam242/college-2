@@ -156,3 +156,13 @@ def bootstrap_employee_portal(
         "notifications": list_notifications(current_user=current_user, db=db),
         "sync_version": compute_sync_version(db),
     }
+
+
+def build_initial_bootstrap(user: User, db: Session) -> dict:
+    """Build role-specific initial dashboard payload in the caller's existing DB session."""
+    role_name = user.role.name if user.role else "CUSTOMER"
+    if role_name == "ADMIN":
+        return bootstrap_admin_portal(current_user=user, db=db)
+    if role_name == "EMPLOYEE":
+        return bootstrap_employee_portal(current_user=user, db=db)
+    return bootstrap_customer_portal(current_user=user, db=db)

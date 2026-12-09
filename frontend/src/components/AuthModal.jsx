@@ -29,6 +29,8 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
       setLoginRole(initialRole || 'CUSTOMER');
       setMode('login');
       setError('');
+      // Silently pre-warm serverless API while user types credentials
+      fetch('/api/health', { cache: 'no-store' }).catch(() => {});
     }
   }, [show, initialRole]);
 
@@ -48,10 +50,14 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
     try {
       const data = await apiFetch('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
+        body: JSON.stringify({
+          email: loginEmail,
+          password: loginPassword,
+          login_portal: loginRole,
+        }),
       });
       setTabAuth(data.access_token, data.user);
-      onLoginSuccess(data.user);
+      onLoginSuccess(data.user, data.initial_bootstrap || null);
       onClose();
     } catch (err) {
       setError(err.message);
@@ -84,7 +90,7 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
         body: JSON.stringify(regData),
       });
       setTabAuth(data.access_token, data.user);
-      onLoginSuccess(data.user);
+      onLoginSuccess(data.user, data.initial_bootstrap || null);
       onClose();
     } catch (err) {
       setError(err.message);

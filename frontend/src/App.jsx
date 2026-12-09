@@ -11,13 +11,13 @@ import AdminPortal from './components/AdminPortal';
 import AdminLoginPage from './components/AdminLoginPage';
 import Sidebar from './components/Sidebar';
 
-const HOME_BUNDLE_CACHE_KEY = 'kpc_home_bundle_v1';
+const HOME_BUNDLE_CACHE_KEY = 'kpc_home_bundle_v9';
 let memoryHomeBundle = null;
 
 function readInitialHomeBundle() {
   if (memoryHomeBundle) return memoryHomeBundle;
   try {
-    const raw = sessionStorage.getItem(HOME_BUNDLE_CACHE_KEY);
+    const raw = localStorage.getItem(HOME_BUNDLE_CACHE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.company) {
@@ -113,6 +113,7 @@ export default function App() {
   const [prefilledRfqProduct, setPrefilledRfqProduct] = useState(null);
   const [toast, setToast] = useState(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [initialBootstrap, setInitialBootstrap] = useState(null);
 
   const [companyInfo, setCompanyInfo] = useState(() => initialBundle?.company || null);
   const [categories, setCategories] = useState(() => initialBundle?.categories || []);
@@ -134,7 +135,7 @@ export default function App() {
       const bundle = await apiFetch('/api/catalogue/home-bundle');
       memoryHomeBundle = bundle;
       try {
-        sessionStorage.setItem(HOME_BUNDLE_CACHE_KEY, JSON.stringify(bundle));
+        localStorage.setItem(HOME_BUNDLE_CACHE_KEY, JSON.stringify(bundle));
       } catch {
         // Ignore quota errors
       }
@@ -329,8 +330,9 @@ export default function App() {
     return () => window.removeEventListener('kpc:session-revoked', onRevoked);
   }, [notifyToast, pushRouteState]);
 
-  const handleAuthSuccess = async (loggedInUser) => {
+  const handleAuthSuccess = async (loggedInUser, inlineBootstrap = null) => {
     skipPortalFetchRef.current = true;
+    setInitialBootstrap(inlineBootstrap || null);
     setUser(loggedInUser);
     setAuthModal({ open: false, tab: 'login', defaultRole: 'CUSTOMER' });
 
@@ -395,6 +397,7 @@ export default function App() {
 
   const handleLogout = () => {
     clearTabAuth();
+    setInitialBootstrap(null);
     setUser(null);
     setNotifications([]);
     setActiveInquiryCount(0);
@@ -409,6 +412,7 @@ export default function App() {
 
   const handleLogoGoHome = () => {
     setMobileSidebarOpen(false);
+    setInitialBootstrap(null);
     setSelectedProduct(null);
     setPendingRouteProductId(null);
     setSearchTerm('');
@@ -432,6 +436,7 @@ export default function App() {
 
   const handleNavigateView = (nextView) => {
     setMobileSidebarOpen(false);
+    setInitialBootstrap(null);
     if (nextView === 'custom_rfq') {
       handleRequestCustomRfq(null);
       return;
@@ -585,6 +590,8 @@ export default function App() {
           user.role_name === 'ADMIN' ? (
             <AdminPortal
               user={user}
+              initialBootstrap={initialBootstrap}
+              onConsumeBootstrap={() => setInitialBootstrap(null)}
               refreshTrigger={refreshTrigger}
               requestedTab={requestedPortalTab}
               onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
@@ -598,6 +605,8 @@ export default function App() {
           ) : user.role_name === 'EMPLOYEE' ? (
             <EmployeePortal
               user={user}
+              initialBootstrap={initialBootstrap}
+              onConsumeBootstrap={() => setInitialBootstrap(null)}
               refreshTrigger={refreshTrigger}
               requestedTab={requestedPortalTab}
               onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
@@ -611,6 +620,8 @@ export default function App() {
           ) : (
             <CustomerPortal
               user={user}
+              initialBootstrap={initialBootstrap}
+              onConsumeBootstrap={() => setInitialBootstrap(null)}
               refreshTrigger={refreshTrigger}
               prefilledProduct={prefilledRfqProduct}
               onClearPrefill={() => setPrefilledRfqProduct(null)}

@@ -65,6 +65,8 @@ function parseShrinkPct(val) {
 
 export default function AdminPortal({
   user,
+  initialBootstrap = null,
+  onConsumeBootstrap,
   refreshTrigger,
   requestedTab,
   onTabChange,
@@ -121,6 +123,8 @@ export default function AdminPortal({
   const [resetPwdValue, setResetPwdValue] = useState('');
   const [connError, setConnError] = useState(false);
   const hasLoadedRef = useRef(false);
+  const lastBootstrapRef = useRef(null);
+  const lastRefreshRef = useRef(refreshTrigger);
 
   const [newEmployee, setNewEmployee] = useState({
     full_name: '',
@@ -225,6 +229,55 @@ export default function AdminPortal({
     }
   }, [requestedTab]);
 
+  const applyBootstrap = (boot) => {
+    hasLoadedRef.current = true;
+    setConnError(false);
+
+    const empD = Array.isArray(boot?.employees) ? boot.employees : [];
+    const catD = Array.isArray(boot?.categories) ? boot.categories : [];
+    const matD = Array.isArray(boot?.materials) ? boot.materials : [];
+    const supD = Array.isArray(boot?.suppliers) ? boot.suppliers : [];
+
+    setKpis(boot?.kpis || null);
+    setRfqs(Array.isArray(boot?.rfqs) ? boot.rfqs : []);
+    setQuotes(Array.isArray(boot?.quotations) ? boot.quotations : []);
+    setOrders(Array.isArray(boot?.orders) ? boot.orders : []);
+    setEmployees(empD);
+    setUsersList(Array.isArray(boot?.users) ? boot.users : []);
+    setProducts(Array.isArray(boot?.products) ? boot.products : []);
+    setCategories(catD);
+    setMaterials(matD);
+    setSuppliers(supD);
+    setPos(Array.isArray(boot?.purchase_orders) ? boot.purchase_orders : []);
+    setInvoices(Array.isArray(boot?.invoices) ? boot.invoices : []);
+    setPayments(Array.isArray(boot?.payments) ? boot.payments : []);
+    setInquiries(Array.isArray(boot?.inquiries) ? boot.inquiries : []);
+    setComplaints(Array.isArray(boot?.complaints) ? boot.complaints : []);
+    setAuditLogs(Array.isArray(boot?.audit_logs) ? boot.audit_logs : []);
+    setSysInfo(boot?.settings || { settings: [], backups: [], database_backend: boot?.database_backend || '' });
+    setCompanyInfo(boot?.company || null);
+    setMediaAssets(Array.isArray(boot?.media_assets) ? boot.media_assets : []);
+    if (Array.isArray(boot?.notifications)) {
+      onNotificationsSync?.(boot.notifications);
+    }
+
+    if (empD.length > 0 && !assignForm.assigned_employee_id) {
+      setAssignForm((a) => ({ ...a, assigned_employee_id: empD[0].id }));
+    }
+    if (catD.length > 0 && !newProd.category_id) {
+      setNewProd((p) => ({ ...p, category_id: catD[0].id }));
+    }
+    if (catD.length > 0 && !newSubCat.category_id) {
+      setNewSubCat((s) => ({ ...s, category_id: catD[0].id }));
+    }
+    if (supD.length > 0 && !newPO.supplier_id) {
+      setNewPO((p) => ({ ...p, supplier_id: supD[0].id }));
+    }
+    if (matD.length > 0 && !newPO.raw_material_id) {
+      setNewPO((p) => ({ ...p, raw_material_id: matD[0].id, unit_price_inr: matD[0].unit_cost_inr }));
+    }
+  };
+
   const loadAll = async (force = false) => {
     const fetchBootstrap = () => apiBootstrapOnce('/api/bootstrap/admin', force);
     try {
@@ -235,52 +288,7 @@ export default function AdminPortal({
         await new Promise((r) => setTimeout(r, 350));
         boot = await fetchBootstrap();
       }
-      hasLoadedRef.current = true;
-      setConnError(false);
-
-      const empD = Array.isArray(boot?.employees) ? boot.employees : [];
-      const catD = Array.isArray(boot?.categories) ? boot.categories : [];
-      const matD = Array.isArray(boot?.materials) ? boot.materials : [];
-      const supD = Array.isArray(boot?.suppliers) ? boot.suppliers : [];
-
-      setKpis(boot?.kpis || null);
-      setRfqs(Array.isArray(boot?.rfqs) ? boot.rfqs : []);
-      setQuotes(Array.isArray(boot?.quotations) ? boot.quotations : []);
-      setOrders(Array.isArray(boot?.orders) ? boot.orders : []);
-      setEmployees(empD);
-      setUsersList(Array.isArray(boot?.users) ? boot.users : []);
-      setProducts(Array.isArray(boot?.products) ? boot.products : []);
-      setCategories(catD);
-      setMaterials(matD);
-      setSuppliers(supD);
-      setPos(Array.isArray(boot?.purchase_orders) ? boot.purchase_orders : []);
-      setInvoices(Array.isArray(boot?.invoices) ? boot.invoices : []);
-      setPayments(Array.isArray(boot?.payments) ? boot.payments : []);
-      setInquiries(Array.isArray(boot?.inquiries) ? boot.inquiries : []);
-      setComplaints(Array.isArray(boot?.complaints) ? boot.complaints : []);
-      setAuditLogs(Array.isArray(boot?.audit_logs) ? boot.audit_logs : []);
-      setSysInfo(boot?.settings || { settings: [], backups: [], database_backend: boot?.database_backend || '' });
-      setCompanyInfo(boot?.company || null);
-      setMediaAssets(Array.isArray(boot?.media_assets) ? boot.media_assets : []);
-      if (Array.isArray(boot?.notifications)) {
-        onNotificationsSync?.(boot.notifications);
-      }
-
-      if (empD.length > 0 && !assignForm.assigned_employee_id) {
-        setAssignForm((a) => ({ ...a, assigned_employee_id: empD[0].id }));
-      }
-      if (catD.length > 0 && !newProd.category_id) {
-        setNewProd((p) => ({ ...p, category_id: catD[0].id }));
-      }
-      if (catD.length > 0 && !newSubCat.category_id) {
-        setNewSubCat((s) => ({ ...s, category_id: catD[0].id }));
-      }
-      if (supD.length > 0 && !newPO.supplier_id) {
-        setNewPO((p) => ({ ...p, supplier_id: supD[0].id }));
-      }
-      if (matD.length > 0 && !newPO.raw_material_id) {
-        setNewPO((p) => ({ ...p, raw_material_id: matD[0].id, unit_price_inr: matD[0].unit_cost_inr }));
-      }
+      applyBootstrap(boot);
     } catch {
       if (!hasLoadedRef.current) {
         setConnError(true);
@@ -289,6 +297,15 @@ export default function AdminPortal({
   };
 
   useEffect(() => {
+    const refreshChanged = lastRefreshRef.current !== refreshTrigger;
+    lastRefreshRef.current = refreshTrigger;
+    if (!refreshChanged && initialBootstrap) {
+      if (lastBootstrapRef.current !== initialBootstrap) {
+        lastBootstrapRef.current = initialBootstrap;
+        applyBootstrap(initialBootstrap);
+      }
+      return;
+    }
     loadAll();
   }, [refreshTrigger]);
 

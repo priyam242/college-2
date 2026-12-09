@@ -11,6 +11,22 @@ class ConnectionManager:
 
     def __init__(self) -> None:
         self.active_connections: List[WebSocket] = []
+        self.sync_version: int = 1
+        self.last_event: str = "INIT"
+        self.last_updated_at: str = datetime.now(timezone.utc).isoformat()
+
+    def bump_sync(self, event_type: str = "SERVER_SYNC") -> None:
+        if event_type not in ("USER_LOGIN", "PASSWORD_CHANGED"):
+            self.sync_version += 1
+            self.last_event = event_type
+            self.last_updated_at = datetime.now(timezone.utc).isoformat()
+
+    def get_sync_snapshot(self) -> Dict[str, Any]:
+        return {
+            "version": self.sync_version,
+            "last_event": self.last_event,
+            "updated_at": self.last_updated_at,
+        }
 
     async def connect(self, websocket: WebSocket) -> None:
         await websocket.accept()
@@ -26,6 +42,7 @@ class ConnectionManager:
         payload: Dict[str, Any],
         target_roles: Optional[List[str]] = None,
     ) -> None:
+        self.bump_sync(event_type)
         message = json.dumps(
             {
                 "event": event_type,
@@ -87,6 +104,7 @@ def record_audit_and_notification(
         db.add(notification)
 
     db.commit()
+    ws_manager.bump_sync(action)
     if notification:
         db.refresh(notification)
     return notification

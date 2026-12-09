@@ -80,11 +80,9 @@ export function apiBootstrapOnce(path, force = false) {
     return inFlightBootstraps.get(cacheKey);
   }
   const promise = apiFetch(path).finally(() => {
-    setTimeout(() => {
-      if (inFlightBootstraps.get(cacheKey) === promise) {
-        inFlightBootstraps.delete(cacheKey);
-      }
-    }, 150);
+    if (inFlightBootstraps.get(cacheKey) === promise) {
+      inFlightBootstraps.delete(cacheKey);
+    }
   });
   inFlightBootstraps.set(cacheKey, promise);
   return promise;

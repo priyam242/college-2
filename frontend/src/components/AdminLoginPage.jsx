@@ -17,7 +17,11 @@ export default function AdminLoginPage({ currentUser, onLoginSuccess, onBackHome
     try {
       const data = await apiFetch('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password,
+          login_portal: 'EMPLOYEE',
+        }),
       });
       if (data.user?.role_name !== 'ADMIN') {
         setError('This executive route is restricted to KPC Administrator accounts.');
@@ -25,7 +29,7 @@ export default function AdminLoginPage({ currentUser, onLoginSuccess, onBackHome
         return;
       }
       setTabAuth(data.access_token, data.user);
-      onLoginSuccess(data.user);
+      onLoginSuccess(data.user, data.initial_bootstrap || null);
     } catch (err) {
       setError(err.message || 'Authentication failed');
     } finally {

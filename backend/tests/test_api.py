@@ -1782,7 +1782,7 @@ def test_login_rate_limit_hero_carousel_and_wood_deduplication_v6(client):
     from app import main as app_main
     from app.routes.auth import clear_login_rate_limits
 
-    assert app_main.DB_SCHEMA_VERSION == "2026.12.v7"
+    assert app_main.DB_SCHEMA_VERSION == "2026.12.v9"
     clear_login_rate_limits()
 
     # 1. Brute-force rate limiter: 8 failed attempts -> 401, 9th -> 429 Too Many Requests
@@ -2126,6 +2126,82 @@ def test_19_senior_architect_production_pass(client, monkeypatch):
 
     # Clean up temporary employee cleanly
     assert client.delete(f"/api/admin/users/{emp_data['id']}", headers=admin_hdr).status_code == 200
+
+
+def test_two_door_auth_matrix_inline_bootstrap_and_static_cdn_images(client):
+    """Verify 2-door login_portal matrix, 1-trip initial_bootstrap, zero-SQL sync/version, and static CDN seeded product photos."""
+    from app.routes.auth import clear_login_rate_limits
+    clear_login_rate_limits()
+
+    # 1. Customer credentials on CUSTOMER tab -> 200 + initial_bootstrap
+    r_cust_ok = client.post(
+        "/api/auth/login",
+        json={"email": "customer@khodelpattern.com", "password": "Cust@123", "login_portal": "CUSTOMER"},
+    )
+    assert r_cust_ok.status_code == 200, r_cust_ok.text
+    cust_json = r_cust_ok.json()
+    assert cust_json["user"]["role_name"] == "CUSTOMER"
+    assert isinstance(cust_json.get("initial_bootstrap"), dict)
+    assert "rfqs" in cust_json["initial_bootstrap"]
+
+    # 2. Admin credentials on CUSTOMER tab -> 403 BLOCKED
+    r_adm_cust = client.post(
+        "/api/auth/login",
+        json={"email": "admin@khodelpattern.com", "password": "Admin@123", "login_portal": "CUSTOMER"},
+    )
+    assert r_adm_cust.status_code == 403, r_adm_cust.text
+
+    # 3. Employee credentials on CUSTOMER tab -> 403 BLOCKED
+    r_emp_cust = client.post(
+        "/api/auth/login",
+        json={"email": "employee@khodelpattern.com", "password": "Emp@123", "login_portal": "CUSTOMER"},
+    )
+    assert r_emp_cust.status_code == 403, r_emp_cust.text
+
+    # 4. Employee credentials on Workshop Staff (EMPLOYEE) tab -> 200 + initial_bootstrap (no pricing keys)
+    r_emp_ok = client.post(
+        "/api/auth/login",
+        json={"email": "employee@khodelpattern.com", "password": "Emp@123", "login_portal": "EMPLOYEE"},
+    )
+    assert r_emp_ok.status_code == 200, r_emp_ok.text
+    emp_json = r_emp_ok.json()
+    assert emp_json["user"]["role_name"] == "EMPLOYEE"
+    assert isinstance(emp_json.get("initial_bootstrap"), dict)
+    assert "jobs" in emp_json["initial_bootstrap"]
+
+    # 5. Admin credentials on Workshop Staff (EMPLOYEE) tab -> 200 + ADMIN role + initial_bootstrap
+    r_adm_ok = client.post(
+        "/api/auth/login",
+        json={"email": "admin@khodelpattern.com", "password": "Admin@123", "login_portal": "EMPLOYEE"},
+    )
+    assert r_adm_ok.status_code == 200, r_adm_ok.text
+    adm_json = r_adm_ok.json()
+    assert adm_json["user"]["role_name"] == "ADMIN"
+    assert isinstance(adm_json.get("initial_bootstrap"), dict)
+    assert "kpis" in adm_json["initial_bootstrap"]
+    assert len(adm_json["initial_bootstrap"]["audit_logs"]) <= 25
+
+    # 6. Customer credentials on Workshop Staff (EMPLOYEE) tab -> 403 BLOCKED
+    r_cust_staff = client.post(
+        "/api/auth/login",
+        json={"email": "customer@khodelpattern.com", "password": "Cust@123", "login_portal": "EMPLOYEE"},
+    )
+    assert r_cust_staff.status_code == 403, r_cust_staff.text
+
+    # 7. Home bundle serves static /images/*.jpg CDN URLs for seeded products
+    r_hb = client.get("/api/catalogue/home-bundle")
+    assert r_hb.status_code == 200
+    prods = r_hb.json()["products"]
+    sku_urls = {p["sku"]: p["image_url"] for p in prods}
+    assert sku_urls.get("KPC-WD-101") == "/images/wooden-pattern.jpg"
+    assert sku_urls.get("KPC-AL-201") == "/images/metallic-cnc-pattern.jpg"
+    assert sku_urls.get("KPC-CB-301") == "/images/corebox-pattern.jpg"
+
+    # 8. Zero-SQL sync/version endpoint returns valid payload
+    r_sync = client.get("/api/sync/version")
+    assert r_sync.status_code == 200
+    assert isinstance(r_sync.json().get("version"), int)
+
 
 
 

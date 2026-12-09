@@ -73,6 +73,7 @@ class UserRegisterRequest(BaseModel):
 class UserLoginRequest(BaseModel):
     email: EmailStr
     password: str
+    login_portal: Optional[str] = Field(None, pattern="^(CUSTOMER|EMPLOYEE|STAFF)?$")
 
 
 class UserOut(BaseModel):
@@ -92,6 +93,7 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
+    initial_bootstrap: Optional[Dict[str, Any]] = None
 
 
 class CategoryCreate(BaseModel):

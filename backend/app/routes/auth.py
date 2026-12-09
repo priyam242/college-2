@@ -247,8 +247,15 @@ def register_customer(payload: UserRegisterRequest, db: Session = Depends(get_db
         .filter(User.id == user.id)
         .first()
     )
+    from app.routes.bootstrap import build_initial_bootstrap
+
     token = create_access_token({"sub": str(user.id), "role": "CUSTOMER"})
-    return TokenResponse(access_token=token, user=_serialize_user(user))
+    initial_bootstrap = build_initial_bootstrap(user, db)
+    return TokenResponse(
+        access_token=token,
+        user=_serialize_user(user),
+        initial_bootstrap=initial_bootstrap,
+    )
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -280,13 +287,26 @@ def login(payload: UserLoginRequest, request: Request, db: Session = Depends(get
     if user.status != "ACTIVE":
         raise HTTPException(status_code=403, detail="Account is disabled")
 
+    role_name = user.role.name if user.role else "CUSTOMER"
+    portal = (payload.login_portal or "").strip().upper()
+    if portal == "CUSTOMER" and role_name != "CUSTOMER":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid Customer account credentials.",
+        )
+    if portal in ("EMPLOYEE", "STAFF") and role_name not in ("EMPLOYEE", "ADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Customer accounts must sign in using the Customer tab.",
+        )
+
     # Upgrade legacy higher-cost bcrypt hashes transparently to fast 10-round hashes on login
     from app.auth import needs_rehash
+    from app.routes.bootstrap import build_initial_bootstrap
 
     if needs_rehash(user.password_hash):
         user.password_hash = get_password_hash(payload.password)
 
-    role_name = user.role.name if user.role else "CUSTOMER"
     token = create_access_token({"sub": str(user.id), "role": role_name})
 
     record_audit_and_notification(
@@ -299,7 +319,12 @@ def login(payload: UserLoginRequest, request: Request, db: Session = Depends(get
         entity_id=str(user.id),
     )
 
-    return TokenResponse(access_token=token, user=_serialize_user(user))
+    initial_bootstrap = build_initial_bootstrap(user, db)
+    return TokenResponse(
+        access_token=token,
+        user=_serialize_user(user),
+        initial_bootstrap=initial_bootstrap,
+    )
 
 
 @router.get("/me", response_model=UserOut)

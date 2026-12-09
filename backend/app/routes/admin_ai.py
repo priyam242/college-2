@@ -391,7 +391,7 @@ def list_audit_logs(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db_session),
 ):
-    logs = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(60).all()
+    logs = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(25).all()
     return [
         {
             "id": l.id,

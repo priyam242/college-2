@@ -675,7 +675,7 @@ class BackupLog(Base):
     size_bytes = Column(Integer, default=0, nullable=False)
     status = Column(String(50), default="COMPLETED", nullable=False)
     created_by = Column(String(150), nullable=False)
-    snapshot_json = Column(JSON, nullable=True)
+    snapshot_json = deferred(Column(JSON, nullable=True))
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 

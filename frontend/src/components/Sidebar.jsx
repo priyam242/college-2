@@ -284,7 +284,7 @@ export default function Sidebar({
                       {!collapsed && (
                         <>
                           <span className="kpc-sidebar-label flex-grow-1 text-start">{item.label}</span>
-                          {item.badge !== undefined && item.badge !== null && (
+                          {item.badge !== undefined && item.badge !== null && Number(item.badge) > 0 && (
                             <span className={`kpc-sidebar-badge ${isActive ? 'active' : ''}`}>
                               {item.badge}
                             </span>

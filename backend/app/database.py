@@ -108,8 +108,8 @@ def _create_resilient_engine():
                 "pool_size": 1,
                 "max_overflow": 2,
                 "pool_timeout": 15,
-                "pool_recycle": 120 if IS_VERCEL else 180,
-                "pool_pre_ping": True,
+                "pool_recycle": 45 if IS_VERCEL else 180,
+                "pool_pre_ping": False,
             }
             pg_engine = create_engine(db_url, **engine_kwargs)
             with pg_engine.connect() as conn:
@@ -145,10 +145,18 @@ def _create_resilient_engine():
 
 engine, ACTIVE_DB_BACKEND = _create_resilient_engine()
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+_INIT_CALLBACK = None
+
+
+def register_init_callback(fn) -> None:
+    global _INIT_CALLBACK
+    _INIT_CALLBACK = fn
 
 
 def get_db_session() -> Generator[Session, None, None]:
     """Yield a SQLAlchemy database session and close it cleanly."""
+    if _INIT_CALLBACK is not None:
+        _INIT_CALLBACK()
     db = SessionLocal()
     try:
         yield db

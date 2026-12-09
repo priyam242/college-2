@@ -11,6 +11,8 @@ import Sidebar from './Sidebar';
 
 export default function EmployeePortal({
   user,
+  initialBootstrap = null,
+  onConsumeBootstrap,
   refreshTrigger,
   requestedTab,
   onTabChange,
@@ -48,6 +50,32 @@ export default function EmployeePortal({
   const [previewDoc, setPreviewDoc] = useState(null);
   const [jobCardModalJob, setJobCardModalJob] = useState(null);
   const hasLoadedRef = useRef(false);
+  const lastBootstrapRef = useRef(null);
+  const lastRefreshRef = useRef(refreshTrigger);
+
+  const applyBootstrap = (boot) => {
+    hasLoadedRef.current = true;
+    setConnError(false);
+    const jobsData = Array.isArray(boot?.jobs) ? boot.jobs : [];
+    const matData = Array.isArray(boot?.materials) ? boot.materials : [];
+    setJobs(jobsData);
+    setMaterials(matData);
+    if (Array.isArray(boot?.notifications)) {
+      onNotificationsSync?.(boot.notifications);
+    }
+    if (selectedJob) {
+      const updated = jobsData.find((j) => j.id === selectedJob.id);
+      if (updated) {
+        setSelectedJob(updated);
+        setStage(updated.current_stage);
+        setProgress(updated.progress_percent);
+      }
+    } else if (jobsData.length > 0) {
+      setSelectedJob(jobsData[0]);
+      setStage(jobsData[0].current_stage);
+      setProgress(jobsData[0].progress_percent);
+    }
+  };
 
   const loadData = async (force = false) => {
     const fetchOnce = () => apiBootstrapOnce('/api/bootstrap/employee', force);
@@ -59,27 +87,7 @@ export default function EmployeePortal({
         await new Promise((r) => setTimeout(r, 350));
         boot = await fetchOnce();
       }
-      hasLoadedRef.current = true;
-      setConnError(false);
-      const jobsData = Array.isArray(boot?.jobs) ? boot.jobs : [];
-      const matData = Array.isArray(boot?.materials) ? boot.materials : [];
-      setJobs(jobsData);
-      setMaterials(matData);
-      if (Array.isArray(boot?.notifications)) {
-        onNotificationsSync?.(boot.notifications);
-      }
-      if (selectedJob) {
-        const updated = jobsData.find((j) => j.id === selectedJob.id);
-        if (updated) {
-          setSelectedJob(updated);
-          setStage(updated.current_stage);
-          setProgress(updated.progress_percent);
-        }
-      } else if (jobsData.length > 0) {
-        setSelectedJob(jobsData[0]);
-        setStage(jobsData[0].current_stage);
-        setProgress(jobsData[0].progress_percent);
-      }
+      applyBootstrap(boot);
     } catch {
       if (!hasLoadedRef.current) {
         setConnError(true);
@@ -94,6 +102,15 @@ export default function EmployeePortal({
   }, [requestedTab]);
 
   useEffect(() => {
+    const refreshChanged = lastRefreshRef.current !== refreshTrigger;
+    lastRefreshRef.current = refreshTrigger;
+    if (!refreshChanged && initialBootstrap) {
+      if (lastBootstrapRef.current !== initialBootstrap) {
+        lastBootstrapRef.current = initialBootstrap;
+        applyBootstrap(initialBootstrap);
+      }
+      return;
+    }
     loadData();
   }, [refreshTrigger]);
 
