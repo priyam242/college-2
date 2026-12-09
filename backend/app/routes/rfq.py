@@ -406,3 +406,107 @@ async def cancel_rfq_inquiry(
         target_roles=["ADMIN", "CUSTOMER"],
     )
     return {"id": rfq.id, "rfq_number": rfq.rfq_number, "status": "CANCELLED"}
+
+
+@router.post("/{rfq_id}/repeat", status_code=status.HTTP_201_CREATED)
+async def repeat_rfq_inquiry(
+    rfq_id: int,
+    current_user: User = Depends(require_roles("CUSTOMER", "ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    """Clone an existing Pattern Inquiry / Order's specification into a fresh repeat RFQ in 1 click."""
+    src = (
+        db.query(RFQ)
+        .options(joinedload(RFQ.documents), joinedload(RFQ.customer).joinedload(User.business_profile))
+        .filter(RFQ.id == rfq_id)
+        .first()
+    )
+    if not src:
+        raise HTTPException(status_code=404, detail="Source RFQ not found")
+    role_name = current_user.role.name if current_user.role else "CUSTOMER"
+    if role_name == "CUSTOMER" and src.customer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Unauthorized to repeat another customer's RFQ")
+
+    rfq_num = f"RFQ-KPC-{2600 + db.query(RFQ).count() + 1}"
+    if db.query(RFQ).filter(RFQ.rfq_number == rfq_num).first():
+        rfq_num = f"RFQ-KPC-{2600 + (db.query(RFQ.id).order_by(RFQ.id.desc()).first()[0] if db.query(RFQ.id).first() else 1) + 1}"
+
+    note_type, clean_notes = _extract_order_type_and_notes(src.notes)
+    repeat_prefix = f"[Repeat of {src.rfq_number}]"
+    merged_notes = f"{repeat_prefix} {clean_notes}".strip() if repeat_prefix not in clean_notes else clean_notes
+
+    cloned = RFQ(
+        rfq_number=rfq_num,
+        customer_id=src.customer_id if role_name == "ADMIN" else current_user.id,
+        product_id=src.product_id,
+        order_type=getattr(src, "order_type", None) or note_type,
+        title=src.title if "(Repeat)" in (src.title or "") else f"{src.title} (Repeat)",
+        pattern_type=src.pattern_type,
+        material_preference=src.material_preference,
+        length_mm=src.length_mm,
+        width_mm=src.width_mm,
+        height_mm=src.height_mm,
+        complexity=src.complexity,
+        core_boxes_count=src.core_boxes_count,
+        quantity=src.quantity,
+        tolerance_spec=src.tolerance_spec,
+        casting_alloy=src.casting_alloy,
+        shrinkage_allowance=src.shrinkage_allowance,
+        draft_angle=src.draft_angle,
+        core_box_required=src.core_box_required,
+        application_industry=src.application_industry,
+        notes=merged_notes,
+        target_delivery_date=src.target_delivery_date,
+        external_cad_url=getattr(src, "external_cad_url", None),
+        status="SUBMITTED",
+    )
+    db.add(cloned)
+    db.flush()
+
+    for d in src.documents:
+        cloned_doc = RFQDocument(
+            rfq_id=cloned.id,
+            file_name=d.file_name,
+            file_path="db://rfq_docs",
+            file_ext=d.file_ext,
+            mime_type=d.mime_type,
+            file_size_bytes=d.file_size_bytes,
+            file_data=d.file_data,
+            external_url=getattr(d, "external_url", None),
+        )
+        db.add(cloned_doc)
+        db.flush()
+        cloned_doc.file_path = getattr(d, "external_url", None) or f"/api/rfqs/documents/{cloned_doc.id}/download"
+
+    db.commit()
+    cloned = (
+        db.query(RFQ)
+        .options(
+            joinedload(RFQ.customer).joinedload(User.business_profile),
+            joinedload(RFQ.documents),
+            joinedload(RFQ.ai_estimates),
+        )
+        .filter(RFQ.id == cloned.id)
+        .first()
+    )
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role=role_name,
+        action="RFQ_REPEATED",
+        entity_type="RFQ",
+        entity_id=str(cloned.id),
+        details={"rfq_number": cloned.rfq_number, "source_rfq": src.rfq_number},
+        notify_role="ADMIN",
+        notify_title=f"Repeat Order Inquiry: {cloned.rfq_number}",
+        notify_message=f"Repeat pattern inquiry {cloned.rfq_number} cloned from {src.rfq_number} ({cloned.title}).",
+        link_tab="rfqs",
+    )
+    await ws_manager.broadcast_event(
+        "RFQ_SUBMITTED",
+        {"id": cloned.id, "rfq_number": cloned.rfq_number, "repeat_from": src.rfq_number},
+        target_roles=["ADMIN", "CUSTOMER"],
+    )
+    return _serialize_rfq(cloned)

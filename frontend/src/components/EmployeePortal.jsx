@@ -39,6 +39,8 @@ export default function EmployeePortal({
   const [stage, setStage] = useState('WOOD_CNC_MACHINING');
   const [progress, setProgress] = useState(50);
   const [remarks, setRemarks] = useState('');
+  const [consumedMaterialId, setConsumedMaterialId] = useState('');
+  const [consumedQty, setConsumedQty] = useState('');
   const [photo, setPhoto] = useState(null);
   const [issueForm, setIssueForm] = useState({ title: '', severity: 'MEDIUM', description: '', delay_days: 0 });
   const [feedback, setFeedback] = useState('');
@@ -109,6 +111,10 @@ export default function EmployeePortal({
     fd.append('stage', targetStage);
     fd.append('progress_percent', String(targetPct));
     fd.append('remarks', targetRemarks || `Moved to ${targetStage}`);
+    if (consumedMaterialId && Number(consumedQty) > 0) {
+      fd.append('consumed_material_id', String(consumedMaterialId));
+      fd.append('consumed_qty', String(consumedQty));
+    }
     try {
       if (photo) {
         const compressedPhoto = await compressImageFile(photo);
@@ -119,9 +125,17 @@ export default function EmployeePortal({
         body: fd,
       });
       realtimeBus.publishLocal('PRODUCTION_UPDATED', res);
+      if (res.consumed_material_name) {
+        realtimeBus.publishLocal('INVENTORY_UPDATED', res);
+      }
       setRemarks('');
+      setConsumedMaterialId('');
+      setConsumedQty('');
       setPhoto(null);
-      setFeedback(`Updated ${res.job_code} to ${res.stage} (${res.progress_percent}%) — synced live to Customer & Admin!`);
+      const stockNote = res.consumed_material_name
+        ? ` | Deducted ${res.consumed_qty} ${res.consumed_unit || ''} ${res.consumed_material_name} (Remaining: ${res.remaining_stock}${res.is_low_stock ? ' LOW STOCK!' : ''})`
+        : '';
+      setFeedback(`Updated ${res.job_code} to ${res.stage} (${res.progress_percent}%)${stockNote} — synced live!`);
       await loadData();
     } catch (err) {
       setFeedback(`Error: ${err.message}`);
@@ -386,6 +400,39 @@ export default function EmployeePortal({
                           onChange={(e) => setRemarks(e.target.value)}
                           required
                         />
+                      </div>
+                      <div className="mb-2">
+                        <label className="form-label small fw-semibold">
+                          Raw Material Consumed (Optional &mdash; Auto-Deducts Store Stock)
+                        </label>
+                        <div className="row g-2">
+                          <div className="col-8">
+                            <select
+                              className="form-select form-select-sm"
+                              value={consumedMaterialId}
+                              onChange={(e) => setConsumedMaterialId(e.target.value)}
+                            >
+                              <option value="">None (No material deduction this step)</option>
+                              {materials.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name} ({m.quantity_on_hand} {m.unit} avail.)
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="col-4">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.1"
+                              className="form-control form-control-sm font-mono"
+                              placeholder="Qty"
+                              value={consumedQty}
+                              onChange={(e) => setConsumedQty(e.target.value)}
+                              disabled={!consumedMaterialId}
+                            />
+                          </div>
+                        </div>
                       </div>
                       <div className="mb-3">
                         <label className="form-label small fw-semibold">Inspection Photo (Optional)</label>

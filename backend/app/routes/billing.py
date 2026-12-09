@@ -168,7 +168,11 @@ async def make_payment(
         raise HTTPException(status_code=403, detail="Unauthorized for this order")
 
     inv = order.invoices[0] if order.invoices else None
+    clean_utr = (payload.utr_ref or "").strip()
     ref = f"KPC-PAY-{uuid.uuid4().hex[:8].upper()}"
+    note_text = payload.notes or "Online B2B Settlement"
+    if clean_utr and clean_utr not in note_text:
+        note_text = f"UTR: {clean_utr} | {note_text}"
     pay = Payment(
         payment_ref=ref,
         order_id=order.id,
@@ -176,7 +180,7 @@ async def make_payment(
         amount_inr=payload.amount_inr,
         method=payload.method,
         status="SUCCESS",
-        notes=payload.notes or "Online B2B Settlement",
+        notes=note_text,
     )
     db.add(pay)
     db.flush()

@@ -66,6 +66,8 @@ def get_optional_user(
             .filter(User.id == int(user_id))
             .first()
         )
+        if user and (user.status or "").upper() != "ACTIVE":
+            return None
         return user
     except (JWTError, ValueError):
         return None
@@ -101,10 +103,15 @@ def get_current_user(
         .filter(User.id == int(user_id))
         .first()
     )
-    if not user or user.status != "ACTIVE":
+    if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User account not found or inactive",
+            detail="User account not found or deleted",
+        )
+    if not getattr(user, "is_active", True) or (user.status or "").upper() != "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account has been deactivated by KPC Administration. Please contact the plant desk.",
         )
     return user
 

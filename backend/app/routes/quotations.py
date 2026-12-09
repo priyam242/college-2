@@ -41,6 +41,16 @@ def _serialize_quotation(q: Quotation) -> dict:
         "rfq_id": q.rfq_id,
         "rfq_number": q.rfq.rfq_number if q.rfq else None,
         "rfq_title": q.rfq.title if q.rfq else None,
+        "rfq_pattern_type": q.rfq.pattern_type if q.rfq else None,
+        "rfq_material": q.rfq.material_preference if q.rfq else None,
+        "rfq_dimensions": (
+            f"{q.rfq.length_mm}x{q.rfq.width_mm}x{q.rfq.height_mm} mm"
+            if q.rfq and q.rfq.length_mm is not None
+            else None
+        ),
+        "rfq_shrinkage": q.rfq.shrinkage_allowance if q.rfq else None,
+        "rfq_tolerance": q.rfq.tolerance_spec if q.rfq else None,
+        "rfq_alloy": q.rfq.casting_alloy if q.rfq else None,
         "external_cad_url": getattr(q.rfq, "external_cad_url", None) if q.rfq else None,
         "customer_id": q.customer_id,
         "customer_name": q.customer.full_name if q.customer else "",

@@ -402,15 +402,26 @@ export default function VisitorPortal({
               : 'Clear active search or category filters to view all available patterns.'}
           </p>
           {products.length > 0 ? (
-            <button
-              className="btn btn-sm btn-outline-kpc-slate"
-              onClick={() => {
-                setSearch('');
-                setSelectedCat('');
-              }}
-            >
-              Reset Filters
-            </button>
+            <div className="d-flex flex-wrap justify-content-center gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-kpc-slate"
+                onClick={() => {
+                  setSearch('');
+                  setSelectedCat('');
+                }}
+              >
+                Reset Filters
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-kpc-amber fw-semibold"
+                onClick={() => onRequestCustomRFQ && onRequestCustomRFQ()}
+              >
+                <i className="bi bi-file-earmark-arrow-up me-1"></i>
+                Can&apos;t find this standard pattern? Upload Custom CAD Drawing &rarr;
+              </button>
+            </div>
           ) : (
             <button
               className="btn btn-sm btn-kpc-cobalt"

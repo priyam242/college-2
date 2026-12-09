@@ -1782,7 +1782,7 @@ def test_login_rate_limit_hero_carousel_and_wood_deduplication_v6(client):
     from app import main as app_main
     from app.routes.auth import clear_login_rate_limits
 
-    assert app_main.DB_SCHEMA_VERSION == "2026.12.v6"
+    assert app_main.DB_SCHEMA_VERSION == "2026.12.v7"
     clear_login_rate_limits()
 
     # 1. Brute-force rate limiter: 8 failed attempts -> 401, 9th -> 429 Too Many Requests
@@ -1866,6 +1866,267 @@ def test_login_rate_limit_hero_carousel_and_wood_deduplication_v6(client):
     # Restore slide 1 order cleanly
     first_hero_id = hero_before[0]["id"]
     client.post("/api/media/reorder", headers=admin_hdr, json={"section_key": "HERO_BANNER", "ordered_ids": [first_hero_id]})
+
+
+def test_19_senior_architect_production_pass(client, monkeypatch):
+    """
+    Verify Senior-Architect Production Pass:
+    - Indian 10-digit phone validation on registration & employee creation
+    - Immediate deactivated-user JWT revocation (HTTP 403/401)
+    - 1-Click Repeat Pattern Order cloning geometry + CAD docs
+    - Shop-floor Raw Material Consumption stock deduction + Low-Stock alert
+    - Dispatch LR Bilty + Challan number + Balance Payment UTR
+    - Supabase Storage orphan cleanup helper
+    """
+    admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+
+    # 1. Indian phone validation checks
+    r_bad_cust = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Invalid Phone Buyer",
+            "email": "badphone_buyer@example.com",
+            "phone": "51234",
+            "password": "Password123!",
+            "company_name": "Bad Phone Foundry",
+        },
+    )
+    assert r_bad_cust.status_code == 422, r_bad_cust.text
+
+    r_bad_emp = client.post(
+        "/api/admin/employees",
+        headers=admin_hdr,
+        json={
+            "full_name": "Invalid Phone Emp",
+            "email": "badphone_emp@khodelpattern.com",
+            "phone": "1234567890",
+            "department": "CMM Metrology & QC",
+            "password": "EmpPass123!",
+        },
+    )
+    assert r_bad_emp.status_code == 422, r_bad_emp.text
+
+    # Valid +91 phone normalizes cleanly on customer & employee creation
+    r_good_emp = client.post(
+        "/api/admin/employees",
+        headers=admin_hdr,
+        json={
+            "full_name": "Revoke Test Craftsman",
+            "email": "revoke_emp@khodelpattern.com",
+            "phone": "+91 98250 77889",
+            "department": "CNC Metallic Pattern Shop",
+            "password": "EmpPass123!",
+        },
+    )
+    assert r_good_emp.status_code == 201, r_good_emp.text
+    emp_data = r_good_emp.json()
+    assert emp_data["phone"] == "+91 9825077889"
+
+    # 2. Immediate deactivated-user session revocation
+    emp_token = _login(client, "revoke_emp@khodelpattern.com", "EmpPass123!")
+    emp_hdr = {"Authorization": f"Bearer {emp_token}"}
+    assert client.get("/api/bootstrap/employee", headers=emp_hdr).status_code == 200
+
+    r_deact = client.patch(
+        f"/api/admin/users/{emp_data['id']}/status",
+        headers=admin_hdr,
+        json={"status": "INACTIVE"},
+    )
+    assert r_deact.status_code == 200
+    r_revoked = client.get("/api/bootstrap/employee", headers=emp_hdr)
+    assert r_revoked.status_code in (401, 403), f"Expected immediate revocation, got {r_revoked.status_code}"
+
+    # Reactivate briefly or delete cleanup later; test active employee for production job
+    client.patch(f"/api/admin/users/{emp_data['id']}/status", headers=admin_hdr, json={"status": "ACTIVE"})
+    emp_token = _login(client, "revoke_emp@khodelpattern.com", "EmpPass123!")
+    emp_hdr = {"Authorization": f"Bearer {emp_token}"}
+
+    # 3. 1-Click Repeat Pattern Order
+    cust_token = _login(client, "customer@khodelpattern.com", "Cust@123")
+    cust_hdr = {"Authorization": f"Bearer {cust_token}"}
+    r_rfq = client.post(
+        "/api/rfqs",
+        headers=cust_hdr,
+        data={
+            "title": "High-Pressure Valve Body Split Pattern",
+            "pattern_type": "Split Pattern",
+            "material_preference": "Aluminium 6061",
+            "length_mm": "520",
+            "width_mm": "380",
+            "height_mm": "260",
+            "shrinkage_allowance": "1.3%",
+            "casting_alloy": "Cast Steel / WCB",
+            "core_box_required": "true",
+            "external_cad_url": "https://drive.google.com/file/d/kpc_sample_cad",
+        },
+        files={"files": ("valve_body.pdf", b"%PDF-1.4\n%KPC CAD", "application/pdf")},
+    )
+    assert r_rfq.status_code == 201, r_rfq.text
+    src_rfq = r_rfq.json()
+
+    r_rep = client.post(f"/api/rfqs/{src_rfq['id']}/repeat", headers=cust_hdr)
+    assert r_rep.status_code == 201, r_rep.text
+    cloned = r_rep.json()
+    assert cloned["rfq_number"] != src_rfq["rfq_number"]
+    assert "(Repeat)" in cloned["title"]
+    assert cloned["external_cad_url"] == "https://drive.google.com/file/d/kpc_sample_cad"
+    assert len(cloned["documents"]) == 1
+
+    # 4. Quote -> Accept -> Assign -> Material Consumption + Low-Stock Alert + Dispatch Challan + Balance UTR
+    r_q = client.post(
+        "/api/quotations",
+        headers=admin_hdr,
+        json={
+            "rfq_id": cloned["id"],
+            "lead_time_days": 10,
+            "validity_days": 15,
+            "items": [
+                {"description": "Al 6061 Split Pattern Repeat Tooling", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 25000.0}
+            ],
+        },
+    )
+    assert r_q.status_code == 201, r_q.text
+    q_id = r_q.json()["id"]
+
+    r_acc = client.post(
+        f"/api/quotations/{q_id}/decision",
+        headers=cust_hdr,
+        json={
+            "action": "ACCEPT",
+            "advance_amount_inr": 14750.0,
+            "advance_payment_mode": "NEFT",
+            "advance_utr_ref": "UTR-ADV-9001",
+            "shipping_address": "Plot 99, Vatva GIDC, Ahmedabad",
+        },
+    )
+    assert r_acc.status_code == 200, r_acc.text
+    order_id = r_acc.json()["created_order"]["id"]
+
+    r_assign = client.post(
+        "/api/orders/jobs/assign",
+        headers=admin_hdr,
+        json={"order_id": order_id, "assigned_employee_id": emp_data["id"], "priority": "HIGH", "workstation": "VMC-1"},
+    )
+    assert r_assign.status_code == 200, r_assign.text
+    job_id = r_assign.json()["job_id"]
+
+    # Create Raw Material and consume below reorder level
+    r_mat = client.post(
+        "/api/inventory/materials",
+        headers=admin_hdr,
+        json={
+            "code": "RM-TEST-AL6061",
+            "name": "Test Al 6061 Billet Block",
+            "category": "Metals",
+            "unit": "Kg",
+            "unit_cost_inr": 420.0,
+            "reorder_level": 12.0,
+            "initial_quantity": 20.0,
+            "warehouse_location": "Odhav Rack B",
+        },
+    )
+    assert r_mat.status_code == 201, r_mat.text
+    mat_id = r_mat.json()["id"]
+
+    # Over-consumption check
+    r_over = client.post(
+        f"/api/orders/jobs/{job_id}/progress",
+        headers=emp_hdr,
+        data={
+            "stage": "WOOD_CNC_MACHINING",
+            "progress_percent": "45",
+            "remarks": "Attempting impossible qty",
+            "consumed_material_id": str(mat_id),
+            "consumed_qty": "999",
+        },
+    )
+    assert r_over.status_code == 400
+
+    r_prog = client.post(
+        f"/api/orders/jobs/{job_id}/progress",
+        headers=emp_hdr,
+        data={
+            "stage": "WOOD_CNC_MACHINING",
+            "progress_percent": "60",
+            "remarks": "5-Axis CNC billet roughing & finish",
+            "consumed_material_id": str(mat_id),
+            "consumed_qty": "10.0",
+        },
+    )
+    assert r_prog.status_code == 200, r_prog.text
+    prog_data = r_prog.json()
+    assert prog_data["consumed_material_name"] == "Test Al 6061 Billet Block"
+    assert prog_data["remaining_stock"] == 10.0
+    assert prog_data["is_low_stock"] is True
+
+    # Dispatch with Transporter, Vehicle, LR & Driver Phone -> generates Challan
+    r_deliv = client.post(
+        "/api/orders/deliveries",
+        headers=admin_hdr,
+        json={
+            "order_id": order_id,
+            "transporter_name": "GIDC Tempo Transport",
+            "vehicle_number": "GJ-01-AT-4582",
+            "lr_number": "LR-KPC-7788",
+            "driver_phone": "9825012345",
+            "receiver_name": "Foundry Receiving Gate",
+            "dispatch_notes": "CMM inspection report inside crate",
+        },
+    )
+    assert r_deliv.status_code == 201, r_deliv.text
+    deliv_res = r_deliv.json()
+    assert deliv_res["challan_number"].startswith("DC-KPC-")
+    assert deliv_res["driver_phone"] == "+91 9825012345"
+
+    # Balance UTR Settlement
+    r_bal = client.post(
+        "/api/billing/payments",
+        headers=cust_hdr,
+        json={"order_id": order_id, "amount_inr": 14750.0, "method": "NEFT_RTGS", "utr_ref": "UTR-BAL-9002"},
+    )
+    assert r_bal.status_code == 201, r_bal.text
+    assert r_bal.json()["payment_status"] == "PAID"
+
+    # 5. Supabase Storage Orphan Cleanup check
+    import asyncio
+    from app import storage as kpc_storage
+
+    monkeypatch.setenv("SUPABASE_URL", "https://demo-proj.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "dummy-service-key")
+    monkeypatch.setenv("SUPABASE_STORAGE_BUCKET", "kpc-assets")
+    called_urls = []
+
+    class DummyResp:
+        status_code = 200
+
+    class DummyClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def delete(self, url, headers=None):
+            called_urls.append((url, headers))
+            return DummyResp()
+
+    monkeypatch.setattr(kpc_storage.httpx, "AsyncClient", DummyClient)
+    deleted_ok = asyncio.run(
+        kpc_storage.delete_asset_from_supabase(
+            "https://demo-proj.supabase.co/storage/v1/object/public/kpc-assets/site-media/hero_banner/old.jpg"
+        )
+    )
+    assert deleted_ok is True
+    assert len(called_urls) == 1
+    assert called_urls[0][0].endswith("/storage/v1/object/kpc-assets/site-media/hero_banner/old.jpg")
+
+    # Clean up temporary employee cleanly
+    assert client.delete(f"/api/admin/users/{emp_data['id']}", headers=admin_hdr).status_code == 200
+
 
 
 

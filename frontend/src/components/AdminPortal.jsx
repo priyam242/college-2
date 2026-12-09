@@ -9,8 +9,10 @@ import {
 import { apiBootstrapOnce, apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { compressImageFile, compressImageFiles } from '../utils/imageCompressor';
+import { validateEmailFormat, validateIndianPhone } from '../utils/validators';
 import ProductionTracker from './ProductionTracker';
 import InvoiceModal from './InvoiceModal';
+import ChallanModal from './ChallanModal';
 import CADPreviewModal from './CADPreviewModal';
 import PasswordInput from './PasswordInput';
 import ChangePasswordCard from './ChangePasswordCard';
@@ -173,6 +175,17 @@ export default function AdminPortal({
 
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [selectedQuotePrint, setSelectedQuotePrint] = useState(null);
+  const [selectedChallanOrder, setSelectedChallanOrder] = useState(null);
+  const [dispatchModalOrder, setDispatchModalOrder] = useState(null);
+  const [dispatchForm, setDispatchForm] = useState({
+    transporter_name: '',
+    vehicle_number: '',
+    lr_number: '',
+    driver_phone: '',
+    dispatch_date: '',
+    receiver_name: '',
+    dispatch_notes: '',
+  });
   const [previewDoc, setPreviewDoc] = useState(null);
 
   // Catalogue Management state
@@ -384,7 +397,7 @@ export default function AdminPortal({
           method: 'PUT',
           body: JSON.stringify({
             lead_time_days: Number(quoteLeadDays),
-            validity_days: 30,
+            validity_days: 15,
             remarks: quoteRemarks,
             place_of_supply_code: quotePosCode,
             place_of_supply_state: quotePosState,
@@ -399,7 +412,7 @@ export default function AdminPortal({
           body: JSON.stringify({
             rfq_id: quoteModalRfq.id,
             lead_time_days: Number(quoteLeadDays),
-            validity_days: 30,
+            validity_days: 15,
             remarks: quoteRemarks,
             place_of_supply_code: quotePosCode,
             place_of_supply_state: quotePosState,
@@ -457,17 +470,48 @@ export default function AdminPortal({
     await loadAll();
   };
 
-  const handleDispatchOrder = async (orderId) => {
-    const transporter = window.prompt('Transporter Name:', 'Shree Maruti Industrial Logistics');
-    if (!transporter) return;
-    const lr = window.prompt('LR / Waybill Number:', `LR-KPC-${Date.now().toString().slice(-5)}`);
-    await apiFetch('/api/orders/deliveries', {
-      method: 'POST',
-      body: JSON.stringify({ order_id: orderId, transporter_name: transporter, lr_number: lr || 'LR-LOCAL' }),
+  const openDispatchModal = (ord) => {
+    setDispatchModalOrder(ord);
+    setDispatchForm({
+      transporter_name: 'Shree Maruti Industrial Logistics',
+      vehicle_number: 'GJ-01-XX-0000',
+      lr_number: `LR-KPC-${Date.now().toString().slice(-5)}`,
+      driver_phone: '',
+      dispatch_date: new Date().toISOString().slice(0, 10),
+      receiver_name: ord.customer_name || ord.customer_company || '',
+      dispatch_notes: 'Pattern wooden crating sealed & CMM report enclosed.',
     });
-    realtimeBus.publishLocal('PRODUCTION_UPDATED', { orderId });
-    setFeedback('Order marked SHIPPED_IN_TRANSIT and Customer notified.');
-    await loadAll();
+  };
+
+  const handleSubmitDispatch = async (e) => {
+    e.preventDefault();
+    if (!dispatchModalOrder) return;
+    const phoneErr = validateIndianPhone(dispatchForm.driver_phone, false);
+    if (phoneErr) {
+      setFeedback(`Dispatch Error: ${phoneErr}`);
+      return;
+    }
+    try {
+      const res = await apiFetch('/api/orders/deliveries', {
+        method: 'POST',
+        body: JSON.stringify({
+          order_id: dispatchModalOrder.id,
+          transporter_name: dispatchForm.transporter_name,
+          vehicle_number: dispatchForm.vehicle_number || null,
+          lr_number: dispatchForm.lr_number || null,
+          driver_phone: dispatchForm.driver_phone || null,
+          dispatch_date: dispatchForm.dispatch_date || null,
+          receiver_name: dispatchForm.receiver_name || null,
+          dispatch_notes: dispatchForm.dispatch_notes || null,
+        }),
+      });
+      realtimeBus.publishLocal('PRODUCTION_UPDATED', { orderId: dispatchModalOrder.id });
+      setDispatchModalOrder(null);
+      setFeedback(`Delivery Challan ${res.challan_number} created — Order shipped & Customer notified!`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Dispatch Error: ${err.message}`);
+    }
   };
 
   // --- Catalogue & Media CRUD Handlers ---
@@ -924,6 +968,16 @@ export default function AdminPortal({
 
   const handleCreateEmployee = async (e) => {
     e.preventDefault();
+    const emailErr = validateEmailFormat(newEmployee.email);
+    if (emailErr) {
+      setFeedback(`Error creating employee: ${emailErr}`);
+      return;
+    }
+    const phoneErr = validateIndianPhone(newEmployee.phone, true);
+    if (phoneErr) {
+      setFeedback(`Error creating employee: ${phoneErr}`);
+      return;
+    }
     try {
       const res = await apiFetch('/api/admin/employees', {
         method: 'POST',
@@ -1314,10 +1368,19 @@ export default function AdminPortal({
                       </button>
                       <button
                         className="btn btn-sm btn-outline-kpc-cobalt"
-                        onClick={() => handleDispatchOrder(ord.id)}
+                        onClick={() => openDispatchModal(ord)}
                       >
-                        <i className="bi bi-truck me-1"></i>Dispatch Delivery
+                        <i className="bi bi-truck me-1"></i>Dispatch &amp; LR Bilty
                       </button>
+                      {ord.deliveries && ord.deliveries.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-dark"
+                          onClick={() => setSelectedChallanOrder(ord)}
+                        >
+                          <i className="bi bi-printer me-1"></i>Delivery Challan
+                        </button>
+                      )}
                       <a
                         href={buildWhatsAppHref(
                           ord.customer_phone,
@@ -1339,6 +1402,18 @@ export default function AdminPortal({
                   )}
                 </div>
               </div>
+
+              {ord.deliveries && ord.deliveries.length > 0 && (
+                <div className="alert alert-light border py-2 px-3 small mb-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                  <div>
+                    <i className="bi bi-truck text-kpc-cobalt me-1"></i>
+                    <strong>Challan {ord.deliveries[ord.deliveries.length - 1].challan_number}:</strong>{' '}
+                    {ord.deliveries[ord.deliveries.length - 1].transporter_name} | LR:{' '}
+                    <span className="font-mono">{ord.deliveries[ord.deliveries.length - 1].lr_number || 'N/A'}</span> | Vehicle:{' '}
+                    <span className="font-mono">{ord.deliveries[ord.deliveries.length - 1].vehicle_number || 'N/A'}</span>
+                  </div>
+                </div>
+              )}
 
               {ord.jobs.map((job) => (
                 <div key={job.id} className="mb-2">
@@ -2082,6 +2157,7 @@ export default function AdminPortal({
             <div className="col-lg-7">
               <div className="kpc-card p-3">
                 <h6 className="fw-bold text-kpc-slate">Purchase Orders &amp; Supplier Invoices</h6>
+                <div className="table-responsive">
                 <table className="table table-sm small mb-0">
                   <thead className="table-light">
                     <tr>
@@ -2112,6 +2188,7 @@ export default function AdminPortal({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           </div>
@@ -2123,6 +2200,7 @@ export default function AdminPortal({
         <div className="d-grid gap-4">
           <div className="kpc-card p-3">
             <h6 className="fw-bold text-kpc-slate">Customer GST Invoices &amp; Payments</h6>
+            <div className="table-responsive">
             <table className="table table-sm small mb-0">
               <thead className="table-light">
                 <tr>
@@ -2162,6 +2240,7 @@ export default function AdminPortal({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
           <div className="row g-4">
@@ -2217,7 +2296,7 @@ export default function AdminPortal({
           <div className="col-lg-7">
             <div className="kpc-card p-3">
               <h6 className="fw-bold text-kpc-slate">System Audit Logs (Immutable Trail)</h6>
-              <div style={{ maxHeight: '420px', overflowY: 'auto' }}>
+            <div style={{ maxHeight: '420px', overflowY: 'auto' }} className="table-responsive">
                 <table className="table table-sm small mb-0">
                   <thead className="table-light">
                     <tr>
@@ -3222,6 +3301,109 @@ export default function AdminPortal({
             </form>
           </div>
         </div>
+      )}
+
+      {dispatchModalOrder && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1075 }}>
+          <div className="modal-dialog modal-dialog-centered">
+            <form onSubmit={handleSubmitDispatch} className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h6 className="modal-title fw-bold mb-0">
+                  <i className="bi bi-truck me-2 text-kpc-amber"></i>
+                  Dispatch &amp; LR Bilty &mdash; <span className="font-mono">{dispatchModalOrder.order_number}</span>
+                </h6>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setDispatchModalOrder(null)}></button>
+              </div>
+              <div className="modal-body d-grid gap-2">
+                <div>
+                  <label className="form-label small fw-semibold mb-1">Transporter / Tempo Name *</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={dispatchForm.transporter_name}
+                    onChange={(e) => setDispatchForm({ ...dispatchForm, transporter_name: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="row g-2">
+                  <div className="col-6">
+                    <label className="form-label small fw-semibold mb-1">Vehicle No.</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="GJ-01-AT-4582"
+                      value={dispatchForm.vehicle_number}
+                      onChange={(e) => setDispatchForm({ ...dispatchForm, vehicle_number: e.target.value.toUpperCase() })}
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small fw-semibold mb-1">LR / Bilty No.</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={dispatchForm.lr_number}
+                      onChange={(e) => setDispatchForm({ ...dispatchForm, lr_number: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="row g-2">
+                  <div className="col-6">
+                    <label className="form-label small fw-semibold mb-1">Driver Mobile (10-digit)</label>
+                    <input
+                      type="tel"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="9876543210"
+                      value={dispatchForm.driver_phone}
+                      onChange={(e) => setDispatchForm({ ...dispatchForm, driver_phone: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small fw-semibold mb-1">Dispatch Date</label>
+                    <input
+                      type="date"
+                      className="form-control form-control-sm font-mono"
+                      value={dispatchForm.dispatch_date}
+                      onChange={(e) => setDispatchForm({ ...dispatchForm, dispatch_date: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="form-label small fw-semibold mb-1">Receiver / Foundry Gate Contact</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={dispatchForm.receiver_name}
+                    onChange={(e) => setDispatchForm({ ...dispatchForm, receiver_name: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="form-label small fw-semibold mb-1">Dispatch / Crating Notes</label>
+                  <textarea
+                    rows="2"
+                    className="form-control form-control-sm"
+                    value={dispatchForm.dispatch_notes}
+                    onChange={(e) => setDispatchForm({ ...dispatchForm, dispatch_notes: e.target.value })}
+                  ></textarea>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setDispatchModalOrder(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt fw-semibold">
+                  <i className="bi bi-check2-circle me-1"></i>Generate Challan &amp; Mark Shipped
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {selectedChallanOrder && (
+        <ChallanModal
+          order={selectedChallanOrder}
+          onClose={() => setSelectedChallanOrder(null)}
+        />
       )}
 
       <InvoiceModal

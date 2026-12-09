@@ -59,3 +59,47 @@ async def upload_asset_to_supabase(
     except Exception:
         return None
     return None
+
+
+def extract_supabase_object_path(external_url: Optional[str]) -> Optional[tuple[str, str]]:
+    """Extract (bucket, object_path) from a Supabase Storage public URL."""
+    if not external_url or not isinstance(external_url, str):
+        return None
+    supabase_url, _, default_bucket = _get_storage_config()
+    marker = "/storage/v1/object/public/"
+    if marker not in external_url:
+        return None
+    if supabase_url and not external_url.startswith(supabase_url):
+        return None
+    tail = external_url.split(marker, 1)[1].split("?", 1)[0].lstrip("/")
+    if "/" not in tail:
+        return None
+    bucket_name, obj_path = tail.split("/", 1)
+    if not bucket_name or not obj_path:
+        return None
+    return (bucket_name or default_bucket), obj_path
+
+
+async def delete_asset_from_supabase(external_url: Optional[str]) -> bool:
+    """
+    Non-blocking orphan cleanup: delete object from Supabase Storage bucket
+    when an image is replaced or removed. Safe no-op when unconfigured or not a bucket URL.
+    """
+    parsed = extract_supabase_object_path(external_url)
+    if not parsed:
+        return False
+    supabase_url, service_key, _ = _get_storage_config()
+    if not supabase_url or not service_key:
+        return False
+    bucket_name, object_path = parsed
+    delete_url = f"{supabase_url}/storage/v1/object/{bucket_name}/{object_path}"
+    headers = {
+        "Authorization": f"Bearer {service_key}",
+        "apikey": service_key,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.delete(delete_url, headers=headers)
+        return 200 <= resp.status_code < 300
+    except Exception:
+        return False

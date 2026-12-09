@@ -393,6 +393,10 @@ class ProductionUpdate(Base):
     photo_mime = Column(String(100), nullable=True)
     photo_data = deferred(Column(LargeBinary, nullable=True))
     external_url = Column(String(500), nullable=True)
+    consumed_material_id = Column(Integer, nullable=True)
+    consumed_material_name = Column(String(150), nullable=True)
+    consumed_qty = Column(Float, nullable=True)
+    consumed_unit = Column(String(30), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     job = relationship("ProductionJob", back_populates="updates")
@@ -622,9 +626,12 @@ class Delivery(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     order_id = Column(Integer, ForeignKey("customer_orders.id"), nullable=False)
+    challan_number = Column(String(50), nullable=True)
     transporter_name = Column(String(150), nullable=False)
     lr_number = Column(String(100), nullable=True)
     vehicle_number = Column(String(50), nullable=True)
+    driver_phone = Column(String(50), nullable=True)
+    dispatch_notes = Column(Text, nullable=True)
     dispatch_date = Column(String(50), nullable=True)
     delivered_date = Column(String(50), nullable=True)
     receiver_name = Column(String(150), nullable=True)

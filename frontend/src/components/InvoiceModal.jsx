@@ -15,11 +15,18 @@ export default function InvoiceModal({
 
   const [amount, setAmount] = useState(invoice ? invoice.balance_due_inr : 0);
   const [method, setMethod] = useState('NEFT_RTGS');
-  const [notes, setNotes] = useState('B2B Invoice Settlement');
+  const [utrRef, setUtrRef] = useState('');
+  const [notes, setNotes] = useState('Balance Settlement');
   const [paying, setPaying] = useState(false);
   const [msg, setMsg] = useState('');
 
   if (!doc) return null;
+
+  const quoteValidUntil = isQuoteMode && quotation?.created_at
+    ? new Date(
+        new Date(quotation.created_at).getTime() + Number(quotation.validity_days || 15) * 86400000
+      ).toLocaleDateString('en-IN')
+    : null;
 
   const seller = invoice?.seller || {
     name: KPC_BRAND.name,
@@ -74,6 +81,7 @@ export default function InvoiceModal({
           order_id: invoice.order_id,
           amount_inr: Number(amount),
           method,
+          utr_ref: utrRef.trim() || null,
           notes,
         }),
       });
@@ -191,12 +199,27 @@ export default function InvoiceModal({
                   </div>
                   {isQuoteMode && (
                     <div className="small mt-1">
-                      <strong>Lead Time:</strong> {quotation.lead_time_days} Days | Valid {quotation.validity_days} Days
+                      <strong>Lead Time:</strong> {quotation.lead_time_days} Days |{' '}
+                      <span className="badge bg-warning text-dark font-mono">
+                        Valid for {quotation.validity_days || 15} Days
+                        {quoteValidUntil ? ` (Until ${quoteValidUntil})` : ''}
+                      </span>
                     </div>
                   )}
                 </div>
               </div>
             </div>
+
+            {isQuoteMode && (quotation.rfq_material || quotation.rfq_dimensions || quotation.rfq_shrinkage) && (
+              <div className="border rounded p-2 px-3 bg-light small mb-3 font-mono">
+                <strong>Technical Pattern Specs:</strong>{' '}
+                {quotation.rfq_pattern_type || 'Foundry Pattern'} | Material: {quotation.rfq_material || 'Custom'}
+                {quotation.rfq_dimensions ? ` | Size: ${quotation.rfq_dimensions}` : ''}
+                {quotation.rfq_alloy ? ` | Alloy: ${quotation.rfq_alloy}` : ''}
+                {quotation.rfq_shrinkage ? ` | Shrinkage: ${quotation.rfq_shrinkage}` : ''}
+                {quotation.rfq_tolerance ? ` | Tol: ${quotation.rfq_tolerance}` : ''}
+              </div>
+            )}
 
             {/* Itemised Table */}
             <table className="table table-bordered table-sm align-middle">
@@ -324,7 +347,7 @@ export default function InvoiceModal({
                 </h6>
                 {msg && <div className="alert alert-info py-1 small">{msg}</div>}
                 <div className="row g-2 align-items-end">
-                  <div className="col-md-4">
+                  <div className="col-md-3 col-6">
                     <label className="form-label small">Amount (INR)</label>
                     <input
                       type="number"
@@ -335,7 +358,7 @@ export default function InvoiceModal({
                       required
                     />
                   </div>
-                  <div className="col-md-3">
+                  <div className="col-md-3 col-6">
                     <label className="form-label small">Method</label>
                     <select
                       className="form-select form-select-sm"
@@ -343,22 +366,24 @@ export default function InvoiceModal({
                       onChange={(e) => setMethod(e.target.value)}
                     >
                       <option value="NEFT_RTGS">NEFT / RTGS</option>
-                      <option value="UPI_B2B">Corporate UPI</option>
-                      <option value="CHEQUE">Cheque</option>
+                      <option value="UPI">UPI / Corporate QR</option>
+                      <option value="BANK_TRANSFER">IMPS / Bank Transfer</option>
+                      <option value="CHEQUE">Cheque / DD</option>
                     </select>
                   </div>
-                  <div className="col-md-3">
-                    <label className="form-label small">UTR / Ref Notes</label>
+                  <div className="col-md-3 col-6">
+                    <label className="form-label small">UTR / Txn Ref No.</label>
                     <input
                       type="text"
-                      className="form-control form-control-sm"
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
+                      className="form-control form-control-sm font-mono"
+                      placeholder="UTR / IMPS Ref"
+                      value={utrRef}
+                      onChange={(e) => setUtrRef(e.target.value)}
                     />
                   </div>
-                  <div className="col-md-2">
-                    <button type="submit" disabled={paying} className="btn btn-sm btn-kpc-cobalt w-100">
-                      {paying ? '...' : 'Pay Now'}
+                  <div className="col-md-3 col-6">
+                    <button type="submit" disabled={paying} className="btn btn-sm btn-success w-100 fw-semibold">
+                      {paying ? 'Recording...' : 'Submit Balance UTR'}
                     </button>
                   </div>
                 </div>

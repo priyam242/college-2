@@ -1,7 +1,28 @@
 from datetime import datetime
+import re
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from app.gst_utils import validate_gstin
+
+
+def validate_indian_phone(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    raw = v.strip()
+    if not raw:
+        return None
+    digits = re.sub(r"[\s\-().]+", "", raw)
+    if digits.startswith("+91"):
+        digits = digits[3:]
+    elif digits.startswith("91") and len(digits) == 12:
+        digits = digits[2:]
+    elif digits.startswith("0") and len(digits) == 11:
+        digits = digits[1:]
+    if not re.match(r"^[6-9]\d{9}$", digits):
+        raise ValueError(
+            "Enter a valid 10-digit Indian mobile number starting with 6-9 (e.g. 9876543210 or +91 9876543210)."
+        )
+    return f"+91 {digits}"
 
 
 class BusinessProfileBase(BaseModel):
@@ -42,6 +63,11 @@ class UserRegisterRequest(BaseModel):
     @classmethod
     def check_gstin(cls, v: Optional[str]) -> Optional[str]:
         return validate_gstin(v)
+
+    @field_validator("phone")
+    @classmethod
+    def check_phone(cls, v: Optional[str]) -> Optional[str]:
+        return validate_indian_phone(v)
 
 
 class UserLoginRequest(BaseModel):
@@ -147,7 +173,7 @@ class QuotationItemIn(BaseModel):
 class QuotationCreate(BaseModel):
     rfq_id: int
     lead_time_days: int = Field(..., ge=1)
-    validity_days: int = Field(30, ge=1)
+    validity_days: int = Field(15, ge=1)
     payment_terms: str = "50% Advance, 50% Against Inspection Before Dispatch"
     remarks: Optional[str] = None
     place_of_supply_code: Optional[str] = Field(None, max_length=10)
@@ -182,7 +208,7 @@ class QuotationDecision(BaseModel):
 
 class QuotationRevise(BaseModel):
     lead_time_days: int = Field(..., ge=1)
-    validity_days: int = Field(30, ge=1)
+    validity_days: int = Field(15, ge=1)
     payment_terms: str = "50% Advance, 50% Against Inspection Before Dispatch"
     remarks: Optional[str] = None
     place_of_supply_code: Optional[str] = Field(None, max_length=10)
@@ -223,10 +249,18 @@ class ProductionIssueResolve(BaseModel):
 class DeliveryCreate(BaseModel):
     order_id: int
     transporter_name: str
+    challan_number: Optional[str] = None
     lr_number: Optional[str] = None
     vehicle_number: Optional[str] = None
+    driver_phone: Optional[str] = Field(None, max_length=50)
+    dispatch_notes: Optional[str] = Field(None, max_length=500)
     dispatch_date: Optional[str] = None
     receiver_name: Optional[str] = None
+
+    @field_validator("driver_phone")
+    @classmethod
+    def check_driver_phone(cls, v: Optional[str]) -> Optional[str]:
+        return validate_indian_phone(v)
 
 
 class RawMaterialCreate(BaseModel):
@@ -295,6 +329,7 @@ class PaymentCreate(BaseModel):
     order_id: int
     amount_inr: float = Field(..., gt=0)
     method: str = "NEFT_RTGS"
+    utr_ref: Optional[str] = Field(None, max_length=120)
     notes: Optional[str] = None
 
 
@@ -334,6 +369,11 @@ class EmployeeCreate(BaseModel):
     phone: Optional[str] = Field(None, max_length=50)
     department: str = Field("CNC Metallic Pattern Shop", max_length=100)
     password: str = Field(..., min_length=6)
+
+    @field_validator("phone")
+    @classmethod
+    def check_phone(cls, v: Optional[str]) -> Optional[str]:
+        return validate_indian_phone(v)
 
 
 class UserStatusUpdate(BaseModel):

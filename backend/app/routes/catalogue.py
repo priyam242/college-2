@@ -5,7 +5,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_roles
 from app.database import get_db_session
-from app.storage import upload_asset_to_supabase
+from app.storage import delete_asset_from_supabase, upload_asset_to_supabase
 from app.models import (
     Category,
     OrderItem,
@@ -443,12 +443,17 @@ async def delete_product(
         raise HTTPException(status_code=404, detail="Product not found")
     sku = prod.sku
     name = prod.name
+    old_external_urls = [
+        img.external_url for img in (prod.images or []) if getattr(img, "external_url", None)
+    ]
     # Detach optional FK links on historical RFQs / OrderItems before removing product
     db.query(RFQ).filter(RFQ.product_id == product_id).update({"product_id": None})
     db.query(OrderItem).filter(OrderItem.product_id == product_id).update({"product_id": None})
     db.query(Review).filter(Review.product_id == product_id).delete()
     db.delete(prod)
     db.commit()
+    for ext_url in old_external_urls:
+        await delete_asset_from_supabase(ext_url)
     record_audit_and_notification(
         db=db,
         actor_id=current_user.id,
@@ -583,6 +588,7 @@ async def delete_product_image(
         raise HTTPException(status_code=404, detail="Product image not found")
 
     was_primary = img.is_primary
+    old_external_url = getattr(img, "external_url", None)
     db.delete(img)
     db.flush()
 
@@ -597,6 +603,8 @@ async def delete_product_image(
             next_img.is_primary = True
 
     db.commit()
+    if old_external_url:
+        await delete_asset_from_supabase(old_external_url)
     record_audit_and_notification(
         db=db,
         actor_id=current_user.id,

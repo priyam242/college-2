@@ -13,6 +13,7 @@ import { realtimeBus } from '../services/realtime';
 import { validateCadFiles } from '../utils/imageCompressor';
 import ProductionTracker from './ProductionTracker';
 import InvoiceModal from './InvoiceModal';
+import ChallanModal from './ChallanModal';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
 import Sidebar from './Sidebar';
@@ -47,6 +48,7 @@ export default function CustomerPortal({
   const [complaints, setComplaints] = useState([]);
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [selectedQuotePrint, setSelectedQuotePrint] = useState(null);
+  const [selectedChallanOrder, setSelectedChallanOrder] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null);
   const [negModal, setNegModal] = useState(null);
   const [negForm, setNegForm] = useState({ target_price_inr: '', feedback: '' });
@@ -302,6 +304,19 @@ export default function CustomerPortal({
     }
   };
 
+  const handleRepeatOrder = async (rfqId) => {
+    if (!rfqId) return;
+    try {
+      const cloned = await apiFetch(`/api/rfqs/${rfqId}/repeat`, { method: 'POST' });
+      realtimeBus.publishLocal('RFQ_SUBMITTED', cloned);
+      setFeedback(`Repeat Inquiry ${cloned.rfq_number} created from previous pattern specs!`);
+      await loadAll();
+      setTab('rfq');
+    } catch (err) {
+      setFeedback(`Repeat Order Error: ${err.message}`);
+    }
+  };
+
   const handleSaveProfile = async (e) => {
     e.preventDefault();
     if (!isValidGSTIN(profileForm.gstin)) {
@@ -524,6 +539,29 @@ export default function CustomerPortal({
                     <div className="small text-muted">Production job queued for scheduling.</div>
                   )}
 
+                  {ord.deliveries && ord.deliveries.length > 0 && (
+                    <div className="alert alert-light border mt-2 mb-0 py-2 px-3 small d-flex flex-wrap justify-content-between align-items-center gap-2">
+                      <div>
+                        <i className="bi bi-truck text-kpc-cobalt me-1"></i>
+                        <strong>Dispatch Challan {ord.deliveries[ord.deliveries.length - 1].challan_number}:</strong>{' '}
+                        {ord.deliveries[ord.deliveries.length - 1].transporter_name}
+                        {ord.deliveries[ord.deliveries.length - 1].vehicle_number
+                          ? ` • Vehicle: ${ord.deliveries[ord.deliveries.length - 1].vehicle_number}`
+                          : ''}
+                        {ord.deliveries[ord.deliveries.length - 1].lr_number
+                          ? ` • LR: ${ord.deliveries[ord.deliveries.length - 1].lr_number}`
+                          : ''}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-kpc-slate py-0"
+                        onClick={() => setSelectedChallanOrder(ord)}
+                      >
+                        <i className="bi bi-printer me-1"></i>Delivery Challan
+                      </button>
+                    </div>
+                  )}
+
                   <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top">
                     <div className="small text-muted">
                       {!canCancelBeforeMachining &&
@@ -535,13 +573,27 @@ export default function CustomerPortal({
                         )}
                     </div>
                     <div className="d-flex flex-wrap gap-2">
+                      {ord.rfq_id && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-kpc-cobalt"
+                          onClick={() => handleRepeatOrder(ord.rfq_id)}
+                        >
+                          <i className="bi bi-arrow-repeat me-1"></i>Repeat This Pattern Order
+                        </button>
+                      )}
                       {matchingInv && (
                         <button
                           type="button"
-                          className="btn btn-sm btn-outline-kpc-slate"
+                          className={`btn btn-sm ${
+                            matchingInv.balance_due_inr > 0 ? 'btn-kpc-cobalt' : 'btn-outline-kpc-slate'
+                          }`}
                           onClick={() => setSelectedInvoice(matchingInv)}
                         >
-                          <i className="bi bi-printer me-1"></i>GST Invoice / Pay Balance
+                          <i className="bi bi-printer me-1"></i>
+                          {matchingInv.balance_due_inr > 0
+                            ? `GST Invoice / Pay Balance (${formatINR(matchingInv.balance_due_inr)})`
+                            : 'GST Tax Invoice'}
                         </button>
                       )}
                       {canConfirmDelivery && (
@@ -908,6 +960,14 @@ export default function CustomerPortal({
                                 Cancel
                               </button>
                             )}
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2"
+                              onClick={() => handleRepeatOrder(r.id)}
+                              title="Clone geometry & CAD into a new RFQ"
+                            >
+                              <i className="bi bi-arrow-repeat me-1"></i>Repeat
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -941,6 +1001,7 @@ export default function CustomerPortal({
                     Lead Time: <strong>{q.lead_time_days} days</strong> | Valid: {q.validity_days} days
                   </div>
                 </div>
+                <div className="table-responsive">
                 <table className="table table-sm table-bordered small mb-2">
                   <thead className="table-light">
                     <tr>
@@ -961,6 +1022,7 @@ export default function CustomerPortal({
                     ))}
                   </tbody>
                 </table>
+                </div>
                 <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
                   <div className="small">
                     Subtotal: <strong className="font-mono">{formatINR(q.subtotal_inr)}</strong> +{' '}
@@ -1333,6 +1395,13 @@ export default function CustomerPortal({
           loadAll();
         }}
       />
+
+      {selectedChallanOrder && (
+        <ChallanModal
+          order={selectedChallanOrder}
+          onClose={() => setSelectedChallanOrder(null)}
+        />
+      )}
 
       {previewDoc && (
         <CADPreviewModal

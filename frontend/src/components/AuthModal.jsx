@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch, setTabAuth } from '../services/api';
 import { KPC_BRAND } from '../constants';
+import { validateEmailFormat, validateIndianPhone } from '../utils/validators';
 import KPCLogo from './KPCLogo';
 import PasswordInput from './PasswordInput';
 
@@ -62,6 +63,16 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
   const handleRegister = async (e) => {
     e.preventDefault();
     setError('');
+    const emailErr = validateEmailFormat(regData.email);
+    if (emailErr) {
+      setError(emailErr);
+      return;
+    }
+    const phoneErr = validateIndianPhone(regData.phone, true);
+    if (phoneErr) {
+      setError(phoneErr);
+      return;
+    }
     if (regData.password !== confirmPassword) {
       setError('Password and Confirm Password do not match.');
       return;
@@ -314,12 +325,14 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
                     />
                   </div>
                   <div className="col-md-6">
-                    <label className="form-label small fw-semibold">Phone</label>
+                    <label className="form-label small fw-semibold">Mobile Phone (10-digit India) *</label>
                     <input
-                      type="text"
+                      type="tel"
                       className="form-control"
+                      placeholder="9876543210 or +91 9876543210"
                       value={regData.phone}
                       onChange={(e) => setRegData({ ...regData, phone: e.target.value })}
+                      required
                     />
                   </div>
                   <div className="col-md-6">

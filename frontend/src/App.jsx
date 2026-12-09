@@ -311,6 +311,24 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    const onRevoked = (evt) => {
+      clearTabAuth();
+      setUser(null);
+      setActiveInquiryCount(0);
+      setSelectedProduct(null);
+      setPendingRouteProductId(null);
+      setViewMode('home');
+      pushRouteState('home', null, null, true);
+      notifyToast(
+        evt?.detail?.message || 'Your account session was revoked or deactivated by administration.',
+        'warning'
+      );
+    };
+    window.addEventListener('kpc:session-revoked', onRevoked);
+    return () => window.removeEventListener('kpc:session-revoked', onRevoked);
+  }, [notifyToast, pushRouteState]);
+
   const handleAuthSuccess = async (loggedInUser) => {
     skipPortalFetchRef.current = true;
     setUser(loggedInUser);

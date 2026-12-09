@@ -48,6 +48,19 @@ export async function apiFetch(path, options = {}) {
     } catch {
       // ignore non-json error
     }
+    const isAuthEndpoint = path.startsWith('/api/auth/login') || path.startsWith('/api/auth/register');
+    const shouldRevoke =
+      Boolean(token) &&
+      !isAuthEndpoint &&
+      (res.status === 401 || (res.status === 403 && /deactivat|inactive|not found/i.test(message)));
+    if (shouldRevoke && typeof window !== 'undefined') {
+      clearTabAuth();
+      window.dispatchEvent(
+        new CustomEvent('kpc:session-revoked', {
+          detail: { status: res.status, message },
+        })
+      );
+    }
     throw new Error(message);
   }
 

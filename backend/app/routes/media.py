@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.auth import require_roles
 from app.database import get_db_session
 from app.models import Company, SiteMediaAsset, User
-from app.storage import upload_asset_to_supabase
+from app.storage import delete_asset_from_supabase, upload_asset_to_supabase
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/media", tags=["Centralized Media Hub"])
@@ -267,6 +267,7 @@ async def update_media_asset(
             asset.is_active = str(form["is_active"]).lower() in {"true", "1", "yes", "on"}
         maybe_file = form.get("file")
         if isinstance(maybe_file, StarletteUploadFile) and maybe_file.filename:
+            old_external_url = getattr(asset, "external_url", None)
             content, mime = await _validate_upload(maybe_file)
             external_url = await upload_asset_to_supabase(
                 f"site-media/{asset.section_key.lower()}",
@@ -279,6 +280,8 @@ async def update_media_asset(
             asset.mime_type = mime
             asset.image_url = external_url or f"/api/media/{asset.id}/image?v={len(content)}"
             _sync_company_branding_if_needed(db, asset.section_key, content, mime, asset.is_active)
+            if old_external_url and old_external_url != external_url:
+                await delete_asset_from_supabase(old_external_url)
     else:
         try:
             body = await request.json()
@@ -339,6 +342,7 @@ async def delete_media_asset(
 
     sec = asset.section_key
     title = asset.title
+    old_external_url = getattr(asset, "external_url", None)
     db.delete(asset)
     db.flush()
 
@@ -359,6 +363,8 @@ async def delete_media_asset(
                 company.banner_mime = fallback.mime_type if fallback else None
 
     db.commit()
+    if old_external_url:
+        await delete_asset_from_supabase(old_external_url)
     record_audit_and_notification(
         db=db,
         actor_id=current_user.id,

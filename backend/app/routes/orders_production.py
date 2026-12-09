@@ -12,11 +12,13 @@ from app.models import (
     CustomerOrder,
     Delivery,
     InventoryStock,
+    Notification,
     PRODUCTION_STAGES,
     ProductionIssue,
     ProductionJob,
     ProductionUpdate,
     Quotation,
+    RawMaterial,
     RFQ,
     User,
 )
@@ -91,6 +93,10 @@ def _serialize_job(job: ProductionJob) -> dict:
                 "progress_percent": u.progress_percent,
                 "remarks": u.remarks,
                 "photo_path": u.photo_path,
+                "consumed_material_id": getattr(u, "consumed_material_id", None),
+                "consumed_material_name": getattr(u, "consumed_material_name", None),
+                "consumed_qty": getattr(u, "consumed_qty", None),
+                "consumed_unit": getattr(u, "consumed_unit", None),
                 "updated_by": u.updated_by.full_name if u.updated_by else "Staff",
                 "created_at": u.created_at.isoformat(),
             }
@@ -114,6 +120,7 @@ def _serialize_job(job: ProductionJob) -> dict:
 
 
 def _serialize_order(o: CustomerOrder) -> dict:
+    bp = o.customer.business_profile if o.customer else None
     return {
         "id": o.id,
         "order_number": o.order_number,
@@ -121,11 +128,14 @@ def _serialize_order(o: CustomerOrder) -> dict:
         "customer_name": o.customer.full_name if o.customer else "",
         "customer_phone": o.customer.phone if o.customer else None,
         "customer_company": (
-            o.customer.business_profile.company_name
-            if o.customer and o.customer.business_profile
+            bp.company_name
+            if bp
             else (o.customer.full_name if o.customer else "")
         ),
+        "buyer_address": (bp.billing_address or "") if bp else "",
+        "shipping_address": (bp.shipping_address or bp.billing_address or "") if bp else "",
         "quotation_id": o.quotation_id,
+        "rfq_id": o.quotation.rfq_id if o.quotation else None,
         "status": o.status,
         "subtotal_inr": float(o.subtotal_inr),
         "gst_inr": float(o.gst_inr),
@@ -156,9 +166,12 @@ def _serialize_order(o: CustomerOrder) -> dict:
         "deliveries": [
             {
                 "id": d.id,
+                "challan_number": getattr(d, "challan_number", None) or f"DC-KPC-{d.id:04d}",
                 "transporter_name": d.transporter_name,
                 "lr_number": d.lr_number,
                 "vehicle_number": d.vehicle_number,
+                "driver_phone": getattr(d, "driver_phone", None),
+                "dispatch_notes": getattr(d, "dispatch_notes", None),
                 "dispatch_date": d.dispatch_date,
                 "delivered_date": d.delivered_date,
                 "receiver_name": d.receiver_name,
@@ -327,6 +340,8 @@ async def update_job_progress(
     stage: str = Form(...),
     progress_percent: int = Form(...),
     remarks: str = Form(...),
+    consumed_material_id: Optional[int] = Form(None),
+    consumed_qty: Optional[float] = Form(None),
     photo: Optional[UploadFile] = File(None),
     current_user: User = Depends(require_roles("EMPLOYEE", "ADMIN")),
     db: Session = Depends(get_db_session),
@@ -347,6 +362,46 @@ async def update_job_progress(
     )
     if not job:
         raise HTTPException(status_code=404, detail="Production job not found")
+
+    consumed_name = None
+    consumed_unit = None
+    consumed_val = None
+    remaining_stock = None
+    is_low_stock = False
+    if consumed_material_id is not None and consumed_qty is not None and float(consumed_qty) > 0:
+        mat = (
+            db.query(RawMaterial)
+            .options(joinedload(RawMaterial.stock))
+            .filter(RawMaterial.id == consumed_material_id)
+            .first()
+        )
+        if not mat:
+            raise HTTPException(status_code=404, detail="Selected raw material not found in store")
+        stock = mat.stock
+        if not stock:
+            raise HTTPException(status_code=400, detail=f"No store stock record found for {mat.name}")
+        qty_to_deduct = round(float(consumed_qty), 2)
+        if qty_to_deduct > float(stock.quantity_on_hand):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient stock for {mat.name}: available {stock.quantity_on_hand} {mat.unit}, requested {qty_to_deduct} {mat.unit}.",
+            )
+        stock.quantity_on_hand = round(float(stock.quantity_on_hand) - qty_to_deduct, 2)
+        consumed_name = mat.name
+        consumed_unit = mat.unit
+        consumed_val = qty_to_deduct
+        remaining_stock = stock.quantity_on_hand
+        is_low_stock = stock.quantity_on_hand <= float(mat.reorder_level)
+        if is_low_stock:
+            db.add(
+                Notification(
+                    role_target="ADMIN",
+                    title=f"Low Stock Alert: {mat.name}",
+                    message=f"Job {job.job_code} consumed {qty_to_deduct} {mat.unit}. Remaining: {remaining_stock} {mat.unit} (Reorder level: {mat.reorder_level} {mat.unit}).",
+                    event_type="WARNING",
+                    link_tab="inventory",
+                )
+            )
 
     photo_bytes = None
     photo_mime = None
@@ -385,6 +440,10 @@ async def update_job_progress(
         photo_mime=photo_mime,
         photo_data=None if external_url else photo_bytes,
         external_url=external_url,
+        consumed_material_id=consumed_material_id if consumed_val else None,
+        consumed_material_name=consumed_name,
+        consumed_qty=consumed_val,
+        consumed_unit=consumed_unit,
     )
     db.add(update)
     db.flush()
@@ -392,6 +451,13 @@ async def update_job_progress(
         update.photo_path = f"/api/orders/updates/{update.id}/photo"
     db.commit()
     photo_path = update.photo_path
+
+    if consumed_val is not None:
+        await ws_manager.broadcast_event(
+            "INVENTORY_UPDATED",
+            {"material_id": consumed_material_id, "remaining_stock": remaining_stock, "is_low_stock": is_low_stock},
+            target_roles=["ADMIN", "EMPLOYEE"],
+        )
 
     record_audit_and_notification(
         db=db,
@@ -401,7 +467,13 @@ async def update_job_progress(
         action="PRODUCTION_PROGRESS_UPDATED",
         entity_type="PRODUCTION_JOB",
         entity_id=str(job.id),
-        details={"job_code": job.job_code, "stage": stage, "progress_percent": job.progress_percent},
+        details={
+            "job_code": job.job_code,
+            "stage": stage,
+            "progress_percent": job.progress_percent,
+            "consumed_material": consumed_name,
+            "consumed_qty": consumed_val,
+        },
         notify_role="CUSTOMER",
         notify_user_id=job.order.customer_id if job.order else None,
         notify_title=f"Order {job.order.order_number if job.order else ''} -> {stage}",
@@ -439,6 +511,11 @@ async def update_job_progress(
         "progress_percent": job.progress_percent,
         "status": job.status,
         "photo_path": photo_path,
+        "consumed_material_name": consumed_name,
+        "consumed_qty": consumed_val,
+        "consumed_unit": consumed_unit,
+        "remaining_stock": remaining_stock,
+        "is_low_stock": is_low_stock,
     }
 
 
@@ -532,11 +609,15 @@ async def create_delivery(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
+    challan_no = (payload.challan_number or "").strip() or f"DC-KPC-{100 + db.query(Delivery).count() + 1}"
     delivery = Delivery(
         order_id=order.id,
+        challan_number=challan_no,
         transporter_name=payload.transporter_name,
         lr_number=payload.lr_number,
         vehicle_number=payload.vehicle_number,
+        driver_phone=payload.driver_phone,
+        dispatch_notes=payload.dispatch_notes,
         dispatch_date=payload.dispatch_date or datetime.now(timezone.utc).strftime("%Y-%m-%d"),
         receiver_name=payload.receiver_name,
         status="IN_TRANSIT",
@@ -552,7 +633,7 @@ async def create_delivery(
                 updated_by_id=current_user.id,
                 stage="SHIPPED_IN_TRANSIT",
                 progress_percent=job.progress_percent,
-                remarks=f"Dispatched via {payload.transporter_name} (LR: {payload.lr_number or 'N/A'}).",
+                remarks=f"Challan {challan_no} dispatched via {payload.transporter_name} (LR: {payload.lr_number or 'N/A'}, Vehicle: {payload.vehicle_number or 'Tempo'}).",
             )
         )
     db.add(delivery)
@@ -574,7 +655,15 @@ async def create_delivery(
             transporter=payload.transporter_name,
             lr_number=payload.lr_number,
         )
-    return {"id": delivery.id, "status": delivery.status}
+    return {
+        "id": delivery.id,
+        "challan_number": delivery.challan_number,
+        "transporter_name": delivery.transporter_name,
+        "lr_number": delivery.lr_number,
+        "vehicle_number": delivery.vehicle_number,
+        "driver_phone": delivery.driver_phone,
+        "status": delivery.status,
+    }
 
 
 PRE_MACHINING_STAGES = {"ORDER_CREATED", "ORDER_CONFIRMED", "CAD_CAM_LAYOUT"}

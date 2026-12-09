@@ -652,6 +652,32 @@ code {
   transform: scale(1.04);
 }
 
+/* Mobile Responsive Overflow & Compactness Guard (<= 768px) */
+html,
+body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+@media (max-width: 767.98px) {
+  .kpc-portal-main {
+    padding: 0.9rem 0.75rem 2.25rem;
+  }
+
+  .kpc-nav-dropdown-wide {
+    width: min(310px, calc(100vw - 1.5rem));
+  }
+
+  .stage-tracker-grid {
+    grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+    gap: 6px;
+  }
+
+  .kpc-card .btn-group {
+    flex-wrap: wrap;
+  }
+}
+
 /* Clean A4 Invoice-Only Print Media Query */
 @media print {
   @page {

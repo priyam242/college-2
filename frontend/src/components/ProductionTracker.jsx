@@ -65,6 +65,11 @@ export default function ProductionTracker({ job }) {
                     {STAGE_LABEL_MAP[u.stage] || u.stage}
                   </span>
                   <span>{u.remarks}</span>
+                  {u.consumed_material_name && u.consumed_qty > 0 && (
+                    <span className="ms-2 badge bg-warning text-dark font-mono">
+                      Material: -{u.consumed_qty} {u.consumed_unit || ''} {u.consumed_material_name}
+                    </span>
+                  )}
                   {u.photo_path && (
                     <a
                       href={u.photo_path}
