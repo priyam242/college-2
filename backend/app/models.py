@@ -619,6 +619,22 @@ class SystemSetting(Base):
     description = Column(String(255), nullable=True)
 
 
+class SiteMediaAsset(Base):
+    __tablename__ = "site_media_assets"
+
+    id = Column(Integer, primary_key=True, index=True)
+    section_key = Column(String(50), nullable=False, index=True)
+    title = Column(String(150), nullable=False)
+    subtitle_or_spec = Column(Text, nullable=True)
+    category_tag = Column(String(100), nullable=True)
+    display_order = Column(Integer, default=1, nullable=False)
+    image_data = Column(LargeBinary, nullable=True)
+    mime_type = Column(String(100), nullable=True)
+    image_url = Column(String(255), nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class BackupLog(Base):
     __tablename__ = "backup_logs"
 

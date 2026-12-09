@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { apiFetch, setTabAuth } from '../services/api';
 import { KPC_BRAND } from '../constants';
+import PasswordInput from './PasswordInput';
 
 export default function AuthModal({ show, onClose, onLoginSuccess }) {
   const [mode, setMode] = useState('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [regData, setRegData] = useState({
     full_name: '',
     email: '',
@@ -42,6 +44,10 @@ export default function AuthModal({ show, onClose, onLoginSuccess }) {
   const handleRegister = async (e) => {
     e.preventDefault();
     setError('');
+    if (regData.password !== confirmPassword) {
+      setError('Password and Confirm Password do not match.');
+      return;
+    }
     setLoading(true);
     try {
       const data = await apiFetch('/api/auth/register', {
@@ -128,12 +134,11 @@ export default function AuthModal({ show, onClose, onLoginSuccess }) {
                   </div>
                   <div className="mb-3">
                     <label className="form-label small fw-semibold">Password</label>
-                    <input
-                      type="password"
-                      className="form-control"
+                    <PasswordInput
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Enter password"
+                      autoComplete="current-password"
                       required
                     />
                   </div>
@@ -196,16 +201,27 @@ export default function AuthModal({ show, onClose, onLoginSuccess }) {
                   </div>
                   <div className="col-md-6">
                     <label className="form-label small fw-semibold">Password (min 6 chars)</label>
-                    <input
-                      type="password"
-                      className="form-control"
+                    <PasswordInput
                       value={regData.password}
                       onChange={(e) => setRegData({ ...regData, password: e.target.value })}
+                      placeholder="Create password"
+                      autoComplete="new-password"
                       required
                       minLength={6}
                     />
                   </div>
-                  <div className="col-12">
+                  <div className="col-md-6">
+                    <label className="form-label small fw-semibold">Confirm Password</label>
+                    <PasswordInput
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Confirm password"
+                      autoComplete="new-password"
+                      required
+                      minLength={6}
+                    />
+                  </div>
+                  <div className="col-md-6">
                     <label className="form-label small fw-semibold">Billing Address</label>
                     <input
                       type="text"

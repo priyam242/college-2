@@ -60,22 +60,27 @@ export default function App() {
 
     loadCompanyInfo();
 
+    let toastTimer = null;
     const unsubStatus = realtimeBus.subscribeStatus(setWsConnected);
     const unsubEvents = realtimeBus.subscribe((msg) => {
       setRefreshTrigger((prev) => prev + 1);
       loadNotifications();
       loadCompanyInfo();
-      if (msg && msg.event) {
+      const evt = msg?.event || '';
+      const ignoredEvents = new Set(['USER_LOGIN', 'PASSWORD_CHANGED', 'USER_PASSWORD_RESET', 'SERVER_SYNC', 'PONG']);
+      if (evt && !ignoredEvents.has(evt)) {
         setLiveToast({
-          event: msg.event,
+          event: evt,
           source: msg.source || 'realtime',
           time: new Date().toLocaleTimeString(),
         });
-        setTimeout(() => setLiveToast(null), 4500);
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => setLiveToast(null), 3500);
       }
     });
 
     return () => {
+      if (toastTimer) clearTimeout(toastTimer);
       unsubStatus();
       unsubEvents();
     };
@@ -137,12 +142,21 @@ export default function App() {
 
       {liveToast && (
         <div
-          className="position-fixed bottom-0 end-0 m-3 p-3 rounded shadow-lg text-white bg-kpc-slate border border-2 no-print"
-          style={{ zIndex: 1080, borderColor: '#0284C7', minWidth: '290px' }}
+          className="position-fixed end-0 me-3 p-3 rounded shadow-lg text-white bg-kpc-slate border border-2 no-print"
+          style={{ top: '78px', zIndex: 1045, borderColor: '#0284C7', minWidth: '285px', maxWidth: '360px' }}
+          role="status"
         >
-          <div className="d-flex justify-content-between align-items-center">
+          <div className="d-flex justify-content-between align-items-center gap-2">
             <span className="badge bg-kpc-cobalt font-mono">PORTAL UPDATE</span>
-            <small className="text-white-50 font-mono">{liveToast.time}</small>
+            <div className="d-flex align-items-center gap-2">
+              <small className="text-white-50 font-mono">{liveToast.time}</small>
+              <button
+                type="button"
+                className="btn-close btn-close-white btn-sm"
+                aria-label="Close alert"
+                onClick={() => setLiveToast(null)}
+              ></button>
+            </div>
           </div>
           <div className="small fw-semibold mt-1">Status updated: {liveToast.event.replace(/_/g, ' ')}</div>
         </div>

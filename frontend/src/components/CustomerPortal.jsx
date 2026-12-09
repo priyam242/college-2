@@ -4,8 +4,8 @@ import { apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import ProductionTracker from './ProductionTracker';
 import InvoiceModal from './InvoiceModal';
-import AIChatWidget from './AIChatWidget';
 import CADPreviewModal from './CADPreviewModal';
+import ChangePasswordCard from './ChangePasswordCard';
 
 export default function CustomerPortal({ user, refreshTrigger, prefilledProduct, onClearPrefill }) {
   const [tab, setTab] = useState(prefilledProduct ? 'rfq' : 'orders');
@@ -219,8 +219,8 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
   };
 
   return (
-    <div className="container-fluid px-3 px-lg-4 py-4">
-      <div className="kpc-card p-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div className="kpc-portal-shell container-fluid px-3 px-lg-4">
+      <div className="kpc-card p-3 mb-3 d-flex flex-column flex-xl-row justify-content-between align-items-xl-center gap-3">
         <div>
           <span className="badge bg-kpc-cobalt font-mono">CUSTOMER B2B PORTAL</span>
           <h3 className="fw-bold text-kpc-slate mb-0 mt-1">
@@ -231,15 +231,14 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
           </h3>
         </div>
         <div className="d-flex flex-wrap align-items-center gap-2">
-          <ul className="nav nav-pills kpc-nav-pills flex-wrap gap-1">
+          <ul className="nav nav-pills kpc-nav-pills kpc-tabs-bar">
             {[
               ['orders', `Live Orders (${orders.length})`],
               ['rfq', `Engineering RFQ (${rfqs.length})`],
               ['quotes', `Quotations (${quotes.length})`],
               ['invoices', `GST Invoices (${invoices.length})`],
-              ['profile', 'Business Profile'],
+              ['profile', 'Profile & Password'],
               ['support', 'Support & Reviews'],
-              ['ai', 'AI Assistant'],
             ].map(([key, label]) => (
               <li key={key} className="nav-item">
                 <button className={`nav-link ${tab === key ? 'active' : ''}`} onClick={() => setTab(key)}>
@@ -732,71 +731,78 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
         </div>
       )}
 
-      {/* Business Profile */}
+      {/* Business Profile & Password */}
       {tab === 'profile' && (
-        <form onSubmit={handleSaveProfile} className="kpc-card p-4" style={{ maxWidth: '720px' }}>
-          <h5 className="fw-bold text-kpc-slate mb-3">Company &amp; GSTIN Billing Profile</h5>
-          <div className="row g-2">
-            <div className="col-md-6">
-              <label className="form-label small fw-semibold">Company Name</label>
-              <input
-                type="text"
-                className="form-control form-control-sm"
-                value={profileForm.company_name}
-                onChange={(e) => setProfileForm({ ...profileForm, company_name: e.target.value })}
-                required
-              />
-            </div>
-            <div className="col-md-6">
-              <label className="form-label small fw-semibold">GSTIN</label>
-              <input
-                type="text"
-                className="form-control form-control-sm font-mono"
-                value={profileForm.gstin}
-                onChange={(e) => setProfileForm({ ...profileForm, gstin: e.target.value })}
-              />
-            </div>
-            <div className="col-md-6">
-              <label className="form-label small fw-semibold">Industry Type</label>
-              <input
-                type="text"
-                className="form-control form-control-sm"
-                value={profileForm.industry_type}
-                onChange={(e) => setProfileForm({ ...profileForm, industry_type: e.target.value })}
-              />
-            </div>
-            <div className="col-md-6">
-              <label className="form-label small fw-semibold">Contact Person</label>
-              <input
-                type="text"
-                className="form-control form-control-sm"
-                value={profileForm.contact_person}
-                onChange={(e) => setProfileForm({ ...profileForm, contact_person: e.target.value })}
-              />
-            </div>
-            <div className="col-12">
-              <label className="form-label small fw-semibold">Billing Address</label>
-              <input
-                type="text"
-                className="form-control form-control-sm"
-                value={profileForm.billing_address}
-                onChange={(e) => setProfileForm({ ...profileForm, billing_address: e.target.value })}
-              />
-            </div>
-            <div className="col-12">
-              <label className="form-label small fw-semibold">Shipping / Foundry Gate Address</label>
-              <input
-                type="text"
-                className="form-control form-control-sm"
-                value={profileForm.shipping_address}
-                onChange={(e) => setProfileForm({ ...profileForm, shipping_address: e.target.value })}
-              />
-            </div>
+        <div className="row g-4">
+          <div className="col-lg-7">
+            <form onSubmit={handleSaveProfile} className="kpc-card p-4 h-100">
+              <h5 className="fw-bold text-kpc-slate mb-3">Company &amp; GSTIN Billing Profile</h5>
+              <div className="row g-2">
+                <div className="col-md-6">
+                  <label className="form-label small fw-semibold">Company Name</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={profileForm.company_name}
+                    onChange={(e) => setProfileForm({ ...profileForm, company_name: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="col-md-6">
+                  <label className="form-label small fw-semibold">GSTIN</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm font-mono"
+                    value={profileForm.gstin}
+                    onChange={(e) => setProfileForm({ ...profileForm, gstin: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-6">
+                  <label className="form-label small fw-semibold">Industry Type</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={profileForm.industry_type}
+                    onChange={(e) => setProfileForm({ ...profileForm, industry_type: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-6">
+                  <label className="form-label small fw-semibold">Contact Person</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={profileForm.contact_person}
+                    onChange={(e) => setProfileForm({ ...profileForm, contact_person: e.target.value })}
+                  />
+                </div>
+                <div className="col-12">
+                  <label className="form-label small fw-semibold">Billing Address</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={profileForm.billing_address}
+                    onChange={(e) => setProfileForm({ ...profileForm, billing_address: e.target.value })}
+                  />
+                </div>
+                <div className="col-12">
+                  <label className="form-label small fw-semibold">Shipping / Foundry Gate Address</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    value={profileForm.shipping_address}
+                    onChange={(e) => setProfileForm({ ...profileForm, shipping_address: e.target.value })}
+                  />
+                </div>
+              </div>
+              <button type="submit" className="btn btn-sm btn-kpc-slate mt-3">
+                Save Business Profile
+              </button>
+            </form>
           </div>
-          <button type="submit" className="btn btn-sm btn-kpc-slate mt-3">
-            Save Business Profile
-          </button>
-        </form>
+          <div className="col-lg-5">
+            <ChangePasswordCard compact />
+          </div>
+        </div>
       )}
 
       {/* Support & Reviews */}
@@ -919,8 +925,6 @@ export default function CustomerPortal({ user, refreshTrigger, prefilledProduct,
           </div>
         </div>
       )}
-
-      {tab === 'ai' && <AIChatWidget />}
 
       <InvoiceModal
         invoice={selectedInvoice}

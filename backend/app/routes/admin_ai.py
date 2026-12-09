@@ -24,7 +24,13 @@ from app.models import (
     SystemSetting,
     User,
 )
-from app.schemas import AIChatRequest, EmployeeCreate, UserStatusUpdate
+from app.schemas import (
+    AIChatRequest,
+    AdminResetPasswordRequest,
+    EmployeeCreate,
+    SystemSettingUpdate,
+    UserStatusUpdate,
+)
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/admin", tags=["Admin Analytics, AI Chat & Logs"])
@@ -210,6 +216,36 @@ async def update_user_status(
     return {"id": user.id, "email": user.email, "status": user.status, "role_name": user.role.name if user.role else "CUSTOMER"}
 
 
+@router.patch("/users/{user_id}/password")
+async def reset_user_password(
+    user_id: int,
+    payload: AdminResetPasswordRequest,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    user = db.query(User).options(joinedload(User.role)).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.password_hash = get_password_hash(payload.new_password)
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="USER_PASSWORD_RESET",
+        entity_type="USER",
+        entity_id=str(user.id),
+        details={"email": user.email},
+    )
+    db.commit()
+    return {
+        "id": user.id,
+        "email": user.email,
+        "role_name": user.role.name if user.role else "CUSTOMER",
+        "message": f"Password updated for {user.email}",
+    }
+
+
 @router.get("/audit-logs")
 def list_audit_logs(
     current_user: User = Depends(require_roles("ADMIN")),
@@ -253,6 +289,40 @@ def get_system_settings(
             for b in backups
         ],
     }
+
+
+@router.put("/settings/{setting_key}")
+async def upsert_system_setting(
+    setting_key: str,
+    payload: SystemSettingUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    row = db.query(SystemSetting).filter(SystemSetting.key == setting_key).first()
+    if row:
+        row.value = payload.value
+        if payload.description is not None:
+            row.description = payload.description
+    else:
+        row = SystemSetting(
+            key=setting_key,
+            value=payload.value,
+            description=payload.description or "",
+        )
+        db.add(row)
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="SYSTEM_SETTING_UPDATED",
+        entity_type="SYSTEM_SETTING",
+        entity_id=setting_key,
+        details={"key": setting_key, "value": payload.value},
+    )
+    db.commit()
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"setting_key": setting_key, "value": payload.value})
+    return {"key": row.key, "value": row.value, "description": row.description}
 
 
 @router.post("/backup")

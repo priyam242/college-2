@@ -9,9 +9,10 @@ from app.auth import (
     verify_password,
 )
 from app.database import get_db_session
-from app.models import BusinessProfile, Company, Role, User
+from app.models import BusinessProfile, Company, Role, SystemSetting, User
 from app.schemas import (
     BusinessProfileBase,
+    ChangePasswordRequest,
     TokenResponse,
     UserLoginRequest,
     UserOut,
@@ -44,6 +45,7 @@ def get_company_info(db: Session = Depends(get_db_session)):
     company = db.query(Company).first()
     if not company:
         raise HTTPException(status_code=404, detail="Company profile not initialized")
+    price_mode_row = db.query(SystemSetting).filter(SystemSetting.key == "catalogue_price_mode").first()
     return {
         "id": company.id,
         "name": company.name,
@@ -58,6 +60,7 @@ def get_company_info(db: Session = Depends(get_db_session)):
         "bank_name": company.bank_name,
         "account_number": company.account_number,
         "ifsc_code": company.ifsc_code,
+        "catalogue_price_mode": price_mode_row.value if price_mode_row else "CUSTOM_QUOTE",
         "logo_url": f"/api/auth/company/media/logo?v={len(company.logo_data)}" if company.logo_data else None,
         "banner_url": f"/api/auth/company/media/banner?v={len(company.banner_data)}" if company.banner_data else None,
     }
@@ -263,3 +266,33 @@ def update_business_profile(
         details={"gstin": profile.gstin, "company": profile.company_name},
     )
     return BusinessProfileBase.model_validate(profile)
+
+
+@router.post("/change-password")
+def change_own_password(
+    payload: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        )
+    if payload.current_password == payload.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from current password",
+        )
+    current_user.password_hash = get_password_hash(payload.new_password)
+    db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role=current_user.role.name if current_user.role else "CUSTOMER",
+        action="PASSWORD_CHANGED",
+        entity_type="USER",
+        entity_id=str(current_user.id),
+    )
+    return {"message": "Password updated successfully"}

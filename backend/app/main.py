@@ -25,11 +25,12 @@ from app.routes import (
     billing,
     catalogue,
     inventory_procurement,
+    media,
     orders_production,
     quotations,
     rfq,
 )
-from app.seed import seed_database
+from app.seed import ensure_site_media_seeded, seed_database
 from app.ws_manager import ws_manager
 
 _db_initialized = False
@@ -43,6 +44,7 @@ def ensure_database_initialized() -> None:
     db = SessionLocal()
     try:
         seed_database(db)
+        ensure_site_media_seeded(db)
         _db_initialized = True
     finally:
         db.close()
@@ -57,7 +59,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.APP_NAME,
     version="2.0.0",
-    description="Khodel Pattern Craft — AI-Enabled B2B E-Commerce & Manufacturing ERP Platform",
+    description="Khodel Pattern Craft — B2B E-Commerce & Manufacturing Operations ERP Platform",
     lifespan=lifespan,
 )
 
@@ -114,6 +116,7 @@ app.include_router(orders_production.router)
 app.include_router(inventory_procurement.router)
 app.include_router(billing.router)
 app.include_router(admin_ai.router)
+app.include_router(media.router)
 
 
 @app.get("/api/health")
@@ -137,7 +140,12 @@ def get_sync_version(db: Session = Depends(get_db_session)):
     max_order = db.query(func.coalesce(func.max(CustomerOrder.id), 0)).scalar() or 0
     stock_sum = db.query(func.coalesce(func.sum(InventoryStock.quantity_on_hand), 0.0)).scalar() or 0.0
 
-    latest_audit = db.query(AuditLog).order_by(AuditLog.id.desc()).first()
+    latest_audit = (
+        db.query(AuditLog)
+        .filter(AuditLog.action.notin_(["USER_LOGIN", "PASSWORD_CHANGED"]))
+        .order_by(AuditLog.id.desc())
+        .first()
+    )
     version = int(max_audit + max_notif + max_prog + max_rfq + max_quote + max_order + round(float(stock_sum)))
     return {
         "version": version,

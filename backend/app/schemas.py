@@ -269,3 +269,32 @@ class EmployeeCreate(BaseModel):
 
 class UserStatusUpdate(BaseModel):
     status: str = Field(..., pattern="^(ACTIVE|INACTIVE)$")
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=6, max_length=128)
+
+
+class AdminResetPasswordRequest(BaseModel):
+    new_password: str = Field(..., min_length=6, max_length=128)
+
+
+class SystemSettingUpdate(BaseModel):
+    value: str = Field(..., min_length=1, max_length=255)
+    description: Optional[str] = Field(None, max_length=255)
+
+
+class SiteMediaAssetOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    section_key: str
+    title: str
+    subtitle_or_spec: Optional[str] = None
+    category_tag: Optional[str] = None
+    display_order: int
+    mime_type: Optional[str] = None
+    image_url: Optional[str] = None
+    is_active: bool
+    created_at: datetime

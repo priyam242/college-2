@@ -472,3 +472,153 @@ def test_foundry_rfq_cad_preview_quote_revision_and_auto_po(client: TestClient):
     r_autopo = client.post(f"/api/inventory/materials/{mat['id']}/auto-po", headers=admin_hdr)
     assert r_autopo.status_code == 201, r_autopo.text
     assert r_autopo.json()["po_number"].startswith("PO-KPC-")
+
+
+def test_central_media_hub_and_product_images(client: TestClient):
+    admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+
+    # 1. Seeded SiteMediaAsset sections present & serving binary bytes
+    r_all = client.get("/api/media")
+    assert r_all.status_code == 200, r_all.text
+    seeded = r_all.json()
+    sections_present = {m["section_key"] for m in seeded}
+    assert {"HERO_BANNER", "INFRASTRUCTURE", "PORTFOLIO_GALLERY"}.issubset(sections_present)
+    for item in seeded[:3]:
+        r_bin = client.get(item["image_url"])
+        assert r_bin.status_code == 200
+        assert len(r_bin.content) > 25000
+
+    # 2. CRUD across HERO_BANNER, INFRASTRUCTURE, PORTFOLIO_GALLERY
+    sample_svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#0284C7"/></svg>'
+    replaced_svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="140" height="90"><rect width="140" height="90" fill="#D97706"/></svg>'
+
+    for sec, tag in [
+        ("HERO_BANNER", "Banner"),
+        ("INFRASTRUCTURE", "Machinery"),
+        ("PORTFOLIO_GALLERY", "Core Boxes"),
+    ]:
+        r_create = client.post(
+            "/api/media",
+            headers=admin_hdr,
+            data={
+                "section_key": sec,
+                "title": f"Test {sec} Asset",
+                "subtitle_or_spec": "Spec +/-0.05 mm",
+                "category_tag": tag,
+                "display_order": "99",
+                "is_active": "true",
+            },
+            files=[("file", (f"{sec.lower()}.svg", io.BytesIO(sample_svg), "image/svg+xml"))],
+        )
+        assert r_create.status_code == 201, r_create.text
+        created = r_create.json()
+        asset_id = created["id"]
+
+        r_img = client.get(f"/api/media/{asset_id}/image")
+        assert r_img.status_code == 200
+        assert b"#0284C7" in r_img.content
+
+        # JSON update
+        r_upd_json = client.put(
+            f"/api/media/{asset_id}",
+            headers=admin_hdr,
+            json={"title": f"Updated {sec} Asset", "display_order": 50},
+        )
+        assert r_upd_json.status_code == 200, r_upd_json.text
+        assert r_upd_json.json()["title"] == f"Updated {sec} Asset"
+
+        # Multipart image replacement update
+        r_upd_file = client.put(
+            f"/api/media/{asset_id}",
+            headers=admin_hdr,
+            data={"subtitle_or_spec": "Updated Spec CMM Verified"},
+            files=[("file", (f"{sec.lower()}_new.svg", io.BytesIO(replaced_svg), "image/svg+xml"))],
+        )
+        assert r_upd_file.status_code == 200, r_upd_file.text
+        r_img_after = client.get(f"/api/media/{asset_id}/image")
+        assert r_img_after.status_code == 200
+        assert b"#D97706" in r_img_after.content
+
+        # Delete
+        r_del = client.delete(f"/api/media/{asset_id}", headers=admin_hdr)
+        assert r_del.status_code == 200, r_del.text
+        assert client.get(f"/api/media/{asset_id}/image").status_code == 404
+
+    # 3. ProductImage upload, set primary, and delete via catalogue endpoints
+    prod = client.get("/api/catalogue/products").json()[0]
+    r_pimg = client.post(
+        f"/api/catalogue/products/{prod['id']}/images",
+        headers=admin_hdr,
+        data={"make_primary": "false"},
+        files=[("files", ("extra_view.svg", io.BytesIO(sample_svg), "image/svg+xml"))],
+    )
+    assert r_pimg.status_code == 201, r_pimg.text
+    imgs = r_pimg.json()["images"]
+    new_img = [i for i in imgs if "extra_view.svg" in (i.get("alt_text") or "")][0]
+
+    r_prim = client.patch(
+        f"/api/catalogue/products/{prod['id']}/images/{new_img['id']}/primary",
+        headers=admin_hdr,
+    )
+    assert r_prim.status_code == 200, r_prim.text
+    assert r_prim.json()["image_url"] == new_img["image_url"]
+
+    r_del_pimg = client.delete(
+        f"/api/catalogue/products/{prod['id']}/images/{new_img['id']}",
+        headers=admin_hdr,
+    )
+    assert r_del_pimg.status_code == 200, r_del_pimg.text
+
+    # 4. Toggle catalogue pricing display mode
+    r_mode = client.put(
+        "/api/admin/settings/catalogue_price_mode",
+        headers=admin_hdr,
+        json={"value": "INDICATIVE_REF"},
+    )
+    assert r_mode.status_code == 200
+    assert client.get("/api/auth/company").json()["catalogue_price_mode"] == "INDICATIVE_REF"
+    client.put(
+        "/api/admin/settings/catalogue_price_mode",
+        headers=admin_hdr,
+        json={"value": "CUSTOM_QUOTE"},
+    )
+
+
+def test_password_change_and_admin_reset(client: TestClient):
+    admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+
+    # Find or create an employee to test password flows
+    users = client.get("/api/admin/users", headers=admin_hdr).json()
+    emp = next((u for u in users if u["role_name"] == "EMPLOYEE"), None)
+    assert emp is not None
+
+    # Admin resets employee password
+    r_reset = client.patch(
+        f"/api/admin/users/{emp['id']}/password",
+        headers=admin_hdr,
+        json={"new_password": "ResetEmp@2026"},
+    )
+    assert r_reset.status_code == 200, r_reset.text
+
+    emp_token = _login(client, emp["email"], "ResetEmp@2026")
+    emp_hdr = {"Authorization": f"Bearer {emp_token}"}
+
+    # Wrong current password rejected
+    r_bad = client.post(
+        "/api/auth/change-password",
+        headers=emp_hdr,
+        json={"current_password": "WrongPass", "new_password": "NewEmpPass@99"},
+    )
+    assert r_bad.status_code == 400
+
+    # Valid self change-password succeeds
+    r_ok = client.post(
+        "/api/auth/change-password",
+        headers=emp_hdr,
+        json={"current_password": "ResetEmp@2026", "new_password": "NewEmpPass@99"},
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    _login(client, emp["email"], "NewEmpPass@99")
+

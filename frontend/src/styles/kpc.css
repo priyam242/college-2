@@ -14,11 +14,50 @@
   --kpc-muted: #475569;
 }
 
+html {
+  scroll-padding-top: 84px;
+}
+
 body {
   background-color: var(--kpc-blueprint);
   color: var(--kpc-text);
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+.kpc-portal-shell {
+  padding-top: 1.5rem;
+  padding-bottom: 2.5rem;
+  scroll-margin-top: 84px;
+}
+
+.kpc-section-anchor {
+  scroll-margin-top: 84px;
+}
+
+.kpc-tabs-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  gap: 0.35rem;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: #CBD5E1 transparent;
+}
+
+.kpc-tabs-bar .nav-link {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.kpc-tabs-bar::-webkit-scrollbar {
+  height: 5px;
+}
+
+.kpc-tabs-bar::-webkit-scrollbar-thumb {
+  background-color: #CBD5E1;
+  border-radius: 999px;
 }
 
 h1, h2, h3, h4, h5, h6,

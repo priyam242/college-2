@@ -3,8 +3,8 @@ import { PRODUCTION_STAGES } from '../constants';
 import { apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import ProductionTracker from './ProductionTracker';
-import AIChatWidget from './AIChatWidget';
 import CADPreviewModal from './CADPreviewModal';
+import ChangePasswordCard from './ChangePasswordCard';
 
 export default function EmployeePortal({ user, refreshTrigger }) {
   const [tab, setTab] = useState('jobs');
@@ -134,15 +134,15 @@ export default function EmployeePortal({ user, refreshTrigger }) {
   };
 
   return (
-    <div className="container py-4">
-      <div className="kpc-card p-3 mb-4 d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div className="kpc-portal-shell container">
+      <div className="kpc-card p-3 mb-4 d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3">
         <div>
           <span className="badge bg-kpc-cobalt font-mono">EMPLOYEE SHOP-FLOOR PORTAL</span>
           <h4 className="fw-bold text-kpc-slate mb-0 mt-1">
             {user.full_name} — <span className="text-muted fs-6">{user.department || 'CNC & Pattern Fabrication'}</span>
           </h4>
         </div>
-        <ul className="nav nav-pills kpc-nav-pills">
+        <ul className="nav nav-pills kpc-nav-pills kpc-tabs-bar">
           <li className="nav-item">
             <button className={`nav-link ${tab === 'jobs' ? 'active' : ''}`} onClick={() => setTab('jobs')}>
               Assigned Jobs ({jobs.length})
@@ -154,8 +154,8 @@ export default function EmployeePortal({ user, refreshTrigger }) {
             </button>
           </li>
           <li className="nav-item">
-            <button className={`nav-link ${tab === 'ai' ? 'active' : ''}`} onClick={() => setTab('ai')}>
-              Engineering AI Help
+            <button className={`nav-link ${tab === 'profile' ? 'active' : ''}`} onClick={() => setTab('profile')}>
+              Profile &amp; Password
             </button>
           </li>
         </ul>
@@ -433,7 +433,25 @@ export default function EmployeePortal({ user, refreshTrigger }) {
         </div>
       )}
 
-      {tab === 'ai' && <AIChatWidget />}
+      {tab === 'profile' && (
+        <div className="row g-4">
+          <div className="col-md-5">
+            <div className="kpc-card p-4 h-100">
+              <span className="badge bg-kpc-slate font-mono mb-2">WORKSHOP ENGINEER PROFILE</span>
+              <h5 className="fw-bold text-kpc-slate mb-3">{user.full_name}</h5>
+              <div className="small d-grid gap-2">
+                <div><strong>Email:</strong> <span className="font-mono">{user.email}</span></div>
+                <div><strong>Department / Bay:</strong> {user.department || 'CNC & Pattern Fabrication'}</div>
+                <div><strong>Role:</strong> <span className="badge bg-kpc-cobalt font-mono">{user.role_name}</span></div>
+                <div><strong>Unit Location:</strong> L/564, G.I.D.C. Estate, Odhav, Ahmedabad</div>
+              </div>
+            </div>
+          </div>
+          <div className="col-md-7">
+            <ChangePasswordCard />
+          </div>
+        </div>
+      )}
 
       {previewDoc && (
         <CADPreviewModal

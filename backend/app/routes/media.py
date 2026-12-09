@@ -1,0 +1,298 @@
+from pathlib import Path
+from typing import Optional
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from starlette.datastructures import UploadFile as StarletteUploadFile
+from sqlalchemy.orm import Session
+
+from app.auth import require_roles
+from app.database import get_db_session
+from app.models import Company, SiteMediaAsset, User
+from app.ws_manager import record_audit_and_notification, ws_manager
+
+router = APIRouter(prefix="/api/media", tags=["Centralized Media Hub"])
+
+VALID_SECTIONS = {"LOGO", "HERO_BANNER", "INFRASTRUCTURE", "PORTFOLIO_GALLERY"}
+ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".svg"}
+MIME_BY_EXT = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
+
+
+def _serialize_media(asset: SiteMediaAsset) -> dict:
+    has_blob = asset.image_data is not None and len(asset.image_data) > 0
+    resolved_url = (
+        f"/api/media/{asset.id}/image?v={len(asset.image_data)}"
+        if has_blob
+        else (asset.image_url or f"/api/media/{asset.id}/image")
+    )
+    return {
+        "id": asset.id,
+        "section_key": asset.section_key,
+        "title": asset.title,
+        "subtitle_or_spec": asset.subtitle_or_spec,
+        "category_tag": asset.category_tag,
+        "display_order": asset.display_order,
+        "mime_type": asset.mime_type,
+        "image_url": resolved_url,
+        "is_active": asset.is_active,
+        "has_binary": has_blob,
+        "size_bytes": len(asset.image_data) if has_blob else 0,
+        "created_at": asset.created_at.isoformat() if asset.created_at else None,
+    }
+
+
+async def _validate_upload(upload: UploadFile) -> tuple[bytes, str]:
+    filename = upload.filename or ""
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_IMAGE_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported image format '{ext}'. Allowed: .jpg, .jpeg, .png, .webp, .svg",
+        )
+    content = await upload.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty")
+    mime = "image/svg+xml" if ext == ".svg" else (upload.content_type or MIME_BY_EXT.get(ext, "image/jpeg"))
+    return content, mime
+
+
+def _sync_company_branding_if_needed(db: Session, section_key: str, content: bytes, mime: str, is_active: bool) -> None:
+    if not is_active or section_key not in {"LOGO", "HERO_BANNER"}:
+        return
+    company = db.query(Company).first()
+    if not company:
+        return
+    if section_key == "LOGO":
+        company.logo_data = content
+        company.logo_mime = mime
+    elif section_key == "HERO_BANNER":
+        company.banner_data = content
+        company.banner_mime = mime
+
+
+@router.get("")
+def list_media_assets(
+    section_key: Optional[str] = Query(None),
+    category_tag: Optional[str] = Query(None),
+    include_inactive: bool = Query(False),
+    db: Session = Depends(get_db_session),
+):
+    query = db.query(SiteMediaAsset)
+    if section_key:
+        sec = section_key.strip().upper()
+        if sec not in VALID_SECTIONS:
+            raise HTTPException(status_code=400, detail=f"Invalid section_key '{section_key}'")
+        query = query.filter(SiteMediaAsset.section_key == sec)
+    if category_tag:
+        query = query.filter(SiteMediaAsset.category_tag == category_tag)
+    if not include_inactive:
+        query = query.filter(SiteMediaAsset.is_active.is_(True))
+    assets = query.order_by(SiteMediaAsset.display_order.asc(), SiteMediaAsset.id.asc()).all()
+    return [_serialize_media(a) for a in assets]
+
+
+@router.get("/{asset_id}/image")
+def get_media_asset_image(asset_id: int, db: Session = Depends(get_db_session)):
+    asset = db.query(SiteMediaAsset).filter(SiteMediaAsset.id == asset_id).first()
+    if not asset or not asset.image_data:
+        raise HTTPException(status_code=404, detail="Media asset image not found")
+    return Response(content=asset.image_data, media_type=asset.mime_type or "image/jpeg")
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_media_asset(
+    section_key: str = Form(...),
+    title: str = Form(...),
+    subtitle_or_spec: Optional[str] = Form(None),
+    category_tag: Optional[str] = Form(None),
+    display_order: int = Form(1),
+    is_active: bool = Form(True),
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    sec = section_key.strip().upper()
+    if sec not in VALID_SECTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid section_key '{section_key}'. Allowed: {sorted(VALID_SECTIONS)}",
+        )
+    clean_title = title.strip()
+    if len(clean_title) < 2:
+        raise HTTPException(status_code=400, detail="Title must be at least 2 characters")
+
+    content, mime = await _validate_upload(file)
+    asset = SiteMediaAsset(
+        section_key=sec,
+        title=clean_title,
+        subtitle_or_spec=subtitle_or_spec.strip() if subtitle_or_spec else None,
+        category_tag=category_tag.strip() if category_tag else None,
+        display_order=display_order,
+        image_data=content,
+        mime_type=mime,
+        image_url="db://pending",
+        is_active=is_active,
+    )
+    db.add(asset)
+    db.flush()
+    asset.image_url = f"/api/media/{asset.id}/image?v={len(content)}"
+
+    _sync_company_branding_if_needed(db, sec, content, mime, is_active)
+
+    db.commit()
+    db.refresh(asset)
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="MEDIA_ASSET_CREATED",
+        entity_type="SITE_MEDIA",
+        entity_id=str(asset.id),
+        details={"section_key": sec, "title": asset.title},
+    )
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"media_id": asset.id, "section_key": sec})
+    return _serialize_media(asset)
+
+
+@router.put("/{asset_id}")
+async def update_media_asset(
+    asset_id: int,
+    request: Request,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    asset = db.query(SiteMediaAsset).filter(SiteMediaAsset.id == asset_id).first()
+    if not asset:
+        raise HTTPException(status_code=404, detail="Media asset not found")
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        if "section_key" in form and form["section_key"]:
+            sec = str(form["section_key"]).strip().upper()
+            if sec not in VALID_SECTIONS:
+                raise HTTPException(status_code=400, detail=f"Invalid section_key '{sec}'")
+            asset.section_key = sec
+        if "title" in form and form["title"] is not None:
+            t = str(form["title"]).strip()
+            if len(t) < 2:
+                raise HTTPException(status_code=400, detail="Title must be at least 2 characters")
+            asset.title = t
+        if "subtitle_or_spec" in form:
+            val = form["subtitle_or_spec"]
+            asset.subtitle_or_spec = str(val).strip() if val is not None else None
+        if "category_tag" in form:
+            val = form["category_tag"]
+            asset.category_tag = str(val).strip() if val else None
+        if "display_order" in form and form["display_order"] not in (None, ""):
+            try:
+                asset.display_order = int(str(form["display_order"]))
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="display_order must be an integer") from exc
+        if "is_active" in form and form["is_active"] not in (None, ""):
+            asset.is_active = str(form["is_active"]).lower() in {"true", "1", "yes", "on"}
+        maybe_file = form.get("file")
+        if isinstance(maybe_file, StarletteUploadFile) and maybe_file.filename:
+            content, mime = await _validate_upload(maybe_file)
+            asset.image_data = content
+            asset.mime_type = mime
+            asset.image_url = f"/api/media/{asset.id}/image?v={len(content)}"
+            _sync_company_branding_if_needed(db, asset.section_key, content, mime, asset.is_active)
+    else:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid request body") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object")
+        if "section_key" in body and body["section_key"]:
+            sec = str(body["section_key"]).strip().upper()
+            if sec not in VALID_SECTIONS:
+                raise HTTPException(status_code=400, detail=f"Invalid section_key '{sec}'")
+            asset.section_key = sec
+        if "title" in body and body["title"] is not None:
+            t = str(body["title"]).strip()
+            if len(t) < 2:
+                raise HTTPException(status_code=400, detail="Title must be at least 2 characters")
+            asset.title = t
+        if "subtitle_or_spec" in body:
+            asset.subtitle_or_spec = body["subtitle_or_spec"]
+        if "category_tag" in body:
+            asset.category_tag = body["category_tag"]
+        if "display_order" in body and body["display_order"] is not None:
+            asset.display_order = int(body["display_order"])
+        if "is_active" in body and body["is_active"] is not None:
+            asset.is_active = bool(body["is_active"])
+
+    if asset.image_data and asset.is_active and asset.section_key in {"LOGO", "HERO_BANNER"}:
+        _sync_company_branding_if_needed(
+            db, asset.section_key, asset.image_data, asset.mime_type or "image/jpeg", asset.is_active
+        )
+
+    db.commit()
+    db.refresh(asset)
+
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="MEDIA_ASSET_UPDATED",
+        entity_type="SITE_MEDIA",
+        entity_id=str(asset.id),
+        details={"section_key": asset.section_key, "title": asset.title, "is_active": asset.is_active},
+    )
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"media_id": asset.id, "section_key": asset.section_key})
+    return _serialize_media(asset)
+
+
+@router.delete("/{asset_id}")
+async def delete_media_asset(
+    asset_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    asset = db.query(SiteMediaAsset).filter(SiteMediaAsset.id == asset_id).first()
+    if not asset:
+        raise HTTPException(status_code=404, detail="Media asset not found")
+
+    sec = asset.section_key
+    title = asset.title
+    db.delete(asset)
+    db.flush()
+
+    if sec in {"LOGO", "HERO_BANNER"}:
+        company = db.query(Company).first()
+        if company:
+            fallback = (
+                db.query(SiteMediaAsset)
+                .filter(SiteMediaAsset.section_key == sec, SiteMediaAsset.is_active.is_(True))
+                .order_by(SiteMediaAsset.display_order.asc(), SiteMediaAsset.id.asc())
+                .first()
+            )
+            if sec == "LOGO":
+                company.logo_data = fallback.image_data if fallback else None
+                company.logo_mime = fallback.mime_type if fallback else None
+            else:
+                company.banner_data = fallback.image_data if fallback else None
+                company.banner_mime = fallback.mime_type if fallback else None
+
+    db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="MEDIA_ASSET_DELETED",
+        entity_type="SITE_MEDIA",
+        entity_id=str(asset_id),
+        details={"section_key": sec, "title": title},
+    )
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"deleted_media_id": asset_id, "section_key": sec})
+    return {"message": f"Media asset '{title}' deleted", "id": asset_id}

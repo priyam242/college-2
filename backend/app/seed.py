@@ -11,6 +11,7 @@ from app.models import (
     ProductImage,
     RawMaterial,
     Role,
+    SiteMediaAsset,
     SubCategory,
     Supplier,
     SystemSetting,
@@ -257,7 +258,7 @@ def seed_database(db: Session) -> None:
     # 7. Essential System Configuration & Initial Boot Log
     db.add_all([
         SystemSetting(key="gst_rate_percent", value="18", description="Default IGST/CGST+SGST rate for HSN 8480 Foundry Patterns"),
-        SystemSetting(key="ai_model_version", value="KPC-Sklearn-GBR-v2.4", description="Active Scikit-Learn pricing & lead-time estimator"),
+        SystemSetting(key="catalogue_price_mode", value="CUSTOM_QUOTE", description="Public catalogue mode: CUSTOM_QUOTE or INDICATIVE_REF"),
         SystemSetting(key="odhav_shift_hours", value="08:30 - 19:30 IST", description="Odhav GIDC Workshop Operating Hours"),
     ])
 
@@ -272,4 +273,137 @@ def seed_database(db: Session) -> None:
             details_json={"company": "Khodel Pattern Craft", "gstin": "24AAEFK7650C1ZM"},
         )
     )
+    db.commit()
+    ensure_site_media_seeded(db)
+
+
+def ensure_site_media_seeded(db: Session) -> None:
+    """Ensure centralized SiteMediaAsset showcase entries and pricing mode setting exist without touching transactional data."""
+    if not db.query(SystemSetting).filter(SystemSetting.key == "catalogue_price_mode").first():
+        db.add(
+            SystemSetting(
+                key="catalogue_price_mode",
+                value="CUSTOM_QUOTE",
+                description="Public catalogue mode: CUSTOM_QUOTE or INDICATIVE_REF",
+            )
+        )
+        db.commit()
+
+    if db.query(SiteMediaAsset).count() > 0:
+        return
+
+    seed_specs = [
+        {
+            "section_key": "HERO_BANNER",
+            "title": "Odhav GIDC 5-Axis CNC & Pattern Plant",
+            "subtitle_or_spec": "ISO 2768-f Precision Foundry Tooling | 5-Axis VMC, Burma Teak & Cold-Box Core Boxes",
+            "category_tag": "Plant Banner",
+            "display_order": 1,
+            "file": "workshop-hero.jpg",
+            "fallback": "workshop-hero.jpg",
+        },
+        {
+            "section_key": "INFRASTRUCTURE",
+            "title": "5-Axis CNC / VMC Machining Bay",
+            "subtitle_or_spec": "Max Bed: 1400 x 800 x 700 mm | Accuracy: ±0.02 mm | Direct CAM from .STEP / .IGES",
+            "category_tag": "Machinery",
+            "display_order": 1,
+            "file": "infra-vmc-bay.jpg",
+            "fallback": "workshop-hero.jpg",
+        },
+        {
+            "section_key": "INFRASTRUCTURE",
+            "title": "Seasoned Burma Teak & Pine Pattern Shop",
+            "subtitle_or_spec": "Heavy Split-Flange Joinery, Brass Dowel Alignment & Moisture-Controlled Timber",
+            "category_tag": "Woodworking",
+            "display_order": 2,
+            "file": "wooden-pattern.jpg",
+            "fallback": "wooden-pattern.jpg",
+        },
+        {
+            "section_key": "INFRASTRUCTURE",
+            "title": "CMM Metrology & Surface Coating Bay",
+            "subtitle_or_spec": "Granite Table CMM Inspection, Shrinkage Audit & Multi-Coat Foundry Release Finish",
+            "category_tag": "Quality Lab",
+            "display_order": 3,
+            "file": "infra-cmm-bay.jpg",
+            "fallback": "metallic-cnc-pattern.jpg",
+        },
+        {
+            "section_key": "PORTFOLIO_GALLERY",
+            "title": "Split Burma Teak Valve Body Master Pattern",
+            "subtitle_or_spec": "Mat: Burma Teak | Shrinkage: 1.0% CI | Brass Dowels & Foundry Lacquer Coat",
+            "category_tag": "Wooden Tooling",
+            "display_order": 1,
+            "file": "wooden-pattern.jpg",
+            "fallback": "wooden-pattern.jpg",
+        },
+        {
+            "section_key": "PORTFOLIO_GALLERY",
+            "title": "CNC Aluminium 6061 Crankcase Match Plate",
+            "subtitle_or_spec": "Mat: AL 6061-T6 | Tol: ±0.05 mm CMM | Steel Bolster & Hardened Guide Pins",
+            "category_tag": "Metallic CNC",
+            "display_order": 2,
+            "file": "metallic-cnc-pattern.jpg",
+            "fallback": "metallic-cnc-pattern.jpg",
+        },
+        {
+            "section_key": "PORTFOLIO_GALLERY",
+            "title": "Split Cold-Box Water Jacket Core Box",
+            "subtitle_or_spec": "Mat: Steel / AL Cavity | Precision Ejector Pins & Machined Brass Vent Plugs",
+            "category_tag": "Core Boxes",
+            "display_order": 3,
+            "file": "corebox-pattern.jpg",
+            "fallback": "corebox-pattern.jpg",
+        },
+        {
+            "section_key": "PORTFOLIO_GALLERY",
+            "title": "CMM First-Article Inspected Pattern Plate",
+            "subtitle_or_spec": "Granite Surface Plate CMM Probe Verification | Full Dimensional Audit Log",
+            "category_tag": "Quality Inspection",
+            "display_order": 4,
+            "file": "infra-cmm-bay.jpg",
+            "fallback": "metallic-cnc-pattern.jpg",
+        },
+        {
+            "section_key": "PORTFOLIO_GALLERY",
+            "title": "Multi-Vane Industrial Pump Impeller Pattern",
+            "subtitle_or_spec": "Mat: Burma Teak & Epoxy | Dynamic Vane Profiles & Split Core Print Set",
+            "category_tag": "Wooden Tooling",
+            "display_order": 5,
+            "file": "portfolio-pump-impeller.jpg",
+            "fallback": "wooden-pattern.jpg",
+        },
+        {
+            "section_key": "PORTFOLIO_GALLERY",
+            "title": "Heavy Gearbox Housing Match Plate Assembly",
+            "subtitle_or_spec": "Mat: Cast Aluminium | Precision Parting Lines & Balanced Gating Runners",
+            "category_tag": "Metallic CNC",
+            "display_order": 6,
+            "file": "portfolio-gearbox-matchplate.jpg",
+            "fallback": "infra-vmc-bay.jpg",
+        },
+    ]
+
+    for spec in seed_specs:
+        img_bytes, img_mime = _load_static_image_bytes(spec["file"])
+        if not img_bytes and spec["fallback"] != spec["file"]:
+            img_bytes, img_mime = _load_static_image_bytes(spec["fallback"])
+        asset = SiteMediaAsset(
+            section_key=spec["section_key"],
+            title=spec["title"],
+            subtitle_or_spec=spec["subtitle_or_spec"],
+            category_tag=spec["category_tag"],
+            display_order=spec["display_order"],
+            image_data=img_bytes,
+            mime_type=img_mime if img_bytes else "image/jpeg",
+            image_url="db://pending",
+            is_active=True,
+        )
+        db.add(asset)
+        db.flush()
+        if img_bytes:
+            asset.image_url = f"/api/media/{asset.id}/image?v={len(img_bytes)}"
+        else:
+            asset.image_url = f"/images/{spec['fallback']}"
     db.commit()

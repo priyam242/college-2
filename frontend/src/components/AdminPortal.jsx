@@ -4,8 +4,10 @@ import { apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import ProductionTracker from './ProductionTracker';
 import InvoiceModal from './InvoiceModal';
-import AIChatWidget from './AIChatWidget';
 import CADPreviewModal from './CADPreviewModal';
+import PasswordInput from './PasswordInput';
+import ChangePasswordCard from './ChangePasswordCard';
+import AdminMediaHub from './AdminMediaHub';
 
 export default function AdminPortal({ user, refreshTrigger }) {
   const [tab, setTab] = useState('dashboard');
@@ -26,7 +28,10 @@ export default function AdminPortal({ user, refreshTrigger }) {
   const [auditLogs, setAuditLogs] = useState([]);
   const [sysInfo, setSysInfo] = useState({ settings: [], backups: [], database_backend: '' });
   const [companyInfo, setCompanyInfo] = useState(null);
+  const [mediaAssets, setMediaAssets] = useState([]);
   const [usersList, setUsersList] = useState([]);
+  const [resetPwdModalUser, setResetPwdModalUser] = useState(null);
+  const [resetPwdValue, setResetPwdValue] = useState('');
   const [connError, setConnError] = useState(false);
 
   const [newEmployee, setNewEmployee] = useState({
@@ -108,6 +113,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
         audD,
         setD,
         compInfo,
+        mediaD,
       ] = await Promise.all([
         apiFetch('/api/admin/kpis'),
         apiFetch('/api/rfqs'),
@@ -127,6 +133,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
         apiFetch('/api/admin/audit-logs'),
         apiFetch('/api/admin/settings'),
         apiFetch('/api/auth/company'),
+        apiFetch('/api/media?include_inactive=true'),
       ]);
       setKpis(kpiD);
       setRfqs(rfqD);
@@ -146,6 +153,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
       setAuditLogs(audD);
       setSysInfo(setD);
       setCompanyInfo(compInfo);
+      setMediaAssets(Array.isArray(mediaD) ? mediaD : []);
 
       if (empD.length > 0 && !assignForm.assigned_employee_id) {
         setAssignForm((a) => ({ ...a, assigned_employee_id: empD[0].id }));
@@ -171,33 +179,17 @@ export default function AdminPortal({ user, refreshTrigger }) {
     loadAll();
   }, [refreshTrigger]);
 
-  const handleRunAiEstimator = async (rfqId) => {
-    setFeedback('');
-    try {
-      const est = await apiFetch(`/api/rfqs/${rfqId}/ai-estimate`, { method: 'POST' });
-      realtimeBus.publishLocal('RFQ_AI_ESTIMATED', est);
-      setFeedback(
-        `AI Estimator (${est.model_version}): Predicted ${formatINR(est.estimated_price_inr)} | Lead Time: ${est.estimated_lead_days} days | Confidence: ${Math.round(est.confidence_score * 100)}%`
-      );
-      await loadAll();
-    } catch (err) {
-      setFeedback(`AI Error: ${err.message}`);
-    }
-  };
-
   const openQuoteModal = (rfq) => {
-    const estPrice = rfq.ai_estimate ? rfq.ai_estimate.estimated_price_inr : 45000;
-    const estDays = rfq.ai_estimate ? rfq.ai_estimate.estimated_lead_days : 14;
     setReviseQuote(null);
     setQuoteModalRfq(rfq);
-    setQuoteLeadDays(estDays);
+    setQuoteLeadDays(14);
     setQuoteItems([
       {
         description: `${rfq.title} (${rfq.material_preference}, ${rfq.pattern_type})`,
         hsn_code: '8480',
         quantity: rfq.quantity || 1,
         unit: 'Set',
-        unit_price_inr: Math.round(estPrice / (rfq.quantity || 1)),
+        unit_price_inr: 45000,
       },
     ]);
   };
@@ -629,28 +621,49 @@ export default function AdminPortal({ user, refreshTrigger }) {
     }
   };
 
+  const handleResetUserPassword = async (e) => {
+    e.preventDefault();
+    if (!resetPwdModalUser) return;
+    try {
+      const res = await apiFetch(`/api/admin/users/${resetPwdModalUser.id}/password`, {
+        method: 'PATCH',
+        body: JSON.stringify({ new_password: resetPwdValue }),
+      });
+      setResetPwdModalUser(null);
+      setResetPwdValue('');
+      setFeedback(res.message || 'User password updated.');
+    } catch (err) {
+      setFeedback(`Password Reset Error: ${err.message}`);
+    }
+  };
+
   const activePhotoProd = photoModalProdId ? products.find((p) => p.id === photoModalProdId) : null;
 
   return (
-    <div className="container-fluid px-3 px-lg-4 py-4">
-      <div className="kpc-card p-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <div>
-          <span className="badge bg-kpc-cobalt font-mono">ADMIN ERP &amp; AI COMMAND CENTER</span>
-          <h3 className="fw-bold text-kpc-slate mb-0 mt-1">
-            Khodel Pattern Craft Operations <small className="text-muted fs-6">({user.full_name})</small>
-          </h3>
+    <div className="kpc-portal-shell container-fluid px-3 px-lg-4">
+      <div className="kpc-card p-3 mb-3 d-flex flex-column gap-3">
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <span className="badge bg-kpc-cobalt font-mono">ADMINISTRATION &amp; OPERATIONS PORTAL</span>
+            <h3 className="fw-bold text-kpc-slate mb-0 mt-1">
+              Khodel Pattern Craft Operations <small className="text-muted fs-6">({user.full_name})</small>
+            </h3>
+          </div>
+          <span className="badge bg-light text-kpc-slate border font-mono px-3 py-2">
+            GIDC Unit Status: Operational
+          </span>
         </div>
-        <ul className="nav nav-pills kpc-nav-pills flex-wrap gap-1">
+        <ul className="nav nav-pills kpc-nav-pills kpc-tabs-bar border-top pt-2">
           {[
             ['dashboard', 'KPIs & Alerts'],
-            ['rfqs', `RFQs & AI Estimator (${rfqs.length})`],
+            ['rfqs', `Customer RFQs & Quotations (${rfqs.length})`],
             ['production', `Orders & Jobs (${orders.length})`],
-            ['catalogue', `Catalogue & Photos (${products.length})`],
+            ['catalogue', `Catalogue (${products.length})`],
+            ['media', 'Media & Image Hub'],
             ['users', `Team & Users (${usersList.length})`],
             ['inventory', `Inventory & POs (${materials.length})`],
             ['billing', `Invoices & Support (${invoices.length})`],
-            ['audit', 'Audit & Backup'],
-            ['ai', 'AI Assistant'],
+            ['audit', 'Audit & Security'],
           ].map(([key, label]) => (
             <li key={key} className="nav-item">
               <button className={`nav-link ${tab === key ? 'active' : ''}`} onClick={() => setTab(key)}>
@@ -690,7 +703,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
             </div>
             <div className="col-md-3">
               <div className="kpc-card kpc-kpi-card p-3">
-                <div className="small text-muted">Pending RFQs (AI Ready)</div>
+                <div className="small text-muted">Pending RFQ Inquiries</div>
                 <div className="fs-4 fw-bold text-kpc-cobalt font-mono">{kpis.pending_rfqs}</div>
                 <div className="small text-muted font-mono">Total RFQs: {kpis.total_rfqs} | Quotes: {kpis.total_quotes}</div>
               </div>
@@ -706,7 +719,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
               <div className="kpc-card kpc-kpi-card accent-amber p-3">
                 <div className="small text-muted">Low-Stock Material Alerts</div>
                 <div className="fs-4 fw-bold text-kpc-amber font-mono">{kpis.low_stock_count}</div>
-                <div className="small text-muted font-mono">DB Engine: {kpis.database_backend.toUpperCase()}</div>
+                <div className="small text-muted font-mono">Active Raw Materials: {materials.length} | Unit: Operational</div>
               </div>
             </div>
           </div>
@@ -746,7 +759,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
         </div>
       )}
 
-      {/* 2. RFQs + AI Price Estimator & Revisions */}
+      {/* 2. Customer RFQs & Itemised Engineering Quotations */}
       {tab === 'rfqs' && (
         <div className="d-grid gap-3">
           {rfqs.length === 0 && (
@@ -756,7 +769,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
           )}
           {rfqs.map((r) => (
             <div key={r.id} className="kpc-card p-3">
-              <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 border-bottom pb-2 mb-2">
+              <div className="d-flex flex-wrap justify-content-between align-items-start gap-2">
                 <div>
                   <span className="badge bg-kpc-slate me-2 font-mono">{r.rfq_number}</span>
                   <strong className="text-kpc-slate">{r.title}</strong>
@@ -792,37 +805,13 @@ export default function AdminPortal({ user, refreshTrigger }) {
                     </div>
                   ))}
                   <button
-                    className="btn btn-sm btn-kpc-slate"
-                    onClick={() => handleRunAiEstimator(r.id)}
-                  >
-                    <i className="bi bi-cpu me-1"></i>Run AI Price &amp; Lead-Time Estimator
-                  </button>
-                  <button
                     className="btn btn-sm btn-kpc-amber"
                     onClick={() => openQuoteModal(r)}
                   >
-                    <i className="bi bi-file-earmark-text me-1"></i>Generate &amp; Send Quotation
+                    <i className="bi bi-file-earmark-text me-1"></i>Enter Costing &amp; Send Quotation
                   </button>
                 </div>
               </div>
-
-              {r.ai_estimate && (
-                <div className="p-2 rounded bg-light border d-flex flex-wrap justify-content-between align-items-center gap-2 small">
-                  <div>
-                    <span className="badge bg-success me-2 font-mono">AI Estimate ({r.ai_estimate.model_version})</span>
-                    <strong>Estimated Cost:</strong>{' '}
-                    <span className="text-kpc-slate fw-bold font-mono fs-6">{formatINR(r.ai_estimate.estimated_price_inr)}</span>{' '}
-                    <span className="text-muted font-mono">
-                      (Range: {formatINR(r.ai_estimate.min_price_inr)} – {formatINR(r.ai_estimate.max_price_inr)})
-                    </span>
-                  </div>
-                  <div className="font-mono">
-                    <strong>Lead Time:</strong> {r.ai_estimate.estimated_lead_days} days |{' '}
-                    <strong>Confidence:</strong>{' '}
-                    <span className="badge bg-kpc-cobalt">{Math.round(r.ai_estimate.confidence_score * 100)}%</span>
-                  </div>
-                </div>
-              )}
             </div>
           ))}
 
@@ -945,57 +934,21 @@ export default function AdminPortal({ user, refreshTrigger }) {
         </div>
       )}
 
-      {/* 4. Full Catalogue CRUD + Multi-Image Photo Upload/Delete + Company Branding Media */}
+      {/* 4. Full Catalogue CRUD (Media Hub handles Logo, Banner, Photos & Gallery) */}
       {tab === 'catalogue' && (
         <div className="d-grid gap-4">
-          {/* Company Workshop Banner & Logo Media Settings */}
-          <div className="kpc-card p-3">
-            <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
-              <div>
-                <h6 className="fw-bold text-kpc-slate mb-1">
-                  <i className="bi bi-image-alt text-kpc-cobalt me-2"></i>Company Logo &amp; Workshop Banner Media
-                </h6>
-                <small className="text-muted">
-                  Stored securely in database for local &amp; Vercel deployment. Updates Public &amp; Navbar instantly.
-                </small>
-              </div>
-              <div className="d-flex flex-wrap gap-3 align-items-center">
-                <div className="d-flex align-items-center gap-2 border rounded p-2 bg-light">
-                  <span className="small fw-semibold">Custom Logo:</span>
-                  <label className="btn btn-sm btn-outline-kpc-cobalt mb-0">
-                    Upload Logo
-                    <input
-                      type="file"
-                      accept=".jpg,.jpeg,.png,.webp,.svg"
-                      hidden
-                      onChange={(e) => handleUploadCompanyMedia('logo', e.target.files[0])}
-                    />
-                  </label>
-                  {companyInfo?.logo_url && (
-                    <button className="btn btn-sm btn-outline-danger" onClick={() => handleDeleteCompanyMedia('logo')}>
-                      Remove
-                    </button>
-                  )}
-                </div>
-                <div className="d-flex align-items-center gap-2 border rounded p-2 bg-light">
-                  <span className="small fw-semibold">Workshop Banner:</span>
-                  <label className="btn btn-sm btn-outline-kpc-cobalt mb-0">
-                    Upload Banner
-                    <input
-                      type="file"
-                      accept=".jpg,.jpeg,.png,.webp,.svg"
-                      hidden
-                      onChange={(e) => handleUploadCompanyMedia('banner', e.target.files[0])}
-                    />
-                  </label>
-                  {companyInfo?.banner_url && (
-                    <button className="btn btn-sm btn-outline-danger" onClick={() => handleDeleteCompanyMedia('banner')}>
-                      Remove
-                    </button>
-                  )}
-                </div>
-              </div>
+          <div className="kpc-card p-3 d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light">
+            <div>
+              <h6 className="fw-bold text-kpc-slate mb-0">
+                <i className="bi bi-images text-kpc-cobalt me-2"></i>Centralized Media &amp; Image Hub
+              </h6>
+              <small className="text-muted">
+                Manage Company Logo, Hero Banner, Product Photos, Infrastructure Bays &amp; Portfolio Gallery in one place.
+              </small>
             </div>
+            <button type="button" className="btn btn-sm btn-kpc-cobalt" onClick={() => setTab('media')}>
+              <i className="bi bi-collection me-1"></i>Open Media &amp; Image Hub
+            </button>
           </div>
 
           <div className="row g-4">
@@ -1483,10 +1436,10 @@ export default function AdminPortal({ user, refreshTrigger }) {
         </div>
       )}
 
-      {/* 7. Audit Logs & Backup */}
+      {/* 7. Audit Logs, Backup & Account Security */}
       {tab === 'audit' && (
         <div className="row g-4">
-          <div className="col-lg-8">
+          <div className="col-lg-7">
             <div className="kpc-card p-3">
               <h6 className="fw-bold text-kpc-slate">System Audit Logs (Immutable Trail)</h6>
               <div style={{ maxHeight: '420px', overflowY: 'auto' }}>
@@ -1513,22 +1466,25 @@ export default function AdminPortal({ user, refreshTrigger }) {
               </div>
             </div>
           </div>
-          <div className="col-lg-4">
+          <div className="col-lg-5 d-grid gap-3 align-content-start">
+            <ChangePasswordCard compact />
             <div className="kpc-card p-3">
               <div className="d-flex justify-content-between align-items-center mb-2">
-                <h6 className="fw-bold text-kpc-slate mb-0">Settings &amp; Backups</h6>
+                <h6 className="fw-bold text-kpc-slate mb-0">Plant Configuration &amp; Backups</h6>
                 <button className="btn btn-sm btn-kpc-amber" onClick={handleTriggerBackup}>
                   Create Backup
                 </button>
               </div>
               <div className="small mb-3">
-                Active Database: <span className="badge bg-success font-mono">{sysInfo.database_backend}</span>
+                Odhav G.I.D.C. Unit Status: <span className="badge bg-success font-mono">OPERATIONAL</span>
               </div>
-              {sysInfo.settings.map((s) => (
-                <div key={s.key} className="small border-bottom py-1">
-                  <strong>{s.key}:</strong> <span className="font-mono">{s.value}</span>
-                </div>
-              ))}
+              {sysInfo.settings
+                .filter((s) => !s.key.toLowerCase().includes('ai'))
+                .map((s) => (
+                  <div key={s.key} className="small border-bottom py-1">
+                    <strong>{s.key}:</strong> <span className="font-mono">{s.value}</span>
+                  </div>
+                ))}
               <h6 className="fw-bold text-kpc-slate mt-3 small">Recent Snapshots</h6>
               {sysInfo.backups.map((b) => (
                 <div key={b.id} className="small text-muted border-bottom py-1 font-mono">
@@ -1540,12 +1496,27 @@ export default function AdminPortal({ user, refreshTrigger }) {
         </div>
       )}
 
-      {tab === 'ai' && <AIChatWidget />}
+      {/* Centralized Media & Image Hub */}
+      {tab === 'media' && (
+        <AdminMediaHub
+          mediaAssets={mediaAssets}
+          products={products}
+          companyInfo={companyInfo}
+          onRefresh={loadAll}
+          onFeedback={setFeedback}
+          onUploadCompanyMedia={handleUploadCompanyMedia}
+          onDeleteCompanyMedia={handleDeleteCompanyMedia}
+          onUploadProductPhotos={handleUploadProductPhotos}
+          onSetPrimaryPhoto={handleSetPrimaryPhoto}
+          onDeleteProductPhoto={handleDeleteProductPhoto}
+          onOpenProductPhotoModal={(prodId) => setPhotoModalProdId(prodId)}
+        />
+      )}
 
       {/* 8. Team & User Provisioning */}
       {tab === 'users' && (
         <div className="row g-4">
-          <div className="col-lg-4">
+          <div className="col-lg-4 d-grid gap-3 align-content-start">
             <div className="kpc-card p-3">
               <h6 className="fw-bold text-kpc-slate mb-3">
                 <i className="bi bi-person-plus-fill text-kpc-cobalt me-2"></i>Create Workshop Employee
@@ -1598,11 +1569,12 @@ export default function AdminPortal({ user, refreshTrigger }) {
                 </div>
                 <div>
                   <label className="form-label small fw-semibold mb-1">Temporary Password (min 6 chars)</label>
-                  <input
-                    type="password"
+                  <PasswordInput
                     className="form-control form-control-sm"
                     value={newEmployee.password}
                     onChange={(e) => setNewEmployee({ ...newEmployee, password: e.target.value })}
+                    placeholder="Min 6 chars"
+                    autoComplete="new-password"
                     minLength={6}
                     required
                   />
@@ -1612,6 +1584,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
                 </button>
               </form>
             </div>
+            <ChangePasswordCard compact />
           </div>
           <div className="col-lg-8">
             <div className="kpc-card p-3">
@@ -1654,16 +1627,28 @@ export default function AdminPortal({ user, refreshTrigger }) {
                           </span>
                         </td>
                         <td className="text-end">
-                          {u.id !== user.id ? (
+                          <div className="d-inline-flex gap-1">
                             <button
-                              className={`btn btn-sm py-0 ${u.status === 'ACTIVE' ? 'btn-outline-danger' : 'btn-outline-success'}`}
-                              onClick={() => handleToggleUserStatus(u)}
+                              type="button"
+                              className="btn btn-sm py-0 btn-outline-kpc-cobalt"
+                              onClick={() => {
+                                setResetPwdModalUser(u);
+                                setResetPwdValue('');
+                              }}
                             >
-                              {u.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                              Reset Password
                             </button>
-                          ) : (
-                            <span className="text-muted font-mono">Active Owner</span>
-                          )}
+                            {u.id !== user.id ? (
+                              <button
+                                className={`btn btn-sm py-0 ${u.status === 'ACTIVE' ? 'btn-outline-danger' : 'btn-outline-success'}`}
+                                onClick={() => handleToggleUserStatus(u)}
+                              >
+                                {u.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                              </button>
+                            ) : (
+                              <span className="badge bg-light text-muted border font-mono align-self-center">Owner</span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1671,6 +1656,42 @@ export default function AdminPortal({ user, refreshTrigger }) {
                 </table>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Reset User Password Modal */}
+      {resetPwdModalUser && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
+          <div className="modal-dialog modal-dialog-centered">
+            <form onSubmit={handleResetUserPassword} className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h5 className="modal-title fw-bold">
+                  <i className="bi bi-key me-2"></i>Reset Password — {resetPwdModalUser.full_name}
+                </h5>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setResetPwdModalUser(null)}></button>
+              </div>
+              <div className="modal-body">
+                <div className="small text-muted mb-2 font-mono">{resetPwdModalUser.email}</div>
+                <label className="form-label small fw-semibold">New Password (min 6 chars)</label>
+                <PasswordInput
+                  value={resetPwdValue}
+                  onChange={(e) => setResetPwdValue(e.target.value)}
+                  placeholder="Enter new password"
+                  minLength={6}
+                  autoComplete="new-password"
+                  required
+                />
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setResetPwdModalUser(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt">
+                  Save New Password
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -1825,7 +1846,7 @@ export default function AdminPortal({ user, refreshTrigger }) {
                   <i className="bi bi-cloud-arrow-up display-6 text-kpc-cobalt"></i>
                   <div className="fw-semibold mt-2">Drag &amp; Drop Real Product Photos Here</div>
                   <div className="small text-muted mb-2 font-mono">
-                    Supported: .jpg, .jpeg, .png, .webp, .svg (Saved directly in PostgreSQL / SQLite DB)
+                    Supported: .jpg, .jpeg, .png, .webp, .svg (Stored securely in Central Media Database)
                   </div>
                   <label className="btn btn-sm btn-kpc-cobalt mb-0">
                     {photoUploading ? 'Uploading...' : 'Select Photos from Computer'}
