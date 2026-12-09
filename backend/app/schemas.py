@@ -137,6 +137,7 @@ class ProductCreate(BaseModel):
     hsn_code: str = "8480"
     description: str
     image_url: Optional[str] = None
+    skip_placeholder: bool = False
 
 
 class ProductUpdate(BaseModel):

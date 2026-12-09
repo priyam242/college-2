@@ -368,18 +368,19 @@ async def create_product(
 ):
     if db.query(Product).filter(Product.sku == payload.sku).first():
         raise HTTPException(status_code=400, detail="SKU already exists")
-    data = payload.model_dump(exclude={"image_url"})
+    data = payload.model_dump(exclude={"image_url", "skip_placeholder"})
     prod = Product(**data)
     db.add(prod)
     db.flush()
-    db.add(
-        ProductImage(
-            product_id=prod.id,
-            image_url=payload.image_url or "/api/catalogue/images/crankcase.svg",
-            alt_text=prod.name,
-            is_primary=True,
+    if payload.image_url or not payload.skip_placeholder:
+        db.add(
+            ProductImage(
+                product_id=prod.id,
+                image_url=payload.image_url or "/api/catalogue/images/crankcase.svg",
+                alt_text=prod.name,
+                is_primary=True,
+            )
         )
-    )
     db.commit()
 
     record_audit_and_notification(
@@ -391,6 +392,185 @@ async def create_product(
         entity_type="PRODUCT",
         entity_id=str(prod.id),
         details={"sku": prod.sku, "name": prod.name},
+    )
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"product_id": prod.id})
+    return get_product(prod.id, db)
+
+
+def _is_svg_placeholder(img: ProductImage) -> bool:
+    url = (img.image_url or "").lower()
+    return (
+        (img.mime_type == "image/svg+xml")
+        or (url.startswith("/api/catalogue/images/") and url.endswith(".svg"))
+        or (url.startswith("/images/") and url.endswith(".svg"))
+    )
+
+
+async def _store_product_image_uploads(
+    db: Session,
+    prod: Product,
+    files: List[UploadFile],
+    make_primary: bool = False,
+    primary_index: Optional[int] = None,
+) -> list[int]:
+    valid_uploads = [u for u in (files or []) if getattr(u, "filename", None)]
+    if not valid_uploads:
+        raise HTTPException(status_code=400, detail="At least one image file is required")
+
+    parsed_files = []
+    has_real_upload = False
+    for upload in valid_uploads:
+        ext = Path(upload.filename).suffix.lower()
+        if ext not in ALLOWED_IMAGE_EXTS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported image format '{ext}'. Allowed: .jpg, .jpeg, .png, .webp, .svg",
+            )
+        content = await upload.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="Uploaded image file is empty")
+        if len(content) > 2 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Image '{upload.filename}' exceeds 2 MB limit. Please compress or pick an image under 2 MB.",
+            )
+        if ext != ".svg":
+            has_real_upload = True
+        parsed_files.append((upload, ext, content))
+
+    existing_imgs = db.query(ProductImage).filter(ProductImage.product_id == prod.id).all()
+    if has_real_upload:
+        for old_img in list(existing_imgs):
+            if _is_svg_placeholder(old_img):
+                db.delete(old_img)
+                existing_imgs.remove(old_img)
+        db.flush()
+
+    has_existing = len(existing_imgs) > 0
+    has_real_existing = any(not _is_svg_placeholder(img) for img in existing_imgs)
+    target_primary_idx = (
+        primary_index
+        if primary_index is not None and 0 <= primary_index < len(parsed_files)
+        else 0
+    )
+
+    uploaded_ids = []
+    for idx, (upload, ext, content) in enumerate(parsed_files):
+        is_real = ext != ".svg"
+        should_auto_primary = is_real and not has_real_existing and idx == target_primary_idx
+        explicit_primary = (make_primary or primary_index is not None) and idx == target_primary_idx
+        set_primary = explicit_primary or should_auto_primary or (not has_existing and idx == target_primary_idx)
+        if set_primary:
+            db.query(ProductImage).filter(ProductImage.product_id == prod.id).update(
+                {"is_primary": False}
+            )
+            if is_real:
+                has_real_existing = True
+
+        mime = upload.content_type or MIME_BY_EXT.get(ext, "image/png")
+        if ext == ".svg":
+            mime = "image/svg+xml"
+
+        external_url = await upload_asset_to_supabase(
+            f"products/{prod.id}", upload.filename, content, mime
+        )
+
+        img = ProductImage(
+            product_id=prod.id,
+            image_url=external_url or "db://pending",
+            alt_text=f"{prod.name} - {Path(upload.filename).name}",
+            is_primary=set_primary,
+            image_data=None if external_url else content,
+            mime_type=mime,
+            external_url=external_url,
+        )
+        db.add(img)
+        db.flush()
+        if not external_url:
+            img.image_url = f"/api/catalogue/images/db/{img.id}?v={len(content)}"
+        uploaded_ids.append(img.id)
+
+    return uploaded_ids
+
+
+@router.post("/products/with-photos", status_code=status.HTTP_201_CREATED)
+async def create_product_with_photos(
+    category_id: int = Form(...),
+    sku: str = Form(...),
+    name: str = Form(...),
+    pattern_type: str = Form(...),
+    material: str = Form(...),
+    supported_materials: Optional[str] = Form(None),
+    dimensions_mm: str = Form(...),
+    tolerance_grade: str = Form(...),
+    surface_finish: str = Form("Foundry Protective Coat"),
+    application: str = Form("Industrial Casting"),
+    base_price_inr: float = Form(...),
+    lead_time_days: int = Form(...),
+    description: str = Form(...),
+    sub_category_id: Optional[int] = Form(None),
+    hsn_code: str = Form("8480"),
+    primary_index: int = Form(0),
+    files: List[UploadFile] = File(default=[]),
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    sku_clean = sku.strip()
+    if len(sku_clean) < 2:
+        raise HTTPException(status_code=400, detail="SKU must be at least 2 characters")
+    if base_price_inr <= 0:
+        raise HTTPException(status_code=400, detail="Indicative price must be greater than 0")
+    if lead_time_days < 1:
+        raise HTTPException(status_code=400, detail="Lead time must be at least 1 day")
+    if db.query(Product).filter(Product.sku == sku_clean).first():
+        raise HTTPException(status_code=400, detail="SKU already exists")
+
+    prod = Product(
+        category_id=category_id,
+        sub_category_id=sub_category_id,
+        sku=sku_clean,
+        name=name.strip(),
+        pattern_type=pattern_type.strip(),
+        material=material.strip(),
+        supported_materials=(supported_materials or material).strip(),
+        dimensions_mm=dimensions_mm.strip(),
+        tolerance_grade=tolerance_grade.strip(),
+        surface_finish=surface_finish.strip(),
+        application=application.strip(),
+        base_price_inr=base_price_inr,
+        lead_time_days=lead_time_days,
+        hsn_code=hsn_code.strip() or "8480",
+        description=description.strip(),
+    )
+    db.add(prod)
+    db.flush()
+
+    valid_files = [f for f in (files or []) if getattr(f, "filename", None)]
+    uploaded_ids = []
+    if valid_files:
+        uploaded_ids = await _store_product_image_uploads(
+            db, prod, valid_files, make_primary=True, primary_index=primary_index
+        )
+    else:
+        db.add(
+            ProductImage(
+                product_id=prod.id,
+                image_url="/api/catalogue/images/crankcase.svg",
+                alt_text=prod.name,
+                is_primary=True,
+            )
+        )
+
+    db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="PRODUCT_CREATED",
+        entity_type="PRODUCT",
+        entity_id=str(prod.id),
+        details={"sku": prod.sku, "name": prod.name, "image_ids": uploaded_ids},
     )
     await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"product_id": prod.id})
     return get_product(prod.id, db)
@@ -486,76 +666,9 @@ async def upload_product_images(
     if not prod:
         raise HTTPException(status_code=404, detail="Product not found")
 
-    if not files:
-        raise HTTPException(status_code=400, detail="At least one image file is required")
-
-    existing_imgs = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
-    has_existing = len(existing_imgs) > 0
-    has_real_existing = any(
-        (img.mime_type and img.mime_type != "image/svg+xml")
-        or (
-            img.image_url
-            and (
-                img.image_url.startswith("/api/catalogue/images/db/")
-                or img.image_url.startswith("http")
-                or (img.image_url.startswith("/images/") and not img.image_url.lower().endswith(".svg"))
-            )
-        )
-        for img in existing_imgs
+    uploaded_ids = await _store_product_image_uploads(
+        db, prod, files, make_primary=make_primary, primary_index=0 if make_primary else None
     )
-    uploaded_ids = []
-
-    for idx, upload in enumerate(files):
-        if not upload.filename:
-            continue
-        ext = Path(upload.filename).suffix.lower()
-        if ext not in ALLOWED_IMAGE_EXTS:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Unsupported image format '{ext}'. Allowed: .jpg, .jpeg, .png, .webp, .svg",
-            )
-        content = await upload.read()
-        if not content:
-            raise HTTPException(status_code=400, detail="Uploaded image file is empty")
-        if len(content) > 2 * 1024 * 1024:
-            raise HTTPException(
-                status_code=413,
-                detail=f"Image '{upload.filename}' exceeds 2 MB limit. Please compress or pick an image under 2 MB.",
-            )
-
-        is_real_upload = ext != ".svg"
-        should_auto_primary = is_real_upload and not has_real_existing
-        set_primary = (make_primary and idx == 0) or should_auto_primary or (not has_existing and idx == 0)
-        if set_primary:
-            db.query(ProductImage).filter(ProductImage.product_id == product_id).update(
-                {"is_primary": False}
-            )
-            if is_real_upload:
-                has_real_existing = True
-
-        mime = upload.content_type or MIME_BY_EXT.get(ext, "image/png")
-        if ext == ".svg":
-            mime = "image/svg+xml"
-
-        external_url = await upload_asset_to_supabase(
-            f"products/{product_id}", upload.filename, content, mime
-        )
-
-        img = ProductImage(
-            product_id=product_id,
-            image_url=external_url or "db://pending",
-            alt_text=f"{prod.name} - {Path(upload.filename).name}",
-            is_primary=set_primary,
-            image_data=None if external_url else content,
-            mime_type=mime,
-            external_url=external_url,
-        )
-        db.add(img)
-        db.flush()
-        if not external_url:
-            img.image_url = f"/api/catalogue/images/db/{img.id}?v={len(content)}"
-        uploaded_ids.append(img.id)
-
     db.commit()
     record_audit_and_notification(
         db=db,

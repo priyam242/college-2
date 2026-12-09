@@ -63,6 +63,101 @@ function formatAdminShortDate(val) {
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+const STANDARD_MATERIAL_CHIPS = [
+  'Seasoned Burma Teak Wood',
+  'Pine / Hardwood',
+  'Epoxy Coated Wood',
+  'CNC Aluminium 6061-T6',
+  'Cast Iron / SG Iron',
+  'SS / Brass Tooling',
+  'Epoxy / PU Resin',
+];
+
+function computeNextSkuForPrefix(prefix, seedStart, productsList = []) {
+  let maxNum = seedStart - 1;
+  (productsList || []).forEach((p) => {
+    const sku = String(p?.sku || '').trim().toUpperCase();
+    if (sku.startsWith(prefix)) {
+      const m = sku.slice(prefix.length).match(/^(\d+)/);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (!Number.isNaN(n) && n > maxNum) maxNum = n;
+      }
+    }
+  });
+  return `${prefix}${maxNum + 1}`;
+}
+
+function getCategoryPreset(categoryObj, existingProducts = []) {
+  const cname = String(categoryObj?.name || '').toLowerCase();
+  if (cname.includes('wood') || cname.includes('teak') || cname.includes('pine')) {
+    return {
+      sku: computeNextSkuForPrefix('KPC-WD-', 101, existingProducts),
+      pattern_type: '2-Piece Split Wooden Pattern',
+      material: 'Seasoned Burma Teak Wood',
+      supported_list: ['Seasoned Burma Teak Wood', 'Pine / Hardwood', 'Epoxy Coated Wood'],
+      tolerance_grade: 'IS 1513 Grade-A (±0.25 mm)',
+      surface_finish: 'Shellac / Epoxy Sealed',
+      application: 'Pump Casings, Valve Bodies & General Castings',
+    };
+  }
+  if (cname.includes('metal') || cname.includes('cnc') || cname.includes('alum')) {
+    return {
+      sku: computeNextSkuForPrefix('KPC-AL-', 201, existingProducts),
+      pattern_type: 'CNC Machined Metallic Pattern',
+      material: 'CNC Aluminium 6061-T6',
+      supported_list: ['CNC Aluminium 6061-T6', 'Cast Iron / SG Iron', 'SS / Brass Tooling'],
+      tolerance_grade: 'ISO 2768-f (±0.05 mm CNC)',
+      surface_finish: 'Hard Anodized / Mirror Buffed',
+      application: 'High-Volume Automotive & Hydraulic Castings',
+    };
+  }
+  if (cname.includes('core') || cname.includes('match') || cname.includes('plate')) {
+    return {
+      sku: computeNextSkuForPrefix('KPC-CB-', 301, existingProducts),
+      pattern_type: 'Split Core Box / Match Plate',
+      material: 'SG Iron / Hardened Aluminium',
+      supported_list: ['SG Iron / Hardened Aluminium', 'CNC Aluminium 6061-T6', 'Cast Iron / SG Iron'],
+      tolerance_grade: '±0.05 mm CNC',
+      surface_finish: 'Precision Ground & Vent-Plugged',
+      application: 'Shell Moulding, Hot-Box & Cold-Box Core Shooting',
+    };
+  }
+  return {
+    sku: computeNextSkuForPrefix('KPC-PT-', 401, existingProducts),
+    pattern_type: '',
+    material: '',
+    supported_list: [],
+    tolerance_grade: '',
+    surface_finish: '',
+    application: '',
+  };
+}
+
+function parseDimsLWH(dimStr) {
+  const m = String(dimStr || '').match(/(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)/i);
+  if (m) {
+    return { dim_l: m[1], dim_w: m[2], dim_h: m[3] };
+  }
+  return { dim_l: '', dim_w: '', dim_h: '' };
+}
+
+function formatDimsLWH(l, w, h, fallbackStr = '') {
+  const lv = String(l ?? '').trim();
+  const wv = String(w ?? '').trim();
+  const hv = String(h ?? '').trim();
+  if (lv && wv && hv) return `${lv} x ${wv} x ${hv} mm`;
+  if (lv || wv || hv) return [lv, wv, hv].filter(Boolean).join(' x ') + ' mm';
+  return String(fallbackStr || '').trim() || 'Custom As Per Drawing';
+}
+
+function parseMaterialsList(csv) {
+  return String(csv || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 function AdminSimpleOrderTracker({ order }) {
   if (!order) return null;
   const job = order.jobs?.[0] || null;
@@ -244,12 +339,12 @@ export default function AdminPortal({
   const [materialForm, setMaterialForm] = useState({
     code: '',
     name: '',
-    category: 'Timber',
-    unit: 'CFT',
+    category: '',
+    unit: '',
     unit_cost_inr: '',
-    reorder_level: '10',
+    reorder_level: '',
     initial_quantity: '',
-    warehouse_location: 'Odhav Unit-1 Timber Bay',
+    warehouse_location: '',
     supplier_id: '',
   });
   const [editingSupplier, setEditingSupplier] = useState(null);
@@ -260,7 +355,7 @@ export default function AdminPortal({
     phone: '',
     email: '',
     address: '',
-    city: 'Ahmedabad',
+    city: '',
   });
 
   const [selectedInvoice, setSelectedInvoice] = useState(null);
@@ -289,7 +384,7 @@ export default function AdminPortal({
     shipping_address: '',
     product_id: '',
     pattern_title: '',
-    material: 'Seasoned Burma Teak',
+    material: '',
     dimensions_mm: '',
     quantity: 1,
     taxable_amount_inr: '',
@@ -298,43 +393,53 @@ export default function AdminPortal({
     advance_utr_ref: '',
     expected_delivery_date: '',
     assigned_employee_id: '',
-    workstation: 'Workshop Floor',
+    workstation: '',
     priority: 'HIGH',
     instructions: '',
     notes: '',
   });
   const [previewDoc, setPreviewDoc] = useState(null);
 
-  // Catalogue Management state
-  const [editingProd, setEditingProd] = useState(null);
+  // Catalogue Management state (Unified Add/Edit + Photo Upload Modal & Category Drawer)
+  const [productModalOpen, setProductModalOpen] = useState(false);
+  const [productFormMode, setProductFormMode] = useState('ADD');
+  const [editingProdId, setEditingProdId] = useState(null);
+  const [skuManuallyEdited, setSkuManuallyEdited] = useState(false);
+  const [catManagerOpen, setCatManagerOpen] = useState(false);
   const [photoModalProdId, setPhotoModalProdId] = useState(null);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [draggingOver, setDraggingOver] = useState(false);
+  const [stagedPhotos, setStagedPhotos] = useState([]);
+  const [customMaterialInput, setCustomMaterialInput] = useState('');
+  const [savingProduct, setSavingProduct] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [newSubCat, setNewSubCat] = useState({ category_id: '', name: '' });
 
-  const [newProd, setNewProd] = useState({
+  const [productForm, setProductForm] = useState({
     category_id: '',
     sku: '',
     name: '',
-    pattern_type: 'CNC Metallic Pattern',
-    material: 'Aluminium 6061',
-    supported_materials: 'CNC Aluminium 6061, Cast Iron / SG Iron, Seasoned Burma Teak',
-    dimensions_mm: '450 x 350 x 220 mm',
-    tolerance_grade: '±0.05 mm CNC',
-    surface_finish: 'Hard Anodized',
-    application: 'Industrial Casting',
-    base_price_inr: 45000,
-    lead_time_days: 15,
+    pattern_type: '',
+    material: '',
+    supported_list: [],
+    dim_l: '',
+    dim_w: '',
+    dim_h: '',
+    tolerance_grade: '',
+    surface_finish: '',
+    application: '',
+    base_price_inr: '',
+    lead_time_days: '14',
+    status: 'ACTIVE',
     description: '',
   });
 
   const [newPO, setNewPO] = useState({
     supplier_id: '',
     raw_material_id: '',
-    quantity: 50,
-    unit_price_inr: 410,
-    expected_date: '2026-12-20',
+    quantity: '',
+    unit_price_inr: '',
+    expected_date: '',
   });
 
   useEffect(() => {
@@ -407,9 +512,6 @@ export default function AdminPortal({
     if (empD.length > 0 && !assignForm.assigned_employee_id) {
       setAssignForm((a) => ({ ...a, assigned_employee_id: empD[0].id }));
     }
-    if (catD.length > 0 && !newProd.category_id) {
-      setNewProd((p) => ({ ...p, category_id: catD[0].id }));
-    }
     if (catD.length > 0 && !newSubCat.category_id) {
       setNewSubCat((s) => ({ ...s, category_id: catD[0].id }));
     }
@@ -417,7 +519,7 @@ export default function AdminPortal({
       setNewPO((p) => ({ ...p, supplier_id: supD[0].id }));
     }
     if (matD.length > 0 && !newPO.raw_material_id) {
-      setNewPO((p) => ({ ...p, raw_material_id: matD[0].id, unit_price_inr: matD[0].unit_cost_inr }));
+      setNewPO((p) => ({ ...p, raw_material_id: matD[0].id }));
     }
   };
 
@@ -701,7 +803,7 @@ export default function AdminPortal({
       shipping_address: '',
       product_id: '',
       pattern_title: '',
-      material: 'Seasoned Burma Teak',
+      material: '',
       dimensions_mm: '',
       quantity: 1,
       taxable_amount_inr: '',
@@ -710,7 +812,7 @@ export default function AdminPortal({
       advance_utr_ref: '',
       expected_delivery_date: defaultDate,
       assigned_employee_id: employees[0]?.id ? String(employees[0].id) : '',
-      workstation: 'Workshop Floor',
+      workstation: '',
       priority: 'HIGH',
       instructions: '',
       notes: '',
@@ -878,55 +980,239 @@ export default function AdminPortal({
     }
   };
 
-  const handleCreateProduct = async (e) => {
-    e.preventDefault();
+  const clearStagedPhotos = (list) => {
+    (list || []).forEach((item) => {
+      if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    });
+  };
+
+  const openAddProductModal = () => {
+    const firstCat = categories[0] || null;
+    const preset = getCategoryPreset(firstCat, products);
+    clearStagedPhotos(stagedPhotos);
+    setStagedPhotos([]);
+    setCustomMaterialInput('');
+    setSkuManuallyEdited(false);
+    setEditingProdId(null);
+    setProductFormMode('ADD');
+    setProductForm({
+      category_id: firstCat ? String(firstCat.id) : '',
+      sku: preset.sku,
+      name: '',
+      pattern_type: preset.pattern_type,
+      material: preset.material,
+      supported_list: preset.supported_list,
+      dim_l: '',
+      dim_w: '',
+      dim_h: '',
+      tolerance_grade: preset.tolerance_grade,
+      surface_finish: preset.surface_finish,
+      application: preset.application,
+      base_price_inr: '',
+      lead_time_days: '14',
+      status: 'ACTIVE',
+      description: '',
+    });
+    setProductModalOpen(true);
+  };
+
+  const openEditProductModal = (prod) => {
+    const parsedDims = parseDimsLWH(prod.dimensions_mm);
+    const supList = parseMaterialsList(prod.supported_materials || prod.material);
+    clearStagedPhotos(stagedPhotos);
+    setStagedPhotos([]);
+    setCustomMaterialInput('');
+    setSkuManuallyEdited(true);
+    setEditingProdId(prod.id);
+    setProductFormMode('EDIT');
+    setProductForm({
+      category_id: prod.category_id ? String(prod.category_id) : '',
+      sku: prod.sku || '',
+      name: prod.name || '',
+      pattern_type: prod.pattern_type || '',
+      material: prod.material || '',
+      supported_list: supList,
+      dim_l: parsedDims.dim_l,
+      dim_w: parsedDims.dim_w,
+      dim_h: parsedDims.dim_h,
+      fallback_dims: prod.dimensions_mm || '',
+      tolerance_grade: prod.tolerance_grade || '',
+      surface_finish: prod.surface_finish || '',
+      application: prod.application || '',
+      base_price_inr: prod.base_price_inr != null ? String(prod.base_price_inr) : '',
+      lead_time_days: prod.lead_time_days != null ? String(prod.lead_time_days) : '14',
+      status: prod.status || 'ACTIVE',
+      description: prod.description || '',
+    });
+    setProductModalOpen(true);
+  };
+
+  const closeProductModal = () => {
+    clearStagedPhotos(stagedPhotos);
+    setStagedPhotos([]);
+    setProductModalOpen(false);
+    setEditingProdId(null);
+  };
+
+  const handleProductCategoryChange = (catId) => {
+    const cat = categories.find((c) => String(c.id) === String(catId));
+    if (productFormMode === 'EDIT') {
+      setProductForm((prev) => ({ ...prev, category_id: catId }));
+      return;
+    }
+    const preset = getCategoryPreset(cat, products);
+    setProductForm((prev) => ({
+      ...prev,
+      category_id: catId,
+      sku: skuManuallyEdited ? prev.sku : preset.sku,
+      pattern_type: preset.pattern_type,
+      material: preset.material,
+      supported_list: preset.supported_list,
+      tolerance_grade: preset.tolerance_grade,
+      surface_finish: preset.surface_finish,
+      application: preset.application,
+    }));
+  };
+
+  const handleStageProductFiles = async (fileList) => {
+    if (!fileList || fileList.length === 0) return;
     try {
-      await apiFetch('/api/catalogue/products', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...newProd,
-          category_id: Number(newProd.category_id),
-          base_price_inr: Number(newProd.base_price_inr),
-          lead_time_days: Number(newProd.lead_time_days),
-        }),
+      const compressed = await compressImageFiles(fileList);
+      setStagedPhotos((prev) => {
+        const hasExistingPrimary = prev.some((x) => x.isPrimary);
+        const added = compressed.map((file, idx) => ({
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${idx}`,
+          file,
+          sizeKb: Math.max(1, Math.round(file.size / 1024)),
+          previewUrl: URL.createObjectURL(file),
+          isPrimary: !hasExistingPrimary && prev.length === 0 && idx === 0,
+        }));
+        return [...prev, ...added];
       });
-      realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
-      setNewProd((p) => ({ ...p, sku: '', name: '', description: '' }));
-      setFeedback('New pattern added to live catalogue.');
-      await loadAll();
     } catch (err) {
-      setFeedback(err.message);
+      setFeedback(`Photo Selection Error: ${err.message}`);
     }
   };
 
-  const handleSaveEditedProduct = async (e) => {
+  const handleRemoveStagedPhoto = (photoId) => {
+    setStagedPhotos((prev) => {
+      const target = prev.find((x) => x.id === photoId);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      const next = prev.filter((x) => x.id !== photoId);
+      if (next.length > 0 && !next.some((x) => x.isPrimary)) {
+        next[0] = { ...next[0], isPrimary: true };
+      }
+      return next;
+    });
+  };
+
+  const handleSetStagedPrimary = (photoId) => {
+    setStagedPhotos((prev) => prev.map((x) => ({ ...x, isPrimary: x.id === photoId })));
+  };
+
+  const toggleSupportedMaterialChip = (chipLabel) => {
+    setProductForm((prev) => {
+      const exists = prev.supported_list.includes(chipLabel);
+      const nextList = exists
+        ? prev.supported_list.filter((m) => m !== chipLabel)
+        : [...prev.supported_list, chipLabel];
+      const nextPrimary = !prev.material
+        ? chipLabel
+        : prev.material;
+      return { ...prev, supported_list: nextList, material: nextPrimary };
+    });
+  };
+
+  const handleAddCustomMaterial = () => {
+    const val = customMaterialInput.trim();
+    if (!val) return;
+    setProductForm((prev) => ({
+      ...prev,
+      supported_list: prev.supported_list.includes(val) ? prev.supported_list : [...prev.supported_list, val],
+      material: prev.material || val,
+    }));
+    setCustomMaterialInput('');
+  };
+
+  const handleSaveProductForm = async (e) => {
     e.preventDefault();
-    if (!editingProd) return;
+    const formattedDims = formatDimsLWH(
+      productForm.dim_l,
+      productForm.dim_w,
+      productForm.dim_h,
+      productForm.fallback_dims
+    );
+    const supportedCsv =
+      productForm.supported_list.length > 0
+        ? productForm.supported_list.join(', ')
+        : productForm.material.trim();
+    setSavingProduct(true);
     try {
-      await apiFetch(`/api/catalogue/products/${editingProd.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          category_id: Number(editingProd.category_id),
-          name: editingProd.name,
-          pattern_type: editingProd.pattern_type,
-          material: editingProd.material,
-          supported_materials: editingProd.supported_materials || editingProd.material,
-          dimensions_mm: editingProd.dimensions_mm,
-          tolerance_grade: editingProd.tolerance_grade,
-          surface_finish: editingProd.surface_finish,
-          application: editingProd.application,
-          base_price_inr: Number(editingProd.base_price_inr),
-          lead_time_days: Number(editingProd.lead_time_days),
-          description: editingProd.description,
-          status: editingProd.status,
-        }),
-      });
-      realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: editingProd.id });
-      setEditingProd(null);
-      setFeedback('Product details updated live.');
-      await loadAll();
+      if (productFormMode === 'ADD') {
+        const fd = new FormData();
+        fd.append('category_id', String(Number(productForm.category_id)));
+        fd.append('sku', productForm.sku.trim());
+        fd.append('name', productForm.name.trim());
+        fd.append('pattern_type', productForm.pattern_type.trim() || 'Industrial Foundry Pattern');
+        fd.append('material', productForm.material.trim());
+        fd.append('supported_materials', supportedCsv);
+        fd.append('dimensions_mm', formattedDims);
+        fd.append('tolerance_grade', productForm.tolerance_grade.trim() || '±0.10 mm');
+        fd.append('surface_finish', productForm.surface_finish.trim() || 'Foundry Protective Coat');
+        fd.append('application', productForm.application.trim() || 'Industrial Casting');
+        fd.append('base_price_inr', String(Number(productForm.base_price_inr || 1)));
+        fd.append('lead_time_days', String(Number(productForm.lead_time_days || 14)));
+        fd.append('description', productForm.description.trim());
+        const primaryIdx = Math.max(0, stagedPhotos.findIndex((s) => s.isPrimary));
+        fd.append('primary_index', String(primaryIdx));
+        stagedPhotos.forEach((s) => fd.append('files', s.file));
+
+        await apiFetch('/api/catalogue/products/with-photos', {
+          method: 'POST',
+          body: fd,
+        });
+        realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
+        setFeedback(
+          `Pattern ${productForm.sku.trim()} published${stagedPhotos.length > 0 ? ` with ${stagedPhotos.length} real photo${stagedPhotos.length === 1 ? '' : 's'}` : ''}.`
+        );
+      } else if (editingProdId) {
+        await apiFetch(`/api/catalogue/products/${editingProdId}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            category_id: Number(productForm.category_id),
+            name: productForm.name.trim(),
+            pattern_type: productForm.pattern_type.trim(),
+            material: productForm.material.trim(),
+            supported_materials: supportedCsv,
+            dimensions_mm: formattedDims,
+            tolerance_grade: productForm.tolerance_grade.trim(),
+            surface_finish: productForm.surface_finish.trim(),
+            application: productForm.application.trim(),
+            base_price_inr: Number(productForm.base_price_inr),
+            lead_time_days: Number(productForm.lead_time_days),
+            description: productForm.description.trim(),
+            status: productForm.status,
+          }),
+        });
+        if (stagedPhotos.length > 0) {
+          const ordered = [...stagedPhotos].sort((a, b) => (a.isPrimary === b.isPrimary ? 0 : a.isPrimary ? -1 : 1));
+          const fd = new FormData();
+          fd.append('make_primary', stagedPhotos.some((s) => s.isPrimary) ? 'true' : 'false');
+          ordered.forEach((s) => fd.append('files', s.file));
+          await apiFetch(`/api/catalogue/products/${editingProdId}/images`, {
+            method: 'POST',
+            body: fd,
+          });
+        }
+        realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: editingProdId });
+        setFeedback(`Pattern ${productForm.sku} updated live.`);
+      }
+      closeProductModal();
+      await loadAll(true);
     } catch (err) {
-      setFeedback(err.message);
+      setFeedback(`Pattern Save Error: ${err.message}`);
+    } finally {
+      setSavingProduct(false);
     }
   };
 
@@ -1058,7 +1344,7 @@ export default function AdminPortal({
         method: 'POST',
         body: JSON.stringify({
           supplier_id: Number(newPO.supplier_id),
-          expected_date: newPO.expected_date,
+          expected_date: newPO.expected_date || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
           items: [
             {
               raw_material_id: Number(newPO.raw_material_id),
@@ -1068,6 +1354,7 @@ export default function AdminPortal({
           ],
         }),
       });
+      setNewPO((p) => ({ ...p, quantity: '', unit_price_inr: '', expected_date: '' }));
       setFeedback(`Purchase Order ${res.po_number} issued.`);
       await loadAll();
     } catch (err) {
@@ -1087,12 +1374,12 @@ export default function AdminPortal({
     setMaterialForm({
       code: '',
       name: '',
-      category: 'Timber',
-      unit: 'CFT',
+      category: '',
+      unit: '',
       unit_cost_inr: '',
-      reorder_level: '10',
+      reorder_level: '',
       initial_quantity: '',
-      warehouse_location: 'Odhav Unit-1 Timber Bay',
+      warehouse_location: '',
       supplier_id: '',
     });
   };
@@ -1158,7 +1445,7 @@ export default function AdminPortal({
       phone: '',
       email: '',
       address: '',
-      city: 'Ahmedabad',
+      city: '',
     });
   };
 
@@ -1951,375 +2238,134 @@ export default function AdminPortal({
         );
       })()}
 
-      {/* 4. Full Catalogue CRUD (Media Hub handles Logo, Banner, Photos & Gallery) */}
+      {/* 4. Full-Width Pattern Catalogue Studio */}
       {tab === 'catalogue' && (
-        <div className="d-grid gap-4">
-          <div className="kpc-card p-3 d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light">
+        <div className="d-grid gap-3">
+          <div className="kpc-card p-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
             <div>
-              <h6 className="fw-bold text-kpc-slate mb-0">
-                <i className="bi bi-images text-kpc-cobalt me-2"></i>Centralized Media &amp; Image Hub
-              </h6>
+              <h5 className="fw-bold text-kpc-slate mb-0">Pattern Catalogue</h5>
               <small className="text-muted">
-                Manage Company Logo, Hero Banner, Product Photos, Infrastructure Bays &amp; Portfolio Gallery in one place.
+                {products.length} Standard Reference Pattern{products.length === 1 ? '' : 's'} &bull;{' '}
+                {categories.length} Categor{categories.length === 1 ? 'y' : 'ies'}
               </small>
             </div>
-            <button type="button" className="btn btn-sm btn-kpc-cobalt" onClick={() => handleSelectTab('media')}>
-              <i className="bi bi-collection me-1"></i>Open Media &amp; Image Hub
-            </button>
+            <div className="d-flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-kpc-slate fw-semibold"
+                onClick={() => setCatManagerOpen(true)}
+              >
+                <i className="bi bi-tags me-1"></i>Manage Categories
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-kpc-cobalt fw-semibold"
+                onClick={openAddProductModal}
+              >
+                <i className="bi bi-plus-lg me-1"></i>Add New Pattern
+              </button>
+            </div>
           </div>
 
-          <div className="row g-4">
-            <div className="col-lg-4 d-grid gap-3 align-content-start">
-              {/* Create Product Form */}
-              <form onSubmit={handleCreateProduct} className="kpc-card p-3">
-                <h6 className="fw-bold text-kpc-slate mb-3">
-                  <i className="bi bi-plus-square text-kpc-cobalt me-2"></i>Add Pattern Product
-                </h6>
-                <div className="mb-2">
-                  <label className="form-label small fw-semibold mb-1">Category *</label>
-                  <select
-                    className="form-select form-select-sm"
-                    value={newProd.category_id}
-                    onChange={(e) => setNewProd({ ...newProd, category_id: e.target.value })}
-                  >
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="row g-2 mb-2">
-                  <div className="col-5">
-                    <label className="form-label small fw-semibold mb-1">SKU Code *</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="e.g. KPC-AL-707"
-                      value={newProd.sku}
-                      onChange={(e) => setNewProd({ ...newProd, sku: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="col-7">
-                    <label className="form-label small fw-semibold mb-1">Pattern Title *</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      placeholder="e.g. Pump Casing Pattern"
-                      value={newProd.name}
-                      onChange={(e) => setNewProd({ ...newProd, name: e.target.value })}
-                      required
-                    />
-                  </div>
-                </div>
-                <div className="row g-2 mb-2">
-                  <div className="col-6">
-                    <label className="form-label small fw-semibold mb-1">Pattern Type *</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      placeholder="Split / Match Plate"
-                      value={newProd.pattern_type}
-                      onChange={(e) => setNewProd({ ...newProd, pattern_type: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="col-6">
-                    <label className="form-label small fw-semibold mb-1">Primary Material *</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      placeholder="Burma Teak / Al 6061"
-                      value={newProd.material}
-                      onChange={(e) => setNewProd({ ...newProd, material: e.target.value })}
-                      required
-                    />
-                  </div>
-                </div>
-                <div className="row g-2 mb-2">
-                  <div className="col-6">
-                    <label className="form-label small fw-semibold mb-1">Indicative Price (₹) *</label>
-                    <input
-                      type="number"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="45000"
-                      value={newProd.base_price_inr}
-                      onChange={(e) => setNewProd({ ...newProd, base_price_inr: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="col-6">
-                    <label className="form-label small fw-semibold mb-1">Lead Time (Days) *</label>
-                    <input
-                      type="number"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="15"
-                      value={newProd.lead_time_days}
-                      onChange={(e) => setNewProd({ ...newProd, lead_time_days: e.target.value })}
-                      required
-                    />
-                  </div>
-                </div>
-                <div className="row g-2 mb-2">
-                  <div className="col-6">
-                    <label className="form-label small fw-semibold mb-1">Dimensions (mm)</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="450 x 350 x 220 mm"
-                      value={newProd.dimensions_mm}
-                      onChange={(e) => setNewProd({ ...newProd, dimensions_mm: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-6">
-                    <label className="form-label small fw-semibold mb-1">Accuracy / Tolerance</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="±0.05 mm CNC"
-                      value={newProd.tolerance_grade}
-                      onChange={(e) => setNewProd({ ...newProd, tolerance_grade: e.target.value })}
-                    />
-                  </div>
-                </div>
-                <div className="mb-2">
-                  <label className="form-label small fw-semibold mb-1">Application / Castings</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    placeholder="Pumps, Valves, Gearboxes"
-                    value={newProd.application}
-                    onChange={(e) => setNewProd({ ...newProd, application: e.target.value })}
-                  />
-                </div>
-                <div className="mb-2">
-                  <label className="form-label small fw-semibold mb-1">Supported Material Options (Comma-separated)</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    placeholder="Seasoned Burma Teak, CNC Aluminium 6061, Cast Iron"
-                    value={newProd.supported_materials}
-                    onChange={(e) => setNewProd({ ...newProd, supported_materials: e.target.value })}
-                  />
-                </div>
-                <div className="mb-2">
-                  <label className="form-label small fw-semibold mb-1">Technical Specifications *</label>
-                  <textarea
-                    rows="2"
-                    className="form-control form-control-sm"
-                    placeholder="Tolerance grade, surface coating, core print details..."
-                    value={newProd.description}
-                    onChange={(e) => setNewProd({ ...newProd, description: e.target.value })}
-                    required
-                  ></textarea>
-                </div>
-                <button type="submit" className="btn btn-sm btn-kpc-cobalt w-100">
-                  Publish Pattern to Catalogue
+          <div className="kpc-card p-3">
+            {products.length === 0 ? (
+              <div className="text-center py-5 text-muted small bg-light border rounded">
+                <i className="bi bi-box-seam fs-2 d-block mb-2 text-kpc-cobalt"></i>
+                <div className="fw-semibold text-kpc-slate mb-1">No standard patterns in catalogue yet.</div>
+                <div className="mb-3">Publish your first wooden, CNC aluminium, or core box pattern with real photos.</div>
+                <button type="button" className="btn btn-sm btn-kpc-cobalt" onClick={openAddProductModal}>
+                  <i className="bi bi-plus-lg me-1"></i>Add New Pattern
                 </button>
-              </form>
-
-              {/* Categories & Subcategories CRUD */}
-              <div className="kpc-card p-3">
-                <h6 className="fw-bold text-kpc-slate mb-2">Categories &amp; Sub-Categories</h6>
-                <form onSubmit={handleCreateCategory} className="input-group input-group-sm mb-2">
-                  <input
-                    type="text"
-                    className="form-control"
-                    placeholder="New category name..."
-                    value={newCatName}
-                    onChange={(e) => setNewCatName(e.target.value)}
-                  />
-                  <button type="submit" className="btn btn-kpc-slate">Add</button>
-                </form>
-                <form onSubmit={handleCreateSubCategory} className="row g-1 mb-3">
-                  <div className="col-5">
-                    <select
-                      className="form-select form-select-sm"
-                      value={newSubCat.category_id}
-                      onChange={(e) => setNewSubCat({ ...newSubCat, category_id: e.target.value })}
-                    >
-                      {categories.map((c) => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="col-5">
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      placeholder="Sub-category..."
-                      value={newSubCat.name}
-                      onChange={(e) => setNewSubCat({ ...newSubCat, name: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-2">
-                    <button type="submit" className="btn btn-sm btn-outline-kpc-cobalt w-100">+</button>
-                  </div>
-                </form>
-
-                <div className="d-grid gap-2 small" style={{ maxHeight: '240px', overflowY: 'auto' }}>
-                  {categories.map((c) => (
-                    <div key={c.id} className="border rounded p-2 bg-light">
-                      {editingCat && editingCat.id === c.id ? (
-                        <form onSubmit={handleSaveCategory} className="d-grid gap-1">
-                          <input
-                            type="text"
-                            className="form-control form-control-sm"
-                            value={editingCat.name}
-                            onChange={(e) => setEditingCat({ ...editingCat, name: e.target.value })}
-                            required
-                          />
-                          <div className="d-flex gap-1">
-                            <select
-                              className="form-select form-select-sm"
-                              value={editingCat.status || 'ACTIVE'}
-                              onChange={(e) => setEditingCat({ ...editingCat, status: e.target.value })}
-                            >
-                              <option value="ACTIVE">ACTIVE</option>
-                              <option value="HIDDEN">HIDDEN</option>
-                            </select>
-                            <button type="submit" className="btn btn-sm btn-kpc-cobalt px-2">Save</button>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-outline-secondary px-2"
-                              onClick={() => setEditingCat(null)}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </form>
-                      ) : (
-                        <div className="d-flex justify-content-between align-items-center fw-semibold">
-                          <span>
-                            {c.name}{' '}
-                            {c.status !== 'ACTIVE' && (
-                              <span className="badge bg-secondary font-mono" style={{ fontSize: '0.65rem' }}>
-                                {c.status}
-                              </span>
-                            )}
-                          </span>
-                          <div className="d-flex align-items-center gap-2">
-                            <button
-                              type="button"
-                              className="btn btn-link btn-sm text-kpc-cobalt p-0"
-                              title="Edit Category"
-                              onClick={() => setEditingCat({ ...c })}
-                            >
-                              <i className="bi bi-pencil"></i>
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-link btn-sm text-danger p-0"
-                              title="Delete Category"
-                              onClick={() => handleDeleteCategory(c.id)}
-                            >
-                              <i className="bi bi-trash"></i>
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                      {c.sub_categories && c.sub_categories.length > 0 && (
-                        <div className="d-flex flex-wrap gap-1 mt-1">
-                          {c.sub_categories.map((sc) => (
-                            <span key={sc.id} className="badge bg-white text-dark border d-inline-flex align-items-center gap-1">
-                              {sc.name}
-                              <button
-                                type="button"
-                                className="btn-close"
-                                style={{ fontSize: '0.5rem' }}
-                                onClick={() => handleDeleteSubCategory(sc.id)}
-                              ></button>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
               </div>
-            </div>
-
-            {/* Catalogue Products Table with Photos / Edit / Toggle / Delete */}
-            <div className="col-lg-8">
-              <div className="kpc-card p-3">
-                <h6 className="fw-bold text-kpc-slate mb-3">Catalogue Products &amp; Photo Gallery Manager</h6>
-                <div className="table-responsive">
-                  <table className="table table-sm align-middle small mb-0">
-                    <thead className="table-light">
-                      <tr>
-                        <th>Preview</th>
-                        <th>SKU &amp; Name</th>
-                        <th>Material</th>
-                        <th>Price / Lead</th>
-                        <th>Visibility</th>
-                        <th>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {products.map((p) => (
+            ) : (
+              <div className="table-responsive">
+                <table className="table table-hover align-middle small mb-0">
+                  <thead className="table-light">
+                    <tr>
+                      <th style={{ width: '92px' }}>Photo</th>
+                      <th>SKU &amp; Pattern Title</th>
+                      <th>Material &amp; Dimensions</th>
+                      <th>Price &amp; Lead Time</th>
+                      <th style={{ width: '110px' }}>Status</th>
+                      <th className="text-end text-nowrap" style={{ width: '185px' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {products.map((p) => {
+                      const imgCount = (p.images || []).length;
+                      return (
                         <tr key={p.id} className={p.status === 'HIDDEN' ? 'table-secondary opacity-75' : ''}>
                           <td>
                             <img
                               src={p.image_url}
                               alt={p.name}
-                              className="rounded border"
-                              style={{ width: '58px', height: '42px', objectFit: 'cover', cursor: 'pointer' }}
-                              onClick={() => setPhotoModalProdId(p.id)}
-                              title="Manage product photos"
+                              className="rounded border d-block"
+                              style={{ width: '64px', height: '46px', objectFit: 'cover', cursor: 'pointer' }}
+                              onClick={() => openEditProductModal(p)}
+                              title="Edit pattern & manage photos"
                             />
-                            <div className="font-mono text-muted" style={{ fontSize: '0.68rem' }}>
-                              {(p.images || []).length} img
+                            <div className="font-mono text-muted mt-1" style={{ fontSize: '0.68rem' }}>
+                              {imgCount} {imgCount === 1 ? 'Photo' : 'Photos'}
                             </div>
                           </td>
                           <td>
-                            <div className="badge bg-kpc-slate font-mono">{p.sku}</div>
+                            <span className="badge bg-kpc-slate font-mono mb-1">{p.sku}</span>
                             <div className="fw-bold text-kpc-slate">{p.name}</div>
-                            <div className="text-muted">{p.category_name}</div>
+                            <div className="text-muted" style={{ fontSize: '0.78rem' }}>
+                              {p.category_name || 'Uncategorized'}
+                              {p.pattern_type ? ` • ${p.pattern_type}` : ''}
+                            </div>
                           </td>
-                          <td>{p.material}</td>
+                          <td>
+                            <div className="fw-semibold text-kpc-slate">{p.material}</div>
+                            <div className="text-muted font-mono" style={{ fontSize: '0.75rem' }}>
+                              {p.dimensions_mm}
+                            </div>
+                            {p.tolerance_grade && (
+                              <div className="text-muted" style={{ fontSize: '0.72rem' }}>
+                                {p.tolerance_grade}
+                              </div>
+                            )}
+                          </td>
                           <td className="font-mono">
-                            <div>{formatINR(p.base_price_inr)}</div>
+                            <div className="fw-semibold text-kpc-slate">{formatINR(p.base_price_inr)}</div>
                             <small className="text-muted">{p.lead_time_days} days</small>
                           </td>
                           <td>
                             <button
+                              type="button"
                               className={`btn btn-sm py-0 font-mono ${p.status === 'ACTIVE' ? 'btn-outline-success' : 'btn-outline-secondary'}`}
                               onClick={() => handleToggleProductVisibility(p.id)}
                             >
                               {p.status}
                             </button>
                           </td>
-                          <td>
-                            <div className="d-flex flex-wrap gap-1">
+                          <td className="text-end text-nowrap">
+                            <div className="d-inline-flex flex-nowrap align-items-center gap-1">
                               <button
-                                className="btn btn-sm btn-kpc-cobalt py-0"
-                                onClick={() => setPhotoModalProdId(p.id)}
-                                title="Upload / Set Primary / Delete Photos"
+                                type="button"
+                                className="btn btn-sm btn-kpc-cobalt py-1 px-2 text-nowrap"
+                                onClick={() => openEditProductModal(p)}
                               >
-                                <i className="bi bi-images me-1"></i>Photos
+                                <i className="bi bi-pencil-square me-1"></i>Edit &amp; Photos
                               </button>
                               <button
-                                className="btn btn-sm btn-outline-kpc-slate py-0"
-                                onClick={() => setEditingProd({ ...p })}
-                                title="Edit Product"
-                              >
-                                <i className="bi bi-pencil"></i>
-                              </button>
-                              <button
-                                className="btn btn-sm btn-outline-danger py-0"
+                                type="button"
+                                className="btn btn-sm btn-outline-danger py-1 px-2 text-nowrap"
                                 onClick={() => handleDeleteProduct(p)}
-                                title="Delete Product"
+                                title="Delete Pattern"
                               >
                                 <i className="bi bi-trash"></i>
                               </button>
                             </div>
                           </td>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-            </div>
+            )}
           </div>
         </div>
       )}
@@ -2368,22 +2414,37 @@ export default function AdminPortal({
                     <label className="form-label small mb-0">Category *</label>
                     <input
                       type="text"
+                      list="kpcMaterialCategories"
                       className="form-control form-control-sm"
+                      placeholder="Timber / Alloy / Coating"
                       value={materialForm.category}
                       onChange={(e) => setMaterialForm({ ...materialForm, category: e.target.value })}
                       required
                     />
+                    <datalist id="kpcMaterialCategories">
+                      <option value="Timber" />
+                      <option value="Metal Alloy" />
+                      <option value="Resin / Coating" />
+                      <option value="Consumables" />
+                    </datalist>
                   </div>
                   <div className="col-6">
                     <label className="form-label small mb-0">Unit *</label>
                     <input
                       type="text"
+                      list="kpcMaterialUnits"
                       className="form-control form-control-sm"
-                      placeholder="CFT / Kg / Ltr"
+                      placeholder="CFT / Kg / Ltr / Set"
                       value={materialForm.unit}
                       onChange={(e) => setMaterialForm({ ...materialForm, unit: e.target.value })}
                       required
                     />
+                    <datalist id="kpcMaterialUnits">
+                      <option value="CFT" />
+                      <option value="Kg" />
+                      <option value="Ltr" />
+                      <option value="Set" />
+                    </datalist>
                   </div>
                   <div className="col-4">
                     <label className="form-label small mb-0">Rate (₹) *</label>
@@ -2392,6 +2453,7 @@ export default function AdminPortal({
                       min="1"
                       step="0.01"
                       className="form-control form-control-sm font-mono"
+                      placeholder="e.g. 4200"
                       value={materialForm.unit_cost_inr}
                       onChange={(e) => setMaterialForm({ ...materialForm, unit_cost_inr: e.target.value })}
                       required
@@ -2404,6 +2466,7 @@ export default function AdminPortal({
                       min="0"
                       step="0.01"
                       className="form-control form-control-sm font-mono"
+                      placeholder="0"
                       value={materialForm.initial_quantity}
                       onChange={(e) => setMaterialForm({ ...materialForm, initial_quantity: e.target.value })}
                     />
@@ -2415,6 +2478,7 @@ export default function AdminPortal({
                       min="0"
                       step="0.01"
                       className="form-control form-control-sm font-mono"
+                      placeholder="e.g. 10"
                       value={materialForm.reorder_level}
                       onChange={(e) => setMaterialForm({ ...materialForm, reorder_level: e.target.value })}
                     />
@@ -2424,6 +2488,7 @@ export default function AdminPortal({
                     <input
                       type="text"
                       className="form-control form-control-sm"
+                      placeholder="e.g. Odhav Unit-1 Timber Bay"
                       value={materialForm.warehouse_location}
                       onChange={(e) => setMaterialForm({ ...materialForm, warehouse_location: e.target.value })}
                     />
@@ -2594,6 +2659,7 @@ export default function AdminPortal({
                     <input
                       type="text"
                       className="form-control form-control-sm"
+                      placeholder="e.g. Ahmedabad"
                       value={supplierForm.city}
                       onChange={(e) => setSupplierForm({ ...supplierForm, city: e.target.value })}
                     />
@@ -2716,24 +2782,39 @@ export default function AdminPortal({
                   </select>
                 </div>
                 <div className="row g-2 mb-3">
-                  <div className="col-6">
-                    <label className="form-label small">Quantity</label>
+                  <div className="col-4">
+                    <label className="form-label small">Quantity *</label>
                     <input
                       type="number"
+                      min="1"
+                      step="0.01"
                       className="form-control form-control-sm font-mono"
+                      placeholder="e.g. 25"
                       value={newPO.quantity}
                       onChange={(e) => setNewPO({ ...newPO, quantity: e.target.value })}
                       required
                     />
                   </div>
-                  <div className="col-6">
-                    <label className="form-label small">Unit Rate (INR)</label>
+                  <div className="col-4">
+                    <label className="form-label small">Unit Rate (₹) *</label>
                     <input
                       type="number"
+                      min="1"
+                      step="0.01"
                       className="form-control form-control-sm font-mono"
+                      placeholder="e.g. 420"
                       value={newPO.unit_price_inr}
                       onChange={(e) => setNewPO({ ...newPO, unit_price_inr: e.target.value })}
                       required
+                    />
+                  </div>
+                  <div className="col-4">
+                    <label className="form-label small">Expected Date</label>
+                    <input
+                      type="date"
+                      className="form-control form-control-sm font-mono"
+                      value={newPO.expected_date}
+                      onChange={(e) => setNewPO({ ...newPO, expected_date: e.target.value })}
                     />
                   </div>
                 </div>
@@ -3972,160 +4053,554 @@ export default function AdminPortal({
         </div>
       )}
 
-      {/* Edit Product Modal */}
-      {editingProd && (
-        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)' }}>
-          <div className="modal-dialog modal-lg modal-dialog-centered">
-            <form onSubmit={handleSaveEditedProduct} className="modal-content">
-              <div className="modal-header bg-kpc-slate text-white">
-                <h5 className="modal-title fw-bold">
-                  Edit Pattern — <span className="font-mono">{editingProd.sku}</span>
-                </h5>
-                <button type="button" className="btn-close btn-close-white" onClick={() => setEditingProd(null)}></button>
-              </div>
-              <div className="modal-body">
-                <div className="row g-2 mb-2">
-                  <div className="col-md-6">
-                    <label className="form-label small fw-semibold">Pattern Name</label>
-                    <input
-                      type="text"
+      {/* Unified Add / Edit Pattern & Direct Photo Upload Modal */}
+      {productModalOpen && (() => {
+        const liveEditingProd = productFormMode === 'EDIT' && editingProdId
+          ? products.find((x) => x.id === editingProdId)
+          : null;
+        const existingImages = liveEditingProd?.images || [];
+        const allChips = Array.from(new Set([...STANDARD_MATERIAL_CHIPS, ...productForm.supported_list]));
+        return (
+          <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
+            <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+              <form onSubmit={handleSaveProductForm} className="modal-content">
+                <div className="modal-header bg-kpc-slate text-white">
+                  <h5 className="modal-title fw-bold mb-0">
+                    <i className="bi bi-box-seam text-warning me-2"></i>
+                    {productFormMode === 'ADD'
+                      ? 'Add New Pattern to Catalogue'
+                      : `Edit Pattern & Photos — ${productForm.sku}`}
+                  </h5>
+                  <button type="button" className="btn-close btn-close-white" onClick={closeProductModal}></button>
+                </div>
+                <div className="modal-body d-grid gap-3">
+                  <div className="row g-3">
+                    <div className="col-md-4">
+                      <label className="form-label small fw-semibold mb-1">Category *</label>
+                      <select
+                        className="form-select form-select-sm"
+                        value={productForm.category_id}
+                        onChange={(e) => handleProductCategoryChange(e.target.value)}
+                        required
+                      >
+                        {categories.map((c) => (
+                          <option key={c.id} value={c.id}>{c.name}</option>
+                        ))}
+                      </select>
+                      {productFormMode === 'ADD' && (
+                        <small className="text-muted">Auto-syncs SKU prefix, material &amp; accuracy presets.</small>
+                      )}
+                    </div>
+                    <div className="col-md-3">
+                      <label className="form-label small fw-semibold mb-1">SKU Code *</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="e.g. KPC-WD-104"
+                        value={productForm.sku}
+                        readOnly={productFormMode === 'EDIT'}
+                        onChange={(e) => {
+                          setSkuManuallyEdited(true);
+                          setProductForm({ ...productForm, sku: e.target.value.toUpperCase() });
+                        }}
+                        required
+                      />
+                    </div>
+                    <div className="col-md-5">
+                      <label className="form-label small fw-semibold mb-1">Pattern Title *</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        placeholder="e.g. Heavy Gate Valve Split Pattern"
+                        value={productForm.name}
+                        onChange={(e) => setProductForm({ ...productForm, name: e.target.value })}
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="row g-3">
+                    <div className="col-md-4">
+                      <label className="form-label small fw-semibold mb-1">Pattern Type *</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        placeholder="e.g. 2-Piece Split Wooden Pattern"
+                        value={productForm.pattern_type}
+                        onChange={(e) => setProductForm({ ...productForm, pattern_type: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div className="col-md-4">
+                      <label className="form-label small fw-semibold mb-1">Primary Material *</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        placeholder="e.g. Seasoned Burma Teak Wood"
+                        value={productForm.material}
+                        onChange={(e) => setProductForm({ ...productForm, material: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div className="col-md-4">
+                      <label className="form-label small fw-semibold mb-1">Accuracy / Tolerance</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="e.g. IS 1513 Grade-A (±0.25 mm)"
+                        value={productForm.tolerance_grade}
+                        onChange={(e) => setProductForm({ ...productForm, tolerance_grade: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="row g-3">
+                    <div className="col-md-6">
+                      <label className="form-label small fw-semibold mb-1">Standard Dimensions (L &times; W &times; H mm)</label>
+                      <div className="row g-2">
+                        <div className="col-4">
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            className="form-control form-control-sm font-mono"
+                            placeholder="Length (mm)"
+                            aria-label="Length in mm"
+                            value={productForm.dim_l}
+                            onChange={(e) => setProductForm({ ...productForm, dim_l: e.target.value })}
+                          />
+                        </div>
+                        <div className="col-4">
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            className="form-control form-control-sm font-mono"
+                            placeholder="Width (mm)"
+                            aria-label="Width in mm"
+                            value={productForm.dim_w}
+                            onChange={(e) => setProductForm({ ...productForm, dim_w: e.target.value })}
+                          />
+                        </div>
+                        <div className="col-4">
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            className="form-control form-control-sm font-mono"
+                            placeholder="Height (mm)"
+                            aria-label="Height in mm"
+                            value={productForm.dim_h}
+                            onChange={(e) => setProductForm({ ...productForm, dim_h: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    <div className="col-md-3">
+                      <label className="form-label small fw-semibold mb-1">Indicative Base Price (₹) *</label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="e.g. 32500"
+                        value={productForm.base_price_inr}
+                        onChange={(e) => setProductForm({ ...productForm, base_price_inr: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div className="col-md-3">
+                      <label className="form-label small fw-semibold mb-1">Typical Lead Time (Days) *</label>
+                      <input
+                        type="number"
+                        min="1"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="e.g. 14"
+                        value={productForm.lead_time_days}
+                        onChange={(e) => setProductForm({ ...productForm, lead_time_days: e.target.value })}
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="row g-3">
+                    <div className={productFormMode === 'EDIT' ? 'col-md-4' : 'col-md-6'}>
+                      <label className="form-label small fw-semibold mb-1">Surface Finish / Coating</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        placeholder="e.g. Shellac / Epoxy Sealed"
+                        value={productForm.surface_finish}
+                        onChange={(e) => setProductForm({ ...productForm, surface_finish: e.target.value })}
+                      />
+                    </div>
+                    <div className={productFormMode === 'EDIT' ? 'col-md-5' : 'col-md-6'}>
+                      <label className="form-label small fw-semibold mb-1">Typical Castings / Application</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        placeholder="e.g. Pump Casings, Valve Bodies"
+                        value={productForm.application}
+                        onChange={(e) => setProductForm({ ...productForm, application: e.target.value })}
+                      />
+                    </div>
+                    {productFormMode === 'EDIT' && (
+                      <div className="col-md-3">
+                        <label className="form-label small fw-semibold mb-1">Visibility Status</label>
+                        <select
+                          className="form-select form-select-sm"
+                          value={productForm.status}
+                          onChange={(e) => setProductForm({ ...productForm, status: e.target.value })}
+                        >
+                          <option value="ACTIVE">ACTIVE</option>
+                          <option value="HIDDEN">HIDDEN</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="form-label small fw-semibold mb-1">Supported Material Options</label>
+                    <div className="d-flex flex-wrap gap-1 mb-2">
+                      {allChips.map((chip) => {
+                        const selected = productForm.supported_list.includes(chip);
+                        return (
+                          <button
+                            key={chip}
+                            type="button"
+                            className={`btn btn-sm py-1 px-2 ${selected ? 'btn-kpc-cobalt' : 'btn-outline-secondary'}`}
+                            onClick={() => toggleSupportedMaterialChip(chip)}
+                          >
+                            {selected && <i className="bi bi-check2 me-1"></i>}
+                            {chip}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="input-group input-group-sm" style={{ maxWidth: '340px' }}>
+                      <input
+                        type="text"
+                        className="form-control"
+                        placeholder="+ Custom material (e.g. Gunmetal)"
+                        value={customMaterialInput}
+                        onChange={(e) => setCustomMaterialInput(e.target.value)}
+                      />
+                      <button type="button" className="btn btn-outline-kpc-slate" onClick={handleAddCustomMaterial}>
+                        Add
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="form-label small fw-semibold mb-1">Technical Specifications *</label>
+                    <textarea
+                      rows="2"
                       className="form-control form-control-sm"
-                      value={editingProd.name}
-                      onChange={(e) => setEditingProd({ ...editingProd, name: e.target.value })}
+                      placeholder="Shrinkage allowance, core print clearance, coating, inspection details..."
+                      value={productForm.description}
+                      onChange={(e) => setProductForm({ ...productForm, description: e.target.value })}
                       required
-                    />
+                    ></textarea>
+                  </div>
+
+                  {/* Direct Multi-Photo Uploader inside Add & Edit Modal */}
+                  <div className="border rounded p-3 bg-light">
+                    <div className="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+                      <label className="form-label small fw-bold text-kpc-slate mb-0">
+                        <i className="bi bi-images text-kpc-cobalt me-1"></i>
+                        Product Photos (Select or Drag &amp; Drop 1+ Real Photos &mdash; Auto-compressed &lt;2 MB)
+                      </label>
+                      <small className="text-muted font-mono">.jpg, .jpeg, .png, .webp</small>
+                    </div>
+
+                    {productFormMode === 'EDIT' && existingImages.length > 0 && (
+                      <div className="mb-3">
+                        <div className="small fw-semibold text-muted mb-1">
+                          Saved Product Photos ({existingImages.length})
+                        </div>
+                        <div className="row g-2">
+                          {existingImages.map((img) => (
+                            <div key={img.id} className="col-6 col-md-3">
+                              <div className={`border rounded p-2 bg-white h-100 d-flex flex-column ${img.is_primary ? 'border-primary border-2' : ''}`}>
+                                <img
+                                  src={img.image_url}
+                                  alt={img.alt_text || productForm.name}
+                                  className="w-100 rounded mb-1 border"
+                                  style={{ height: '90px', objectFit: 'cover' }}
+                                />
+                                <div className="d-flex justify-content-between align-items-center mb-1">
+                                  <span className={`badge font-mono ${img.is_primary ? 'bg-kpc-cobalt' : 'bg-secondary'}`} style={{ fontSize: '0.65rem' }}>
+                                    {img.is_primary ? 'PRIMARY' : 'GALLERY'}
+                                  </span>
+                                </div>
+                                <div className="d-flex gap-1 mt-auto">
+                                  {!img.is_primary && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-outline-kpc-cobalt py-0 flex-grow-1"
+                                      onClick={() => handleSetPrimaryPhoto(editingProdId, img.id)}
+                                    >
+                                      Set Primary
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-danger py-0"
+                                    onClick={() => handleDeleteProductPhoto(editingProdId, img.id)}
+                                    title="Delete Photo"
+                                  >
+                                    <i className="bi bi-trash"></i>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div
+                      className={`kpc-dropzone p-3 text-center bg-white ${draggingOver ? 'dragging' : ''}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDraggingOver(true);
+                      }}
+                      onDragLeave={() => setDraggingOver(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDraggingOver(false);
+                        handleStageProductFiles(e.dataTransfer.files);
+                      }}
+                    >
+                      <label className="btn btn-sm btn-outline-kpc-cobalt mb-1">
+                        <i className="bi bi-cloud-arrow-up me-1"></i>
+                        {productFormMode === 'EDIT' ? 'Add More Real Photos' : 'Select 1+ Real Photos from Computer'}
+                        <input
+                          type="file"
+                          multiple
+                          accept=".jpg,.jpeg,.png,.webp,.svg"
+                          hidden
+                          onChange={(e) => {
+                            handleStageProductFiles(e.target.files);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      <div className="text-muted" style={{ fontSize: '0.75rem' }}>
+                        {stagedPhotos.length === 0
+                          ? 'Drag & drop photos here or click above. First real photo automatically becomes Primary Thumbnail.'
+                          : `${stagedPhotos.length} compressed ${stagedPhotos.length === 1 ? 'photo' : 'photos'} staged and ready to upload on save.`}
+                      </div>
+                    </div>
+
+                    {stagedPhotos.length > 0 && (
+                      <div className="row g-2 mt-2">
+                        {stagedPhotos.map((sp) => (
+                          <div key={sp.id} className="col-6 col-md-3">
+                            <div className={`border rounded p-2 bg-white h-100 d-flex flex-column ${sp.isPrimary ? 'border-primary border-2' : ''}`}>
+                              <img
+                                src={sp.previewUrl}
+                                alt={sp.file.name}
+                                className="w-100 rounded mb-1 border"
+                                style={{ height: '90px', objectFit: 'cover' }}
+                              />
+                              <div className="d-flex justify-content-between align-items-center mb-1">
+                                <span className={`badge font-mono ${sp.isPrimary ? 'bg-kpc-cobalt' : 'bg-secondary'}`} style={{ fontSize: '0.65rem' }}>
+                                  {sp.isPrimary ? 'PRIMARY' : 'STAGED'}
+                                </span>
+                                <small className="font-mono text-muted">{sp.sizeKb} KB</small>
+                              </div>
+                              <div className="d-flex gap-1 mt-auto">
+                                {!sp.isPrimary && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-kpc-cobalt py-0 flex-grow-1"
+                                    onClick={() => handleSetStagedPrimary(sp.id)}
+                                  >
+                                    Set Primary
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-danger py-0"
+                                  onClick={() => handleRemoveStagedPhoto(sp.id)}
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="modal-footer">
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={closeProductModal}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-sm btn-kpc-cobalt fw-semibold" disabled={savingProduct}>
+                    <i className="bi bi-check2-circle me-1"></i>
+                    {savingProduct
+                      ? 'Saving & Uploading...'
+                      : productFormMode === 'ADD'
+                        ? 'Save & Publish Pattern'
+                        : 'Save Pattern Changes'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Manage Categories & Sub-Categories Modal */}
+      {catManagerOpen && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
+          <div className="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h5 className="modal-title fw-bold mb-0">
+                  <i className="bi bi-tags text-warning me-2"></i>Manage Categories &amp; Sub-Categories
+                </h5>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setCatManagerOpen(false)}></button>
+              </div>
+              <div className="modal-body d-grid gap-3">
+                <div className="row g-3">
+                  <div className="col-md-6">
+                    <form onSubmit={handleCreateCategory} className="kpc-card p-3">
+                      <label className="form-label small fw-semibold mb-1">Add Parent Category</label>
+                      <div className="input-group input-group-sm">
+                        <input
+                          type="text"
+                          className="form-control"
+                          placeholder="e.g. Shell Moulding Tooling"
+                          value={newCatName}
+                          onChange={(e) => setNewCatName(e.target.value)}
+                        />
+                        <button type="submit" className="btn btn-kpc-slate">Add Category</button>
+                      </div>
+                    </form>
                   </div>
                   <div className="col-md-6">
-                    <label className="form-label small fw-semibold">Category</label>
-                    <select
-                      className="form-select form-select-sm"
-                      value={editingProd.category_id}
-                      onChange={(e) => setEditingProd({ ...editingProd, category_id: e.target.value })}
-                    >
-                      {categories.map((c) => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
-                      ))}
-                    </select>
+                    <form onSubmit={handleCreateSubCategory} className="kpc-card p-3">
+                      <label className="form-label small fw-semibold mb-1">Add Sub-Category</label>
+                      <div className="row g-1">
+                        <div className="col-5">
+                          <select
+                            className="form-select form-select-sm"
+                            value={newSubCat.category_id}
+                            onChange={(e) => setNewSubCat({ ...newSubCat, category_id: e.target.value })}
+                          >
+                            {categories.map((c) => (
+                              <option key={c.id} value={c.id}>{c.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="col-5">
+                          <input
+                            type="text"
+                            className="form-control form-control-sm"
+                            placeholder="Sub-category..."
+                            value={newSubCat.name}
+                            onChange={(e) => setNewSubCat({ ...newSubCat, name: e.target.value })}
+                          />
+                        </div>
+                        <div className="col-2">
+                          <button type="submit" className="btn btn-sm btn-outline-kpc-cobalt w-100">+</button>
+                        </div>
+                      </div>
+                    </form>
                   </div>
                 </div>
-                <div className="row g-2 mb-2">
-                  <div className="col-md-4">
-                    <label className="form-label small">Primary Material</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      value={editingProd.material}
-                      onChange={(e) => setEditingProd({ ...editingProd, material: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-md-4">
-                    <label className="form-label small">Dimensions</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
-                      value={editingProd.dimensions_mm}
-                      onChange={(e) => setEditingProd({ ...editingProd, dimensions_mm: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-md-4">
-                    <label className="form-label small">Tolerance</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
-                      value={editingProd.tolerance_grade}
-                      onChange={(e) => setEditingProd({ ...editingProd, tolerance_grade: e.target.value })}
-                    />
-                  </div>
-                </div>
-                <div className="row g-2 mb-2">
-                  <div className="col-md-4">
-                    <label className="form-label small">Pattern Type</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      value={editingProd.pattern_type || ''}
-                      onChange={(e) => setEditingProd({ ...editingProd, pattern_type: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-md-4">
-                    <label className="form-label small">Surface Finish</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      value={editingProd.surface_finish || ''}
-                      onChange={(e) => setEditingProd({ ...editingProd, surface_finish: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-md-4">
-                    <label className="form-label small">Typical Castings / Application</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      value={editingProd.application || ''}
-                      onChange={(e) => setEditingProd({ ...editingProd, application: e.target.value })}
-                    />
-                  </div>
-                </div>
-                <div className="mb-2">
-                  <label className="form-label small">Supported Materials (Comma-separated)</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    value={editingProd.supported_materials || ''}
-                    onChange={(e) => setEditingProd({ ...editingProd, supported_materials: e.target.value })}
-                    placeholder="Seasoned Burma Teak, CNC Aluminium 6061, Cast Iron / SG Iron"
-                  />
-                </div>
-                <div className="row g-2 mb-2">
-                  <div className="col-md-4">
-                    <label className="form-label small">Base Price (INR)</label>
-                    <input
-                      type="number"
-                      className="form-control form-control-sm font-mono"
-                      value={editingProd.base_price_inr}
-                      onChange={(e) => setEditingProd({ ...editingProd, base_price_inr: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-md-4">
-                    <label className="form-label small">Lead Time (Days)</label>
-                    <input
-                      type="number"
-                      className="form-control form-control-sm font-mono"
-                      value={editingProd.lead_time_days}
-                      onChange={(e) => setEditingProd({ ...editingProd, lead_time_days: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-md-4">
-                    <label className="form-label small">Visibility Status</label>
-                    <select
-                      className="form-select form-select-sm"
-                      value={editingProd.status}
-                      onChange={(e) => setEditingProd({ ...editingProd, status: e.target.value })}
-                    >
-                      <option value="ACTIVE">ACTIVE</option>
-                      <option value="HIDDEN">HIDDEN</option>
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="form-label small">Description</label>
-                  <textarea
-                    rows="2"
-                    className="form-control form-control-sm"
-                    value={editingProd.description}
-                    onChange={(e) => setEditingProd({ ...editingProd, description: e.target.value })}
-                  ></textarea>
+
+                <div className="d-grid gap-2 small">
+                  {categories.map((c) => (
+                    <div key={c.id} className="border rounded p-2 bg-light">
+                      {editingCat && editingCat.id === c.id ? (
+                        <form onSubmit={handleSaveCategory} className="d-grid gap-2">
+                          <div className="d-flex gap-2">
+                            <input
+                              type="text"
+                              className="form-control form-control-sm"
+                              value={editingCat.name}
+                              onChange={(e) => setEditingCat({ ...editingCat, name: e.target.value })}
+                              required
+                            />
+                            <select
+                              className="form-select form-select-sm"
+                              style={{ maxWidth: '130px' }}
+                              value={editingCat.status || 'ACTIVE'}
+                              onChange={(e) => setEditingCat({ ...editingCat, status: e.target.value })}
+                            >
+                              <option value="ACTIVE">ACTIVE</option>
+                              <option value="HIDDEN">HIDDEN</option>
+                            </select>
+                            <button type="submit" className="btn btn-sm btn-kpc-cobalt px-3">Save</button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-secondary px-2"
+                              onClick={() => setEditingCat(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <div className="d-flex justify-content-between align-items-center fw-semibold">
+                          <span>
+                            {c.name}{' '}
+                            {c.status !== 'ACTIVE' && (
+                              <span className="badge bg-secondary font-mono ms-1" style={{ fontSize: '0.65rem' }}>
+                                {c.status}
+                              </span>
+                            )}
+                          </span>
+                          <div className="d-flex align-items-center gap-2">
+                            <button
+                              type="button"
+                              className="btn btn-link btn-sm text-kpc-cobalt p-0"
+                              title="Edit Category"
+                              onClick={() => setEditingCat({ ...c })}
+                            >
+                              <i className="bi bi-pencil"></i> Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-link btn-sm text-danger p-0"
+                              title="Delete Category"
+                              onClick={() => handleDeleteCategory(c.id)}
+                            >
+                              <i className="bi bi-trash"></i>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {c.sub_categories && c.sub_categories.length > 0 && (
+                        <div className="d-flex flex-wrap gap-1 mt-2">
+                          {c.sub_categories.map((sc) => (
+                            <span key={sc.id} className="badge bg-white text-dark border d-inline-flex align-items-center gap-1">
+                              {sc.name}
+                              <button
+                                type="button"
+                                className="btn-close"
+                                style={{ fontSize: '0.5rem' }}
+                                onClick={() => handleDeleteSubCategory(sc.id)}
+                              ></button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               </div>
               <div className="modal-footer">
-                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setEditingProd(null)}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-sm btn-kpc-cobalt">
-                  Save Product Changes
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setCatManagerOpen(false)}>
+                  Close
                 </button>
               </div>
-            </form>
+            </div>
           </div>
         </div>
       )}
@@ -4484,6 +4959,7 @@ export default function AdminPortal({
                     <input
                       type="text"
                       className="form-control form-control-sm"
+                      placeholder="e.g. Seasoned Burma Teak / Al 6061"
                       value={directOrderForm.material}
                       onChange={(e) => setDirectOrderForm({ ...directOrderForm, material: e.target.value })}
                       required

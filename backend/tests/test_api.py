@@ -2581,6 +2581,89 @@ def test_admin_direct_walkin_order_and_workflow(client: TestClient):
     assert ord_mh["jobs"][0]["assigned_employee_id"] is None
 
 
+def test_catalogue_atomic_create_with_photos_and_zero_svg_placeholders(client: TestClient):
+    admin_hdr = {"Authorization": f"Bearer {_login(client, 'admin@khodelpattern.com', 'Admin@123')}"}
+    cats = client.get("/api/catalogue/categories").json()
+    wood_cat = next(c for c in cats if "wood" in c["name"].lower())
+
+    # Minimal 1x1 PNG binary
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00"
+        b"\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+
+    r_create = client.post(
+        "/api/catalogue/products/with-photos",
+        headers=admin_hdr,
+        data={
+            "category_id": str(wood_cat["id"]),
+            "sku": "KPC-WD-991",
+            "name": "Atomic Burma Teak Valve Pattern",
+            "pattern_type": "2-Piece Split Wooden Pattern",
+            "material": "Seasoned Burma Teak Wood",
+            "supported_materials": "Seasoned Burma Teak Wood, Pine / Hardwood",
+            "dimensions_mm": "540 x 380 x 260 mm",
+            "tolerance_grade": "IS 1513 Grade-A (±0.25 mm)",
+            "surface_finish": "Shellac Sealed",
+            "application": "Valve Bodies",
+            "base_price_inr": "36000",
+            "lead_time_days": "12",
+            "description": "Created atomically with 2 real PNG photos and zero placeholder SVGs.",
+            "primary_index": "1",
+        },
+        files=[
+            ("files", ("side_view.png", png_bytes, "image/png")),
+            ("files", ("front_hero.png", png_bytes, "image/png")),
+        ],
+    )
+    assert r_create.status_code == 201, r_create.text
+    prod = r_create.json()
+    imgs = prod["images"]
+    assert len(imgs) == 2
+    assert all(".svg" not in (i["image_url"] or "").lower() for i in imgs)
+    # Second uploaded file (primary_index=1) should be primary
+    primary_imgs = [i for i in imgs if i["is_primary"]]
+    assert len(primary_imgs) == 1
+    assert "front_hero.png" in (primary_imgs[0]["alt_text"] or "")
+
+    # Also test standard JSON create -> uploading real PNG auto-purges placeholder SVG
+    r_json = client.post(
+        "/api/catalogue/products",
+        headers=admin_hdr,
+        json={
+            "category_id": wood_cat["id"],
+            "sku": "KPC-WD-992",
+            "name": "SVG Cleanup Test Pattern",
+            "pattern_type": "Split Pattern",
+            "material": "Pine / Hardwood",
+            "dimensions_mm": "300 x 200 x 150 mm",
+            "tolerance_grade": "±0.25 mm",
+            "surface_finish": "Epoxy Coat",
+            "application": "Castings",
+            "base_price_inr": 22000,
+            "lead_time_days": 10,
+            "description": "SVG placeholder should disappear once real image uploads.",
+        },
+    )
+    assert r_json.status_code == 201, r_json.text
+    p2 = r_json.json()
+    assert len(p2["images"]) == 1
+    assert ".svg" in p2["images"][0]["image_url"].lower()
+
+    r_up = client.post(
+        f"/api/catalogue/products/{p2['id']}/images",
+        headers=admin_hdr,
+        files=[("files", ("real_photo.png", png_bytes, "image/png"))],
+    )
+    assert r_up.status_code == 201, r_up.text
+    p2_after = r_up.json()
+    assert len(p2_after["images"]) == 1
+    assert ".svg" not in p2_after["images"][0]["image_url"].lower()
+    assert p2_after["images"][0]["is_primary"] is True
+
+
+
 
 
 
