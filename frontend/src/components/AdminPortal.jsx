@@ -16,7 +16,7 @@ import PasswordInput from './PasswordInput';
 import ChangePasswordCard from './ChangePasswordCard';
 import AdminMediaHub from './AdminMediaHub';
 import JobCardModal from './JobCardModal';
-import Sidebar from './Sidebar';
+import Sidebar, { cleanUserDisplayName } from './Sidebar';
 
 const SETTING_DISPLAY_LABELS = {
   gst_rate_percent: 'Standard GST Slab (HSN 8480)',
@@ -613,7 +613,7 @@ export default function AdminPortal({
         body: fd,
       });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: prodId });
-      setFeedback(`Uploaded ${compressed.length} compressed product photo(s) to database!`);
+      setFeedback(`Uploaded ${compressed.length} compressed product ${compressed.length === 1 ? 'photo' : 'photos'} to database!`);
       await loadAll();
     } catch (err) {
       setFeedback(`Photo Upload Error: ${err.message}`);
@@ -1012,6 +1012,11 @@ export default function AdminPortal({
     },
   ];
 
+  const activeAdminTabLabel =
+    adminSidebarGroups
+      .flatMap((g) => g.items)
+      .find((item) => item.key === tab)?.label || 'Overview & KPIs';
+
   return (
     <div className="kpc-portal-layout">
       <Sidebar
@@ -1028,16 +1033,15 @@ export default function AdminPortal({
         onLogout={onLogout}
       />
       <div className="kpc-portal-main">
-        <div className="kpc-card p-3 p-md-4 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-          <div>
-            <span className="badge bg-kpc-cobalt font-mono">ADMINISTRATION &amp; OPERATIONS PORTAL</span>
-            <h3 className="fw-bold text-kpc-slate mb-0 mt-1">
-              Khodel Pattern Craft Operations{' '}
-              <small className="text-muted fs-6 fw-normal">· {user.full_name}</small>
-            </h3>
+        <div className="kpc-portal-breadcrumb d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-2 mb-3 bg-white border rounded-3 shadow-sm">
+          <div className="d-flex align-items-center gap-2 small">
+            <span className="text-muted fw-semibold">Operations</span>
+            <span className="text-muted">/</span>
+            <span className="fw-bold text-kpc-slate">{activeAdminTabLabel}</span>
+            <span className="text-muted d-none d-md-inline">&middot; {cleanUserDisplayName(user.full_name)}</span>
           </div>
-          <span className="badge bg-light text-kpc-slate border font-mono px-3 py-2">
-            GIDC Unit Status: Operational
+          <span className="badge bg-light text-kpc-slate border font-mono px-2 py-1">
+            <span className="live-dot me-1"></span>GIDC Unit: Operational
           </span>
         </div>
 

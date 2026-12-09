@@ -328,8 +328,8 @@ def ensure_site_media_seeded(db: Session) -> None:
             "subtitle_or_spec": "Mat: Burma Teak | Shrinkage: 1.0% CI | Brass Dowels & Foundry Lacquer Coat",
             "category_tag": "Wooden Tooling",
             "display_order": 1,
-            "file": "wooden-pattern.jpg",
-            "fallback": "wooden-pattern.jpg",
+            "file": "wooden-valve-portfolio.jpg",
+            "fallback": "wooden-valve-portfolio.jpg",
         },
         {
             "section_key": "PORTFOLIO_GALLERY",

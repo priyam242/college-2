@@ -87,7 +87,7 @@ export default function Navbar({
         </div>
 
         {/* Center: Clean Search Bar on Public / Catalogue views only */}
-        {!isPortal && (
+        {!isPortal && viewMode !== 'admin_login' && (
           <form
             className="d-none d-md-flex flex-grow-1 mx-2 mx-lg-4"
             style={{ maxWidth: '460px' }}

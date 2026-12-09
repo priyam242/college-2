@@ -35,7 +35,8 @@ export default function ProductDetailPage({
       ? product.images
       : [{ id: 'primary', image_url: product.image_url, alt_text: product.name, is_primary: true }];
 
-  const [activeImg, setActiveImg] = useState(photos[0]?.image_url || product.image_url);
+  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
+  const [galleryPaused, setGalleryPaused] = useState(false);
   const [zoomModal, setZoomModal] = useState(false);
   const [activeTab, setActiveTab] = useState('specs');
   const [submitting, setSubmitting] = useState(false);
@@ -57,7 +58,7 @@ export default function ProductDetailPage({
   const [cadError, setCadError] = useState('');
 
   useEffect(() => {
-    setActiveImg(photos[0]?.image_url || product.image_url);
+    setActivePhotoIdx(0);
     const parsed = parseDimensions(product.dimensions_mm);
     setOrderType('STANDARD');
     setMaterialPref(defaultMaterialOption(product.material));
@@ -70,6 +71,17 @@ export default function ProductDetailPage({
     setCadError('');
     setNotes('');
   }, [product?.id]);
+
+  useEffect(() => {
+    if (photos.length <= 1 || galleryPaused || zoomModal) return undefined;
+    const id = setInterval(() => {
+      setActivePhotoIdx((idx) => (idx + 1) % photos.length);
+    }, 4500);
+    return () => clearInterval(id);
+  }, [photos.length, galleryPaused, zoomModal]);
+
+  const safePhotoIdx = activePhotoIdx < photos.length ? activePhotoIdx : 0;
+  const activeImg = photos[safePhotoIdx]?.image_url || product.image_url;
 
   const showIndicativePrice = companyInfo?.catalogue_price_mode === 'INDICATIVE_REF';
 
@@ -154,6 +166,8 @@ export default function ProductDetailPage({
             <div
               className="position-relative border rounded overflow-hidden bg-light d-flex align-items-center justify-content-center"
               style={{ aspectRatio: '4 / 3', cursor: 'zoom-in' }}
+              onMouseEnter={() => setGalleryPaused(true)}
+              onMouseLeave={() => setGalleryPaused(false)}
               onClick={() => setZoomModal(true)}
               title="Click to inspect surface finish in full screen"
             >
@@ -166,6 +180,56 @@ export default function ProductDetailPage({
               <span className="position-absolute top-0 start-0 m-2 badge bg-kpc-slate font-mono">
                 {product.category_name || product.pattern_type}
               </span>
+              {photos.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-dark bg-opacity-75 position-absolute top-50 start-0 translate-middle-y ms-2 rounded-circle"
+                    style={{ width: '32px', height: '32px', zIndex: 2 }}
+                    aria-label="Previous product photo"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActivePhotoIdx((idx) => (idx - 1 + photos.length) % photos.length);
+                    }}
+                  >
+                    &lsaquo;
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-dark bg-opacity-75 position-absolute top-50 end-0 translate-middle-y me-2 rounded-circle"
+                    style={{ width: '32px', height: '32px', zIndex: 2 }}
+                    aria-label="Next product photo"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActivePhotoIdx((idx) => (idx + 1) % photos.length);
+                    }}
+                  >
+                    &rsaquo;
+                  </button>
+                  <div
+                    className="position-absolute bottom-0 start-0 m-2 d-flex align-items-center gap-1 bg-dark bg-opacity-75 rounded-pill px-2 py-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {photos.map((img, i) => (
+                      <button
+                        key={img.id || i}
+                        type="button"
+                        aria-label={`View photo ${i + 1}`}
+                        onClick={() => setActivePhotoIdx(i)}
+                        style={{
+                          width: i === safePhotoIdx ? '16px' : '7px',
+                          height: '7px',
+                          borderRadius: '999px',
+                          border: 0,
+                          padding: 0,
+                          backgroundColor: i === safePhotoIdx ? '#F59E0B' : 'rgba(255,255,255,0.55)',
+                          transition: 'all 0.2s ease',
+                        }}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
               <span className="position-absolute bottom-0 end-0 m-2 badge bg-dark bg-opacity-75 font-mono">
                 <i className="bi bi-arrows-fullscreen me-1"></i>Inspect Zoom
               </span>
@@ -178,10 +242,10 @@ export default function ProductDetailPage({
                     key={img.id || idx}
                     type="button"
                     className={`p-1 rounded border bg-white ${
-                      activeImg === img.image_url ? 'border-primary border-2 shadow-sm' : 'border-secondary-subtle'
+                      idx === safePhotoIdx ? 'border-primary border-2 shadow-sm' : 'border-secondary-subtle'
                     }`}
                     style={{ width: '74px', height: '58px' }}
-                    onClick={() => setActiveImg(img.image_url)}
+                    onClick={() => setActivePhotoIdx(idx)}
                   >
                     <img
                       src={img.image_url}

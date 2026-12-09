@@ -1,5 +1,7 @@
+from collections import defaultdict
+import time
 from pathlib import Path
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 from app.auth import (
@@ -23,6 +25,36 @@ from app.schemas import (
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication & Profiles"])
+
+MAX_FAILED_LOGIN_ATTEMPTS = 8
+LOGIN_RATE_WINDOW_SECONDS = 60
+_FAILED_LOGIN_ATTEMPTS: dict[tuple[str, str], list[float]] = defaultdict(list)
+
+
+def clear_login_rate_limits() -> None:
+    """Clear in-memory failed-login counters (used on success and in test isolation)."""
+    _FAILED_LOGIN_ATTEMPTS.clear()
+
+
+def _extract_client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        first_ip = forwarded.split(",")[0].strip()
+        if first_ip:
+            return first_ip
+    return request.client.host if request.client else "unknown"
+
+
+def _prune_attempts(key: tuple[str, str], now: float) -> list[float]:
+    cutoff = now - LOGIN_RATE_WINDOW_SECONDS
+    recent = [ts for ts in _FAILED_LOGIN_ATTEMPTS.get(key, []) if ts >= cutoff]
+    if recent:
+        _FAILED_LOGIN_ATTEMPTS[key] = recent
+    else:
+        _FAILED_LOGIN_ATTEMPTS.pop(key, None)
+    if len(_FAILED_LOGIN_ATTEMPTS) > 2000:
+        _FAILED_LOGIN_ATTEMPTS.clear()
+    return recent
 
 
 def _serialize_user(user: User) -> UserOut:
@@ -220,18 +252,31 @@ def register_customer(payload: UserRegisterRequest, db: Session = Depends(get_db
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(payload: UserLoginRequest, db: Session = Depends(get_db_session)):
+def login(payload: UserLoginRequest, request: Request, db: Session = Depends(get_db_session)):
+    email_norm = payload.email.strip().lower()
+    client_ip = _extract_client_ip(request)
+    rate_key = (client_ip, email_norm)
+    now = time.monotonic()
+    recent_failures = _prune_attempts(rate_key, now)
+    if len(recent_failures) >= MAX_FAILED_LOGIN_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts. Please wait 60 seconds and try again.",
+        )
+
     user = (
         db.query(User)
         .options(joinedload(User.role), joinedload(User.business_profile))
-        .filter(User.email == payload.email.lower())
+        .filter(User.email == email_norm)
         .first()
     )
     if not user or not verify_password(payload.password, user.password_hash):
+        _FAILED_LOGIN_ATTEMPTS[rate_key] = [*recent_failures, now]
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
         )
+    _FAILED_LOGIN_ATTEMPTS.pop(rate_key, None)
     if user.status != "ACTIVE":
         raise HTTPException(status_code=403, detail="Account is disabled")
 

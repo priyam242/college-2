@@ -8,6 +8,7 @@ import ProductDetailPage from './components/ProductDetailPage';
 import CustomerPortal from './components/CustomerPortal';
 import EmployeePortal from './components/EmployeePortal';
 import AdminPortal from './components/AdminPortal';
+import AdminLoginPage from './components/AdminLoginPage';
 import Sidebar from './components/Sidebar';
 
 const HOME_BUNDLE_CACHE_KEY = 'kpc_home_bundle_v1';
@@ -31,7 +32,14 @@ function readInitialHomeBundle() {
 }
 
 function parseInitialRoute(savedUser) {
+  const pathname = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(window.location.search);
+  if (pathname === '/admin-login' || params.get('view') === 'admin-login' || params.get('admin') === 'login') {
+    if (savedUser?.role_name === 'ADMIN') {
+      return { viewMode: 'portal', productId: null, portalTab: 'dashboard' };
+    }
+    return { viewMode: 'admin_login', productId: null, portalTab: null };
+  }
   const prodParam = params.get('product');
   if (prodParam) {
     return { viewMode: 'product', productId: Number(prodParam), portalTab: null };
@@ -59,21 +67,23 @@ function parseInitialRoute(savedUser) {
 }
 
 function buildUrlForState(nextViewMode, productId = null, portalTab = null, activeUser = null) {
-  const basePath = window.location.pathname || '/';
+  if (nextViewMode === 'admin_login') {
+    return '/admin-login';
+  }
   if (nextViewMode === 'product' && productId) {
-    return `${basePath}?product=${productId}`;
+    return `/?product=${productId}`;
   }
   if (nextViewMode === 'portal') {
     const roleSlug = (activeUser?.role_name || 'customer').toLowerCase();
     return portalTab
-      ? `${basePath}?portal=${roleSlug}&tab=${encodeURIComponent(portalTab)}`
-      : `${basePath}?portal=${roleSlug}`;
+      ? `/?portal=${roleSlug}&tab=${encodeURIComponent(portalTab)}`
+      : `/?portal=${roleSlug}`;
   }
   if (nextViewMode && nextViewMode !== 'home') {
     const viewSlug = nextViewMode === 'all_products' ? 'catalogue' : nextViewMode;
-    return `${basePath}?view=${encodeURIComponent(viewSlug)}`;
+    return `/?view=${encodeURIComponent(viewSlug)}`;
   }
-  return basePath;
+  return '/';
 }
 
 export default function App() {
@@ -318,20 +328,18 @@ export default function App() {
     }
 
     notifyToast(`Welcome, ${loggedInUser.full_name}`, 'success');
-    if (loggedInUser.role_name === 'ADMIN' || loggedInUser.role_name === 'EMPLOYEE') {
-      const defTab = loggedInUser.role_name === 'ADMIN' ? 'rfqs' : 'jobs';
-      setViewMode('portal');
-      setRequestedPortalTab({ tab: defTab, ts: Date.now() });
-      pushRouteState('portal', null, defTab, false, loggedInUser);
-    } else if (viewMode === 'custom_rfq') {
-      setRequestedPortalTab({ tab: 'rfq', ts: Date.now() });
-      setViewMode('portal');
-      pushRouteState('portal', null, 'rfq', false, loggedInUser);
-    } else {
-      setRequestedPortalTab({ tab: 'orders', ts: Date.now() });
-      setViewMode('portal');
-      pushRouteState('portal', null, 'orders', false, loggedInUser);
-    }
+    const defTab =
+      loggedInUser.role_name === 'ADMIN'
+        ? 'dashboard'
+        : loggedInUser.role_name === 'EMPLOYEE'
+        ? 'jobs'
+        : viewMode === 'custom_rfq'
+        ? 'rfq'
+        : 'overview';
+    setRequestedPortalTab({ tab: defTab, ts: Date.now() });
+    setViewMode('portal');
+    pushRouteState('portal', null, defTab, true, loggedInUser);
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const loadNotifications = useCallback(async (activeUser) => {
@@ -548,7 +556,14 @@ export default function App() {
       )}
 
       <main className="flex-grow-1">
-        {viewMode === 'portal' && user ? (
+        {viewMode === 'admin_login' ? (
+          <AdminLoginPage
+            currentUser={user}
+            onLoginSuccess={handleAuthSuccess}
+            onBackHome={handleLogoGoHome}
+            onLogout={handleLogout}
+          />
+        ) : viewMode === 'portal' && user ? (
           user.role_name === 'ADMIN' ? (
             <AdminPortal
               user={user}

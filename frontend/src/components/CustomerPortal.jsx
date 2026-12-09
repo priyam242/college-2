@@ -366,6 +366,11 @@ export default function CustomerPortal({
     },
   ];
 
+  const activeCustomerTabLabel =
+    customerSidebarGroups
+      .flatMap((g) => g.items)
+      .find((item) => item.key === tab)?.label || 'Overview';
+
   return (
     <div className="kpc-portal-layout">
       <Sidebar
@@ -382,21 +387,21 @@ export default function CustomerPortal({
         onLogout={onLogout}
       />
       <div className="kpc-portal-main">
-        <div className="kpc-card p-3 p-md-4 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
-          <div>
-            <span className="badge bg-kpc-cobalt font-mono">CUSTOMER B2B PORTAL</span>
-            <h3 className="fw-bold text-kpc-slate mb-0 mt-1">
-              {user.business_profile?.company_name || user.full_name}
-              <small className="text-muted fs-6 ms-2 font-mono">
-                GSTIN: {user.business_profile?.gstin || 'Not Set'}
-              </small>
-            </h3>
+        <div className="kpc-portal-breadcrumb d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-2 mb-3 bg-white border rounded-3 shadow-sm">
+          <div className="d-flex align-items-center gap-2 small">
+            <span className="text-muted fw-semibold">Buyer Portal</span>
+            <span className="text-muted">/</span>
+            <span className="fw-bold text-kpc-slate">{activeCustomerTabLabel}</span>
+            <span className="text-muted d-none d-md-inline">
+              &middot; {user.business_profile?.company_name || user.full_name}
+              {user.business_profile?.gstin ? ` (${user.business_profile.gstin})` : ''}
+            </span>
           </div>
           <a
             href="https://wa.me/919979231737?text=Hello%20KPC,%20I%20am%20following%20up%20on%20my%20B2B%20portal%20order/RFQ."
             target="_blank"
             rel="noreferrer"
-            className="btn btn-sm btn-success"
+            className="btn btn-sm btn-success py-0 px-2"
             title="Direct WhatsApp Quote Desk (+91 9979231737)"
           >
             <i className="bi bi-whatsapp me-1"></i>WhatsApp Engineer

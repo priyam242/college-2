@@ -6,6 +6,169 @@ const PORTFOLIO_FILTERS = ['All', 'Wooden Tooling', 'Metallic CNC', 'Core Boxes'
 const ODHAV_MAPS_URL =
   'https://www.google.com/maps/search/?api=1&query=L%2F564+G.I.D.C.+Estate+Odhav+Ahmedabad+382415';
 
+function ProductCardImageCarousel({ product }) {
+  const photos =
+    product.images && product.images.length > 0
+      ? product.images
+      : [{ id: 'primary', image_url: product.image_url, alt_text: product.name }];
+  const [idx, setIdx] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    setIdx(0);
+  }, [product.id, photos.length]);
+
+  useEffect(() => {
+    if (photos.length <= 1 || paused) return undefined;
+    const t = setInterval(() => {
+      setIdx((i) => (i + 1) % photos.length);
+    }, 4500);
+    return () => clearInterval(t);
+  }, [photos.length, paused]);
+
+  const safeIdx = idx < photos.length ? idx : 0;
+
+  return (
+    <div
+      className="position-relative overflow-hidden"
+      style={{ aspectRatio: '16 / 10' }}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+    >
+      <img
+        src={photos[safeIdx].image_url}
+        alt={photos[safeIdx].alt_text || product.name}
+        className="w-100 h-100 border-bottom kpc-showcase-img"
+        style={{ objectFit: 'cover', background: '#F1F5F9' }}
+      />
+      {photos.length > 1 && (
+        <>
+          <button
+            type="button"
+            className="btn btn-sm btn-dark bg-opacity-75 position-absolute top-50 start-0 translate-middle-y ms-2 rounded-circle p-0 d-flex align-items-center justify-content-center"
+            style={{ width: '26px', height: '26px', zIndex: 2 }}
+            aria-label="Previous photo"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIdx((i) => (i - 1 + photos.length) % photos.length);
+            }}
+          >
+            &lsaquo;
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-dark bg-opacity-75 position-absolute top-50 end-0 translate-middle-y me-2 rounded-circle p-0 d-flex align-items-center justify-content-center"
+            style={{ width: '26px', height: '26px', zIndex: 2 }}
+            aria-label="Next photo"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIdx((i) => (i + 1) % photos.length);
+            }}
+          >
+            &rsaquo;
+          </button>
+          <div
+            className="position-absolute bottom-0 start-50 translate-middle-x mb-2 d-flex align-items-center gap-1 bg-dark bg-opacity-65 rounded-pill px-2 py-1"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {photos.map((ph, dotIdx) => (
+              <button
+                key={ph.id || dotIdx}
+                type="button"
+                aria-label={`Photo ${dotIdx + 1}`}
+                onClick={() => setIdx(dotIdx)}
+                style={{
+                  width: dotIdx === safeIdx ? '14px' : '6px',
+                  height: '6px',
+                  borderRadius: '999px',
+                  border: 0,
+                  padding: 0,
+                  backgroundColor: dotIdx === safeIdx ? '#F59E0B' : 'rgba(255,255,255,0.65)',
+                }}
+              />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function HorizontalMediaSlider({ items, renderCard, testId = 'media-slider' }) {
+  const [startIdx, setStartIdx] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    setStartIdx(0);
+  }, [items.length]);
+
+  useEffect(() => {
+    if (items.length <= 3 || paused) return undefined;
+    const t = setInterval(() => {
+      setStartIdx((i) => (i + 1) % items.length);
+    }, 5000);
+    return () => clearInterval(t);
+  }, [items.length, paused]);
+
+  if (items.length <= 3) {
+    return <div className="row g-4">{items.map((item, idx) => renderCard(item, idx))}</div>;
+  }
+
+  const visibleItems = [0, 1, 2].map((offset) => {
+    const actualIdx = (startIdx + offset) % items.length;
+    return { item: items[actualIdx], actualIdx };
+  });
+
+  return (
+    <div
+      data-testid={testId}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+    >
+      <div className="row g-4">{visibleItems.map(({ item, actualIdx }) => renderCard(item, actualIdx))}</div>
+      <div className="d-flex justify-content-between align-items-center mt-3">
+        <div className="d-flex align-items-center gap-1">
+          {items.map((item, idx) => (
+            <button
+              key={item.id || idx}
+              type="button"
+              aria-label={`Slide ${idx + 1}`}
+              onClick={() => setStartIdx(idx)}
+              style={{
+                width: idx === startIdx ? '20px' : '8px',
+                height: '8px',
+                borderRadius: '999px',
+                border: 0,
+                padding: 0,
+                backgroundColor: idx === startIdx ? '#0284C7' : '#CBD5E1',
+                transition: 'all 0.2s ease',
+              }}
+            />
+          ))}
+        </div>
+        <div className="d-flex gap-2">
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-kpc-slate rounded-pill px-3"
+            aria-label="Scroll previous"
+            onClick={() => setStartIdx((i) => (i - 1 + items.length) % items.length)}
+          >
+            &larr;
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-kpc-slate rounded-pill px-3"
+            aria-label="Scroll next"
+            onClick={() => setStartIdx((i) => (i + 1) % items.length)}
+          >
+            &rarr;
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function VisitorPortal({
   user,
   companyInfo,
@@ -30,6 +193,8 @@ export default function VisitorPortal({
   const [search, setSearch] = useState(externalSearch || '');
   const [selectedCat, setSelectedCat] = useState('');
   const [galleryLightbox, setGalleryLightbox] = useState(null);
+  const [heroIdx, setHeroIdx] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
 
   const [inquiry, setInquiry] = useState({
     name: '',
@@ -106,13 +271,26 @@ export default function VisitorPortal({
     return matchesSearch && matchesCat;
   });
 
-  const heroAsset = mediaAssets.find((m) => m.section_key === 'HERO_BANNER');
+  const heroSlides = mediaAssets.filter((m) => m.section_key === 'HERO_BANNER');
+  const heroAsset = heroSlides.length > 0 ? heroSlides[heroIdx % heroSlides.length] : null;
   const infraItems = mediaAssets.filter((m) => m.section_key === 'INFRASTRUCTURE');
   const portfolioItems = mediaAssets.filter((m) => m.section_key === 'PORTFOLIO_GALLERY');
   const filteredPortfolio =
     portfolioFilter === 'All'
       ? portfolioItems
       : portfolioItems.filter((item) => (item.category_tag || '').toLowerCase() === portfolioFilter.toLowerCase());
+
+  useEffect(() => {
+    setHeroIdx(0);
+  }, [heroSlides.length]);
+
+  useEffect(() => {
+    if (heroSlides.length <= 1 || heroPaused) return undefined;
+    const t = setInterval(() => {
+      setHeroIdx((i) => (i + 1) % heroSlides.length);
+    }, 4500);
+    return () => clearInterval(t);
+  }, [heroSlides.length, heroPaused]);
 
   const showIndicativePrice = companyInfo?.catalogue_price_mode === 'INDICATIVE_REF';
   const resolvedHeroBannerUrl = heroAsset?.image_url || companyInfo?.banner_url || '/images/workshop-hero.jpg';
@@ -137,7 +315,7 @@ export default function VisitorPortal({
 
   const capabilityCards =
     infraItems.length >= 3
-      ? infraItems.slice(0, 3)
+      ? infraItems
       : [
           {
             id: 'cap-vmc',
@@ -251,14 +429,7 @@ export default function VisitorPortal({
                 style={{ cursor: 'pointer' }}
                 onClick={() => onOpenProductDetail?.(p)}
               >
-                <div className="position-relative overflow-hidden" style={{ aspectRatio: '16 / 10' }}>
-                  <img
-                    src={p.image_url}
-                    alt={p.name}
-                    className="w-100 h-100 border-bottom kpc-showcase-img"
-                    style={{ objectFit: 'cover', background: '#F1F5F9' }}
-                  />
-                </div>
+                <ProductCardImageCarousel product={p} />
                 <div className="p-3 d-flex flex-column flex-grow-1">
                   <div className="small text-kpc-cobalt fw-semibold mb-1">
                     {p.category_name || p.pattern_type}
@@ -413,18 +584,69 @@ export default function VisitorPortal({
                   </div>
                 </div>
                 <div className="col-lg-6">
-                  <div className="bg-white rounded-4 overflow-hidden shadow-lg border">
-                    <img
-                      src={resolvedHeroBannerUrl}
-                      alt={heroAsset?.title || 'Khodel Pattern Craft CNC Workshop'}
-                      className="w-100"
-                      style={{ height: '320px', objectFit: 'cover', display: 'block' }}
-                    />
+                  <div
+                    className="bg-white rounded-4 overflow-hidden shadow-lg border"
+                    data-testid="hero-carousel"
+                    onMouseEnter={() => setHeroPaused(true)}
+                    onMouseLeave={() => setHeroPaused(false)}
+                  >
+                    <div className="position-relative">
+                      <img
+                        src={resolvedHeroBannerUrl}
+                        alt={heroAsset?.title || 'Khodel Pattern Craft CNC Workshop'}
+                        className="w-100"
+                        style={{ height: '320px', objectFit: 'cover', display: 'block', transition: 'opacity 0.25s ease' }}
+                      />
+                      {heroSlides.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-dark bg-opacity-75 position-absolute top-50 start-0 translate-middle-y ms-2 rounded-circle p-0 d-flex align-items-center justify-content-center"
+                            style={{ width: '32px', height: '32px' }}
+                            aria-label="Previous Hero Slide"
+                            onClick={() => setHeroIdx((i) => (i - 1 + heroSlides.length) % heroSlides.length)}
+                          >
+                            &lsaquo;
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-dark bg-opacity-75 position-absolute top-50 end-0 translate-middle-y me-2 rounded-circle p-0 d-flex align-items-center justify-content-center"
+                            style={{ width: '32px', height: '32px' }}
+                            aria-label="Next Hero Slide"
+                            onClick={() => setHeroIdx((i) => (i + 1) % heroSlides.length)}
+                          >
+                            &rsaquo;
+                          </button>
+                          <div className="position-absolute bottom-0 start-50 translate-middle-x mb-2 d-flex align-items-center gap-1 bg-dark bg-opacity-65 rounded-pill px-2 py-1">
+                            {heroSlides.map((sl, i) => (
+                              <button
+                                key={sl.id || i}
+                                type="button"
+                                aria-label={`Hero slide ${i + 1}`}
+                                onClick={() => setHeroIdx(i)}
+                                style={{
+                                  width: i === heroIdx % heroSlides.length ? '18px' : '7px',
+                                  height: '7px',
+                                  borderRadius: '999px',
+                                  border: 0,
+                                  padding: 0,
+                                  backgroundColor:
+                                    i === heroIdx % heroSlides.length ? '#F59E0B' : 'rgba(255,255,255,0.6)',
+                                  transition: 'all 0.2s ease',
+                                }}
+                              />
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
                     <div className="px-3 py-2 bg-white border-top d-flex justify-content-between align-items-center small">
-                      <span className="fw-semibold text-kpc-slate">
+                      <span className="fw-semibold text-kpc-slate text-truncate me-2">
                         {heroAsset?.title || 'Odhav G.I.D.C. Precision Machining & Wood Pattern Unit'}
                       </span>
-                      <span className="text-muted font-mono">ISO 2768-f &bull; ±0.05 mm</span>
+                      <span className="text-muted font-mono flex-shrink-0">
+                        {heroAsset?.subtitle_or_spec ? heroAsset.subtitle_or_spec.split('|')[0].trim() : 'ISO 2768-f · ±0.05 mm'}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -453,8 +675,10 @@ export default function VisitorPortal({
                   View Full Work Gallery &rarr;
                 </button>
               </div>
-              <div className="row g-4">
-                {capabilityCards.map((cap) => (
+              <HorizontalMediaSlider
+                items={capabilityCards}
+                testId="infra-carousel"
+                renderCard={(cap) => (
                   <div key={cap.id} className="col-md-4">
                     <div className="kpc-card h-100 overflow-hidden d-flex flex-column">
                       <div style={{ aspectRatio: '16 / 10', overflow: 'hidden' }}>
@@ -471,8 +695,8 @@ export default function VisitorPortal({
                       </div>
                     </div>
                   </div>
-                ))}
-              </div>
+                )}
+              />
             </div>
           </section>
 
@@ -546,8 +770,10 @@ export default function VisitorPortal({
                 No portfolio photos under <strong>{portfolioFilter}</strong>. Select &ldquo;All&rdquo; or upload in Admin Media Hub.
               </div>
             ) : (
-              <div className="row g-4">
-                {filteredPortfolio.map((item, idx) => (
+              <HorizontalMediaSlider
+                items={filteredPortfolio}
+                testId="portfolio-carousel"
+                renderCard={(item, idx) => (
                   <div key={item.id} className="col-md-6 col-lg-4">
                     <div
                       className="kpc-card kpc-product-card h-100 overflow-hidden d-flex flex-column"
@@ -571,8 +797,8 @@ export default function VisitorPortal({
                       </div>
                     </div>
                   </div>
-                ))}
-              </div>
+                )}
+              />
             )}
           </section>
           {renderIndustrialFooter()}

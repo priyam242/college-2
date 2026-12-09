@@ -1521,6 +1521,8 @@ def test_schema_version_short_circuit_and_fast_login_benchmark(client):
     import time
     from sqlalchemy import inspect as sa_inspect
     from app import main as app_main
+    from app.routes.auth import clear_login_rate_limits
+    clear_login_rate_limits()
     from app.database import engine, SessionLocal
     from app.models import SystemSetting
 
@@ -1731,6 +1733,10 @@ def test_native_bcrypt_and_dynamic_schema_migration_v4(monkeypatch):
         finally:
             db.close()
 
+    prev_engine = main_mod.engine
+    prev_session_local = main_mod.SessionLocal
+    prev_overrides = dict(main_mod.app.dependency_overrides)
+
     monkeypatch.setattr(main_mod, "engine", legacy_engine)
     monkeypatch.setattr(main_mod, "SessionLocal", LegacySession)
     monkeypatch.setattr(main_mod, "_BOOTSTRAPPED", False)
@@ -1763,9 +1769,104 @@ def test_native_bcrypt_and_dynamic_schema_migration_v4(monkeypatch):
             assert r_emp.status_code == 200, r_emp.text
     finally:
         main_mod.app.dependency_overrides.clear()
+        main_mod.app.dependency_overrides.update(prev_overrides)
+        main_mod.engine = prev_engine
+        main_mod.SessionLocal = prev_session_local
         legacy_engine.dispose()
         if legacy_db_path.exists():
             legacy_db_path.unlink()
+
+
+def test_login_rate_limit_hero_carousel_and_wood_deduplication_v6(client):
+    """Verify login 429 rate-limiter, multi-slide HERO_BANNER reorder, and v6 distinct wooden pattern images."""
+    from app import main as app_main
+    from app.routes.auth import clear_login_rate_limits
+
+    assert app_main.DB_SCHEMA_VERSION == "2026.12.v6"
+    clear_login_rate_limits()
+
+    # 1. Brute-force rate limiter: 8 failed attempts -> 401, 9th -> 429 Too Many Requests
+    bad_email = "ratelimit-probe@example.com"
+    for idx in range(8):
+        r_bad = client.post("/api/auth/login", json={"email": bad_email, "password": "WrongPassword!"})
+        assert r_bad.status_code == 401, f"Expected 401 on attempt {idx + 1}, got {r_bad.status_code}"
+
+    r_blocked = client.post("/api/auth/login", json={"email": bad_email, "password": "WrongPassword!"})
+    assert r_blocked.status_code == 429, f"Expected 429 on 9th attempt, got {r_blocked.status_code}: {r_blocked.text}"
+    clear_login_rate_limits()
+
+    # Valid admin login still succeeds immediately and lands cleanly
+    admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+
+    # 2. Seed site media & run v6 deduplication repair; prove KPC-WD-101, #2 Woodworking, #1 Wooden Tooling are distinct
+    from app.database import get_db_session
+    from app.seed import ensure_site_media_seeded
+
+    dep_gen = app_main.app.dependency_overrides[get_db_session]()
+    test_db = next(dep_gen)
+    try:
+        ensure_site_media_seeded(test_db)
+        app_main.repair_seeded_media_duplicates_and_order(test_db)
+    finally:
+        try:
+            next(dep_gen)
+        except StopIteration:
+            pass
+
+    r_bundle = client.get("/api/catalogue/home-bundle")
+    assert r_bundle.status_code == 200
+    bundle = r_bundle.json()
+    wd_prod = next(p for p in bundle["products"] if p["sku"] == "KPC-WD-101")
+    infra_wood = next(
+        m for m in bundle["media_assets"]
+        if m["section_key"] == "INFRASTRUCTURE" and m["title"] == "Seasoned Burma Teak & Pine Pattern Shop"
+    )
+    port_wood = next(
+        m for m in bundle["media_assets"]
+        if m["section_key"] == "PORTFOLIO_GALLERY" and m["title"] == "Split Burma Teak Valve Body Master Pattern"
+    )
+    urls = {wd_prod["image_url"], infra_wood["image_url"], port_wood["image_url"]}
+    assert len(urls) == 3, f"Expected 3 distinct wood images, got {urls}"
+    assert port_wood["image_url"].endswith("wooden-valve-portfolio.jpg")
+
+    # 3. Multi-slide HERO_BANNER add + atomic reorder + toggle + delete cleanup
+    svg_slide = b'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#0B132B"/></svg>'
+    r_add = client.post(
+        "/api/media",
+        headers=admin_hdr,
+        data={
+            "section_key": "HERO_BANNER",
+            "title": "Second CNC Line Slide",
+            "subtitle_or_spec": "Twin Spindle VMC Unit",
+            "category_tag": "Plant Banner",
+            "display_order": "2",
+            "is_active": "true",
+        },
+        files={"file": ("hero_slide_2.svg", svg_slide, "image/svg+xml")},
+    )
+    assert r_add.status_code == 201, r_add.text
+    slide2_id = r_add.json()["id"]
+
+    hero_before = [m for m in client.get("/api/catalogue/home-bundle").json()["media_assets"] if m["section_key"] == "HERO_BANNER"]
+    assert len(hero_before) >= 2
+    reversed_ids = list(reversed([m["id"] for m in hero_before]))
+
+    r_reord = client.post(
+        "/api/media/reorder",
+        headers=admin_hdr,
+        json={"section_key": "HERO_BANNER", "ordered_ids": reversed_ids},
+    )
+    assert r_reord.status_code == 200, r_reord.text
+    hero_after = [m for m in client.get("/api/catalogue/home-bundle").json()["media_assets"] if m["section_key"] == "HERO_BANNER"]
+    assert [m["id"] for m in hero_after] == reversed_ids
+
+    r_del = client.delete(f"/api/media/{slide2_id}", headers=admin_hdr)
+    assert r_del.status_code == 200
+    # Restore slide 1 order cleanly
+    first_hero_id = hero_before[0]["id"]
+    client.post("/api/media/reorder", headers=admin_hdr, json={"section_key": "HERO_BANNER", "ordered_ids": [first_hero_id]})
+
 
 
 

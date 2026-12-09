@@ -230,8 +230,26 @@ export default function Sidebar({
             </div>
           )}
           {collapsed && (
-            <span className="badge bg-kpc-cobalt font-mono mx-auto" title={`${role} Workspace`}>
-              {role.slice(0, 3)}
+            <span
+              className="d-inline-flex align-items-center justify-content-center rounded-2 mx-auto text-white"
+              style={{
+                width: '34px',
+                height: '34px',
+                backgroundColor: 'rgba(2, 132, 199, 0.28)',
+                border: '1px solid rgba(56, 189, 248, 0.35)',
+              }}
+              title={`${role} Workspace`}
+              aria-label={`${role} Workspace`}
+            >
+              <i
+                className={`bi ${
+                  role === 'ADMIN'
+                    ? 'bi-shield-check'
+                    : role === 'EMPLOYEE'
+                    ? 'bi-wrench-adjustable'
+                    : 'bi-building-check'
+                }`}
+              ></i>
             </span>
           )}
           <button

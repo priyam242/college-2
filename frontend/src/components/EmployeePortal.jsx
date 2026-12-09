@@ -191,6 +191,11 @@ export default function EmployeePortal({
     },
   ];
 
+  const activeEmpTabLabel =
+    employeeSidebarGroups
+      .flatMap((g) => g.items)
+      .find((item) => item.key === tab)?.label || 'Assigned Shop-Floor Jobs';
+
   return (
     <div className="kpc-portal-layout">
       <Sidebar
@@ -207,14 +212,16 @@ export default function EmployeePortal({
         onLogout={onLogout}
       />
       <div className="kpc-portal-main">
-        <div className="kpc-card p-3 p-md-4 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-          <div>
-            <span className="badge bg-kpc-cobalt font-mono">EMPLOYEE SHOP-FLOOR PORTAL</span>
-            <h4 className="fw-bold text-kpc-slate mb-0 mt-1">
-              {user.full_name} — <span className="text-muted fs-6">{user.department || 'CNC & Pattern Fabrication'}</span>
-            </h4>
+        <div className="kpc-portal-breadcrumb d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-2 mb-3 bg-white border rounded-3 shadow-sm">
+          <div className="d-flex align-items-center gap-2 small">
+            <span className="text-muted fw-semibold">Workshop Floor</span>
+            <span className="text-muted">/</span>
+            <span className="fw-bold text-kpc-slate">{activeEmpTabLabel}</span>
+            <span className="text-muted d-none d-md-inline">
+              &middot; {user.full_name} ({user.department || 'CNC & Pattern Fabrication'})
+            </span>
           </div>
-          <span className="badge bg-light text-kpc-slate border font-mono px-3 py-2">
+          <span className="badge bg-light text-kpc-slate border font-mono px-2 py-1">
             Active Jobs: {jobs.length}
           </span>
         </div>

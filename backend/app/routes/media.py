@@ -3,6 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import RedirectResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.auth import require_roles
@@ -12,6 +13,11 @@ from app.storage import upload_asset_to_supabase
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/media", tags=["Centralized Media Hub"])
+
+
+class MediaReorderRequest(BaseModel):
+    section_key: str
+    ordered_ids: list[int]
 
 VALID_SECTIONS = {"LOGO", "HERO_BANNER", "INFRASTRUCTURE", "PORTFOLIO_GALLERY"}
 ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".svg"}
@@ -190,6 +196,36 @@ async def create_media_asset(
     )
     await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"media_id": asset.id, "section_key": sec})
     return _serialize_media(asset)
+
+
+@router.post("/reorder")
+async def reorder_media_assets(
+    payload: MediaReorderRequest,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    sec = payload.section_key.strip().upper()
+    if sec not in VALID_SECTIONS:
+        raise HTTPException(status_code=400, detail=f"Invalid section_key '{payload.section_key}'")
+    assets = (
+        db.query(SiteMediaAsset)
+        .filter(SiteMediaAsset.section_key == sec)
+        .order_by(SiteMediaAsset.display_order.asc(), SiteMediaAsset.id.asc())
+        .all()
+    )
+    by_id = {a.id: a for a in assets}
+    seen: list[int] = []
+    for aid in payload.ordered_ids:
+        if aid in by_id and aid not in seen:
+            seen.append(aid)
+    for a in assets:
+        if a.id not in seen:
+            seen.append(a.id)
+    for idx, aid in enumerate(seen, start=1):
+        by_id[aid].display_order = idx
+    db.commit()
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"section_key": sec, "reordered": True})
+    return [_serialize_media(by_id[aid]) for aid in seen]
 
 
 @router.put("/{asset_id}")

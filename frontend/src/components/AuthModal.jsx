@@ -119,12 +119,12 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
               </div>
             )}
 
-            {/* Equal 3-Column Segmented Role Switcher */}
+            {/* Equal 2-Column Public Segmented Role Switcher (Customer | Workshop Staff ONLY) */}
             <div
               className="mb-3"
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(3, 1fr)',
+                gridTemplateColumns: 'repeat(2, 1fr)',
                 gap: '6px',
                 padding: '6px',
                 backgroundColor: '#F1F5F9',
@@ -134,7 +134,6 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
               {[
                 { key: 'CUSTOMER', label: 'Customer', icon: 'bi-person-badge' },
                 { key: 'EMPLOYEE', label: 'Workshop Staff', icon: 'bi-wrench-adjustable' },
-                { key: 'ADMIN', label: 'Admin', icon: 'bi-shield-lock' },
               ].map((role) => {
                 const active = loginRole === role.key;
                 return (
@@ -216,9 +215,7 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
               </div>
             ) : (
               <p className="text-muted small mb-3">
-                {loginRole === 'EMPLOYEE'
-                  ? 'Workshop & CNC staff portal — credentials are issued by KPC Admin.'
-                  : 'Plant administration, customer RFQs, quotations, and workshop dispatch.'}
+                Workshop &amp; CNC staff portal — credentials are issued by KPC plant operations.
               </p>
             )}
 
@@ -233,11 +230,7 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
               >
                 <div className="mb-3">
                   <label className="form-label small fw-semibold">
-                    {loginRole === 'EMPLOYEE'
-                      ? 'Workshop Staff Email'
-                      : loginRole === 'ADMIN'
-                      ? 'Administrator Email'
-                      : 'Customer Email'}
+                    {loginRole === 'EMPLOYEE' ? 'Workshop Staff Email' : 'Customer Email'}
                   </label>
                   <input
                     type="email"
@@ -246,9 +239,7 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder={
                       loginRole === 'EMPLOYEE'
-                        ? 'employee@khodelpattern.com'
-                        : loginRole === 'ADMIN'
-                        ? 'admin@khodelpattern.com'
+                        ? 'staff@company.com'
                         : 'customer@company.com'
                     }
                     required
@@ -275,9 +266,7 @@ export default function AuthModal({ show, onClose, onLoginSuccess, initialRole =
                       <span>Signing in...</span>
                     </>
                   ) : (
-                    `Sign In as ${
-                      loginRole === 'ADMIN' ? 'Admin' : loginRole === 'EMPLOYEE' ? 'Workshop Staff' : 'Customer'
-                    }`
+                    `Sign In as ${loginRole === 'EMPLOYEE' ? 'Workshop Staff' : 'Customer'}`
                   )}
                 </button>
               </form>

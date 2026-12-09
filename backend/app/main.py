@@ -53,7 +53,7 @@ from app.ws_manager import ws_manager
 
 logger = logging.getLogger("kpc.main")
 _BOOTSTRAPPED = False
-DB_SCHEMA_VERSION = "2026.12.v4"
+DB_SCHEMA_VERSION = "2026.12.v6"
 
 
 def _default_sql_literal(col, dialect_name: str = "") -> Optional[str]:
@@ -234,10 +234,18 @@ def cleanup_legacy_demo_rows(db: Session) -> dict:
 
 
 def repair_seeded_media_duplicates_and_order(db: Session) -> dict:
-    """Fix legacy duplicate Wood Pattern capability image and keep Portfolio Gallery numbering gap-free."""
+    """Ensure KPC-WD-101, #2 Woodworking, and #1 Wooden Tooling use distinct visuals and gap-free gallery order."""
     from .models import SiteMediaAsset
 
     updated_images = 0
+
+    def _is_seeded_wood_dup(asset: SiteMediaAsset) -> bool:
+        if asset.image_url == "/images/wooden-pattern.jpg":
+            return True
+        if asset.image_url and asset.image_url.startswith("/api/media/") and asset.image_data and len(asset.image_data) == 740872:
+            return True
+        return False
+
     wood_shop = (
         db.query(SiteMediaAsset)
         .filter(
@@ -247,8 +255,27 @@ def repair_seeded_media_duplicates_and_order(db: Session) -> dict:
         .all()
     )
     for asset in wood_shop:
-        if asset.image_data is None and asset.image_url == "/images/wooden-pattern.jpg":
+        if _is_seeded_wood_dup(asset):
             asset.image_url = "/images/portfolio-pump-impeller.jpg"
+            asset.image_data = None
+            asset.mime_type = None
+            asset.external_url = None
+            updated_images += 1
+
+    valve_gallery = (
+        db.query(SiteMediaAsset)
+        .filter(
+            SiteMediaAsset.section_key == "PORTFOLIO_GALLERY",
+            SiteMediaAsset.title == "Split Burma Teak Valve Body Master Pattern",
+        )
+        .all()
+    )
+    for asset in valve_gallery:
+        if _is_seeded_wood_dup(asset):
+            asset.image_url = "/images/wooden-valve-portfolio.jpg"
+            asset.image_data = None
+            asset.mime_type = None
+            asset.external_url = None
             updated_images += 1
 
     reordered_gallery = 0

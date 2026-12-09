@@ -1,10 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
-import { compressImageFile } from '../utils/imageCompressor';
+import { compressImageFile, compressImageFiles } from '../utils/imageCompressor';
 import KPCLogo from './KPCLogo';
 
 const PORTFOLIO_CATEGORIES = ['Wooden Tooling', 'Metallic CNC', 'Core Boxes', 'Quality Inspection'];
+const INFRA_BAY_TAGS = [
+  'Machinery',
+  'Woodworking',
+  'Quality Lab',
+  'CNC / VMC',
+  'Core Box Bay',
+  'Pattern Coating',
+  'Dispatch',
+];
+
+function computeNextOrder(items) {
+  return items.reduce((mx, item) => Math.max(mx, Number(item.display_order) || 0), 0) + 1;
+}
 
 export default function AdminMediaHub({
   mediaAssets,
@@ -17,31 +30,72 @@ export default function AdminMediaHub({
   onUploadProductPhotos,
   onSetPrimaryPhoto,
   onDeleteProductPhoto,
-  onOpenProductPhotoModal,
 }) {
   const [busyId, setBusyId] = useState(null);
   const [editingAsset, setEditingAsset] = useState(null);
   const [portfolioCatFilter, setPortfolioCatFilter] = useState('All');
 
-  // Upload forms for Infrastructure & Portfolio sections
+  // Staged compressed multi-photo previews per product_id
+  const [stagedProductPhotos, setStagedProductPhotos] = useState({});
+  const [dragProdId, setDragProdId] = useState(null);
+
+  const heroAssets = useMemo(
+    () => mediaAssets.filter((m) => m.section_key === 'HERO_BANNER'),
+    [mediaAssets]
+  );
+  const infraAssets = useMemo(
+    () => mediaAssets.filter((m) => m.section_key === 'INFRASTRUCTURE'),
+    [mediaAssets]
+  );
+  const portfolioAssets = useMemo(
+    () => mediaAssets.filter((m) => m.section_key === 'PORTFOLIO_GALLERY'),
+    [mediaAssets]
+  );
+
+  const nextHeroOrder = useMemo(() => computeNextOrder(heroAssets), [heroAssets]);
+  const nextInfraOrder = useMemo(() => computeNextOrder(infraAssets), [infraAssets]);
+  const nextPortfolioOrder = useMemo(() => computeNextOrder(portfolioAssets), [portfolioAssets]);
+
+  const [newHero, setNewHero] = useState({
+    title: '',
+    subtitle_or_spec: '',
+    category_tag: 'Plant Banner',
+    display_order: nextHeroOrder,
+    file: null,
+    previewUrl: '',
+    sizeKb: 0,
+  });
   const [newInfra, setNewInfra] = useState({
     title: '',
     subtitle_or_spec: '',
-    category_tag: 'Machinery',
-    display_order: 1,
+    category_tag: INFRA_BAY_TAGS[0],
+    display_order: nextInfraOrder,
     file: null,
+    previewUrl: '',
+    sizeKb: 0,
   });
   const [newPortfolio, setNewPortfolio] = useState({
     title: '',
     subtitle_or_spec: '',
-    category_tag: 'Wooden Tooling',
-    display_order: 1,
+    category_tag: PORTFOLIO_CATEGORIES[0],
+    display_order: nextPortfolioOrder,
     file: null,
+    previewUrl: '',
+    sizeKb: 0,
   });
 
-  const infraAssets = mediaAssets.filter((m) => m.section_key === 'INFRASTRUCTURE');
-  const portfolioAssets = mediaAssets.filter((m) => m.section_key === 'PORTFOLIO_GALLERY');
-  const heroAssets = mediaAssets.filter((m) => m.section_key === 'HERO_BANNER');
+  useEffect(() => {
+    setNewHero((prev) => ({ ...prev, display_order: nextHeroOrder }));
+  }, [nextHeroOrder]);
+
+  useEffect(() => {
+    setNewInfra((prev) => ({ ...prev, display_order: nextInfraOrder }));
+  }, [nextInfraOrder]);
+
+  useEffect(() => {
+    setNewPortfolio((prev) => ({ ...prev, display_order: nextPortfolioOrder }));
+  }, [nextPortfolioOrder]);
+
   const visiblePortfolio =
     portfolioCatFilter === 'All'
       ? portfolioAssets
@@ -73,6 +127,71 @@ export default function AdminMediaHub({
     }
   };
 
+  const prepareSingleFilePreview = async (rawFile, setter) => {
+    if (!rawFile) {
+      setter((prev) => {
+        if (prev.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+        return { ...prev, file: null, previewUrl: '', sizeKb: 0 };
+      });
+      return;
+    }
+    try {
+      const compressed = await compressImageFile(rawFile);
+      const previewUrl = URL.createObjectURL(compressed);
+      const sizeKb = Math.max(1, Math.round(compressed.size / 1024));
+      setter((prev) => {
+        if (prev.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+        return { ...prev, file: compressed, previewUrl, sizeKb };
+      });
+    } catch (err) {
+      onFeedback(`Image Preview Error: ${err.message}`);
+    }
+  };
+
+  const handleStageProductFiles = async (prodId, fileList) => {
+    if (!fileList || fileList.length === 0) return;
+    try {
+      const compressed = await compressImageFiles(fileList);
+      const items = compressed.map((f) => ({
+        file: f,
+        previewUrl: URL.createObjectURL(f),
+        sizeKb: Math.max(1, Math.round(f.size / 1024)),
+      }));
+      setStagedProductPhotos((prev) => ({
+        ...prev,
+        [prodId]: [...(prev[prodId] || []), ...items],
+      }));
+    } catch (err) {
+      onFeedback(`Photo Selection Error: ${err.message}`);
+    }
+  };
+
+  const handleClearStagedProductPhotos = (prodId) => {
+    const existing = stagedProductPhotos[prodId] || [];
+    existing.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+    setStagedProductPhotos((prev) => {
+      const next = { ...prev };
+      delete next[prodId];
+      return next;
+    });
+  };
+
+  const handleConfirmStagedProductUpload = async (prod) => {
+    const staged = stagedProductPhotos[prod.id] || [];
+    if (staged.length === 0) return;
+    setBusyId(`prod-upload-${prod.id}`);
+    try {
+      await onUploadProductPhotos(
+        prod.id,
+        staged.map((s) => s.file),
+        (prod.images || []).length === 0
+      );
+      handleClearStagedProductPhotos(prod.id);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleCreateMedia = async (e, sectionKey, formState, resetFn) => {
     e.preventDefault();
     if (!formState.file) {
@@ -91,6 +210,7 @@ export default function AdminMediaHub({
       fd.append('is_active', 'true');
       fd.append('file', compressedFile);
       await apiFetch('/api/media', { method: 'POST', body: fd });
+      if (formState.previewUrl) URL.revokeObjectURL(formState.previewUrl);
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { section_key: sectionKey });
       resetFn();
       onFeedback(`Uploaded new ${sectionKey.replace(/_/g, ' ').toLowerCase()} photo.`);
@@ -115,6 +235,31 @@ export default function AdminMediaHub({
       await onRefresh();
     } catch (err) {
       onFeedback(`Replace Error: ${err.message}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleMoveOrder = async (sectionKey, sectionList, currentIdx, direction) => {
+    const swapIdx = currentIdx + direction;
+    if (swapIdx < 0 || swapIdx >= sectionList.length) return;
+    const reordered = [...sectionList];
+    const [moved] = reordered.splice(currentIdx, 1);
+    reordered.splice(swapIdx, 0, moved);
+    setBusyId(`reorder-${moved.id}`);
+    try {
+      await apiFetch('/api/media/reorder', {
+        method: 'POST',
+        body: JSON.stringify({
+          section_key: sectionKey,
+          ordered_ids: reordered.map((x) => x.id),
+        }),
+      });
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', { section_key: sectionKey });
+      onFeedback(`Updated ${sectionKey.replace(/_/g, ' ').toLowerCase()} display order.`);
+      await onRefresh();
+    } catch (err) {
+      onFeedback(`Reorder Error: ${err.message}`);
     } finally {
       setBusyId(null);
     }
@@ -178,7 +323,7 @@ export default function AdminMediaHub({
     }
   };
 
-  const renderSectionAssetCard = (item, allowCategoryTagSelect = false) => (
+  const renderSectionAssetCard = (item, sectionList, idx, sectionKey, allowCategoryTagSelect = false) => (
     <div key={item.id} className="col-md-6 col-xl-4">
       <div className={`border rounded p-2 h-100 d-flex flex-column ${item.is_active ? 'bg-white' : 'bg-light opacity-75'}`}>
         <div className="position-relative mb-2 overflow-hidden rounded border" style={{ aspectRatio: '16 / 10' }}>
@@ -194,7 +339,27 @@ export default function AdminMediaHub({
         <div className="text-muted font-mono mb-2 flex-grow-1" style={{ fontSize: '0.75rem' }}>
           {item.subtitle_or_spec || 'No specification caption set'}
         </div>
-        <div className="d-flex flex-wrap gap-1 pt-2 border-top">
+        <div className="d-flex flex-wrap align-items-center gap-1 pt-2 border-top">
+          <div className="btn-group btn-group-sm" role="group" aria-label="Reorder slide">
+            <button
+              type="button"
+              className="btn btn-outline-secondary py-0 px-1"
+              title="Move earlier"
+              disabled={idx === 0 || busyId === `reorder-${item.id}`}
+              onClick={() => handleMoveOrder(sectionKey, sectionList, idx, -1)}
+            >
+              &larr;
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline-secondary py-0 px-1"
+              title="Move later"
+              disabled={idx >= sectionList.length - 1 || busyId === `reorder-${item.id}`}
+              onClick={() => handleMoveOrder(sectionKey, sectionList, idx, 1)}
+            >
+              &rarr;
+            </button>
+          </div>
           <label className="btn btn-sm btn-outline-kpc-cobalt py-0 mb-0">
             <i className="bi bi-arrow-repeat me-1"></i>
             {busyId === `replace-${item.id}` ? 'Replacing...' : 'Replace'}
@@ -225,6 +390,7 @@ export default function AdminMediaHub({
             className="btn btn-sm btn-outline-danger py-0 ms-auto"
             disabled={busyId === `del-${item.id}`}
             onClick={() => handleDeleteAsset(item)}
+            title="Delete media"
           >
             <i className="bi bi-trash"></i>
           </button>
@@ -235,44 +401,50 @@ export default function AdminMediaHub({
 
   return (
     <div className="d-grid gap-4">
-      {/* Sub-panel 1: Company Logo, Hero Banner & Public Pricing Display */}
+      {/* Sub-panel 1: Company Logo, Multi-Slide Hero Carousel & Public Pricing Display */}
       <div className="kpc-card p-3 p-md-4">
-        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-3 mb-3">
+        <div className="d-flex flex-wrap justify-content-between align-items-start gap-3 border-bottom pb-3 mb-3">
           <div>
-            <span className="badge bg-kpc-cobalt font-mono mb-1">1. BRANDING &amp; HERO BANNER</span>
-            <h5 className="fw-bold text-kpc-slate mb-0">Company Logo, Hero Plant Banner &amp; B2B Price Display</h5>
+            <span className="badge bg-kpc-cobalt font-mono mb-1">1. BRANDING &amp; HERO CAROUSEL</span>
+            <h5 className="fw-bold text-kpc-slate mb-0">Company Logo, Hero Plant Slides &amp; B2B Price Display</h5>
             <small className="text-muted">
-              Centralized control for all visuals shown on the public website and navigation bar.
+              Centralized control for branding and multi-slide Hero showcase on the public homepage.
             </small>
           </div>
-          <div className="btn-group btn-group-sm" role="group" aria-label="Public catalogue price display mode">
-            <button
-              type="button"
-              className={`btn ${priceMode === 'CUSTOM_QUOTE' ? 'btn-kpc-slate' : 'btn-outline-kpc-slate'}`}
-              disabled={busyId === 'price-mode'}
-              onClick={() => handleTogglePriceMode('CUSTOM_QUOTE')}
-            >
-              Custom B2B Quotation
-            </button>
-            <button
-              type="button"
-              className={`btn ${priceMode === 'INDICATIVE_REF' ? 'btn-kpc-amber' : 'btn-outline-kpc-slate'}`}
-              disabled={busyId === 'price-mode'}
-              onClick={() => handleTogglePriceMode('INDICATIVE_REF')}
-            >
-              Indicative Starting Ref
-            </button>
+          <div className="text-md-end">
+            <div className="small fw-bold text-kpc-slate mb-1">Public Catalogue Price Display:</div>
+            <div className="btn-group btn-group-sm mb-1" role="group" aria-label="Public catalogue price display mode">
+              <button
+                type="button"
+                className={`btn ${priceMode === 'CUSTOM_QUOTE' ? 'btn-kpc-slate' : 'btn-outline-kpc-slate'}`}
+                disabled={busyId === 'price-mode'}
+                onClick={() => handleTogglePriceMode('CUSTOM_QUOTE')}
+              >
+                Custom B2B Quotation
+              </button>
+              <button
+                type="button"
+                className={`btn ${priceMode === 'INDICATIVE_REF' ? 'btn-kpc-amber' : 'btn-outline-kpc-slate'}`}
+                disabled={busyId === 'price-mode'}
+                onClick={() => handleTogglePriceMode('INDICATIVE_REF')}
+              >
+                Indicative Starting Ref
+              </button>
+            </div>
+            <div className="text-muted" style={{ fontSize: '0.73rem' }}>
+              Controls whether visitors see &ldquo;Price on Drawing &amp; Size&rdquo; or indicative base prices on public cards.
+            </div>
           </div>
         </div>
 
-        <div className="row g-3">
-          <div className="col-md-5">
+        <div className="row g-3 mb-3">
+          <div className="col-md-4">
             <div className="border rounded p-3 bg-light h-100 d-flex flex-column justify-content-between">
               <div className="d-flex align-items-center gap-3 mb-3">
                 <KPCLogo size={54} customLogoUrl={companyInfo?.logo_url} />
                 <div>
                   <div className="fw-bold text-kpc-slate">Company Brand Emblem</div>
-                  <div className="small text-muted">Shown in Navbar &amp; Hero Partner card</div>
+                  <div className="small text-muted">Shown in Navbar &amp; Auth header</div>
                 </div>
               </div>
               <div className="d-flex gap-2">
@@ -294,49 +466,93 @@ export default function AdminMediaHub({
             </div>
           </div>
 
-          <div className="col-md-7">
-            <div className="border rounded p-3 bg-light h-100">
-              <div className="row g-3 align-items-center">
-                <div className="col-sm-5">
-                  <img
-                    src={heroAssets[0]?.image_url || companyInfo?.banner_url || '/images/workshop-hero.jpg'}
-                    alt="Hero Workshop Banner"
-                    className="w-100 rounded border"
-                    style={{ height: '120px', objectFit: 'cover' }}
+          <div className="col-md-8">
+            <form
+              onSubmit={(e) =>
+                handleCreateMedia(e, 'HERO_BANNER', newHero, () =>
+                  setNewHero({
+                    title: '',
+                    subtitle_or_spec: '',
+                    category_tag: 'Plant Banner',
+                    display_order: nextHeroOrder,
+                    file: null,
+                    previewUrl: '',
+                    sizeKb: 0,
+                  })
+                )
+              }
+              className="border rounded p-3 bg-light h-100"
+            >
+              <div className="d-flex justify-content-between align-items-center mb-2">
+                <div className="fw-bold text-kpc-slate small">
+                  <i className="bi bi-plus-circle text-kpc-cobalt me-1"></i>+ Add Hero Slide (Carousel Active when 2+ Slides)
+                </div>
+                <span className="badge bg-white text-kpc-slate border font-mono">
+                  {heroAssets.length} {heroAssets.length === 1 ? 'Slide' : 'Slides'}
+                </span>
+              </div>
+              <div className="row g-2 align-items-end">
+                <div className="col-md-4">
+                  <label className="form-label small fw-semibold mb-1">Slide Headline *</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    placeholder="e.g. 5-Axis CNC Pattern Shop"
+                    value={newHero.title}
+                    onChange={(e) => setNewHero({ ...newHero, title: e.target.value })}
+                    required
                   />
                 </div>
-                <div className="col-sm-7">
-                  <div className="fw-bold text-kpc-slate mb-1">Primary Hero Workshop Banner</div>
-                  <div className="small text-muted mb-2">
-                    Displayed prominently in Section 1 of the public storefront.
-                  </div>
-                  <div className="d-flex flex-wrap gap-2">
-                    <label className="btn btn-sm btn-kpc-cobalt mb-0">
-                      <i className="bi bi-image me-1"></i>Replace Hero Banner
-                      <input
-                        type="file"
-                        accept=".jpg,.jpeg,.png,.webp,.svg"
-                        hidden
-                        onChange={(e) => {
-                          const file = e.target.files[0];
-                          if (!file) return;
-                          if (heroAssets[0]) {
-                            handleReplaceImage(heroAssets[0].id, file);
-                          }
-                          onUploadCompanyMedia('banner', file);
-                        }}
-                      />
-                    </label>
-                    {companyInfo?.banner_url && (
-                      <button className="btn btn-sm btn-outline-danger" onClick={() => onDeleteCompanyMedia('banner')}>
-                        Revert Banner
-                      </button>
-                    )}
-                  </div>
+                <div className="col-md-4">
+                  <label className="form-label small fw-semibold mb-1">Caption / Spec Tag</label>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    placeholder="e.g. ISO 2768-f · ±0.05 mm"
+                    value={newHero.subtitle_or_spec}
+                    onChange={(e) => setNewHero({ ...newHero, subtitle_or_spec: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-1">
+                  <label className="form-label small fw-semibold mb-1">Order</label>
+                  <input
+                    type="number"
+                    min={1}
+                    className="form-control form-control-sm font-mono"
+                    value={newHero.display_order}
+                    onChange={(e) => setNewHero({ ...newHero, display_order: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="col-md-3">
+                  <label className="form-label small fw-semibold mb-1">Slide Image</label>
+                  <input
+                    type="file"
+                    accept=".jpg,.jpeg,.png,.webp,.svg"
+                    className="form-control form-control-sm"
+                    onChange={(e) => prepareSingleFilePreview(e.target.files[0], setNewHero)}
+                    required
+                  />
                 </div>
               </div>
-            </div>
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
+                {newHero.previewUrl ? (
+                  <div className="d-flex align-items-center gap-2 bg-white border rounded px-2 py-1 small">
+                    <img src={newHero.previewUrl} alt="Hero slide preview" className="rounded" style={{ width: '48px', height: '32px', objectFit: 'cover' }} />
+                    <span className="font-mono text-success fw-semibold">{newHero.sizeKb} KB ready</span>
+                  </div>
+                ) : (
+                  <small className="text-muted">Auto-compressed under 2 MB before upload.</small>
+                )}
+                <button type="submit" disabled={busyId === 'create-HERO_BANNER'} className="btn btn-sm btn-kpc-cobalt">
+                  {busyId === 'create-HERO_BANNER' ? 'Uploading...' : '+ Add Hero Slide'}
+                </button>
+              </div>
+            </form>
           </div>
+        </div>
+
+        <div className="row g-3">
+          {heroAssets.map((item, idx) => renderSectionAssetCard(item, heroAssets, idx, 'HERO_BANNER', false))}
         </div>
       </div>
 
@@ -347,87 +563,143 @@ export default function AdminMediaHub({
             <span className="badge bg-kpc-slate font-mono mb-1">2. PRODUCT CATALOGUE PHOTOS</span>
             <h5 className="fw-bold text-kpc-slate mb-0">Standard &amp; Custom Pattern Product Images ({products.length})</h5>
           </div>
-          <small className="text-muted">Upload, set primary thumbnail, or delete product gallery images directly here.</small>
+          <small className="text-muted">
+            Select or drop multiple photos at once, preview compressed KB sizes, set primary thumbnail, or delete.
+          </small>
         </div>
 
         <div className="row g-3">
-          {products.map((p) => (
-            <div key={p.id} className="col-md-6 col-xl-4">
-              <div className="border rounded p-3 bg-white h-100 d-flex flex-column">
-                <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
-                  <div>
-                    <span className="badge bg-kpc-slate font-mono">{p.sku}</span>
-                    <div className="fw-bold text-kpc-slate small mt-1">{p.name}</div>
+          {products.map((p) => {
+            const imgCount = (p.images || []).length;
+            const staged = stagedProductPhotos[p.id] || [];
+            return (
+              <div key={p.id} className="col-md-6 col-xl-4">
+                <div
+                  className={`border rounded p-3 bg-white h-100 d-flex flex-column ${
+                    dragProdId === p.id ? 'border-primary border-2 bg-light' : ''
+                  }`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragProdId(p.id);
+                  }}
+                  onDragLeave={() => setDragProdId(null)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragProdId(null);
+                    handleStageProductFiles(p.id, e.dataTransfer.files);
+                  }}
+                >
+                  <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
+                    <div>
+                      <span className="badge bg-kpc-slate font-mono">{p.sku}</span>
+                      <div className="fw-bold text-kpc-slate small mt-1">{p.name}</div>
+                    </div>
+                    <span className="badge bg-light text-kpc-slate border font-mono">
+                      {imgCount} {imgCount === 1 ? 'Photo' : 'Photos'}
+                    </span>
                   </div>
-                  <span className="badge bg-light text-kpc-slate border font-mono">
-                    {(p.images || []).length} photo(s)
-                  </span>
-                </div>
 
-                <div className="d-flex gap-2 overflow-auto pb-2 mb-2">
-                  {(p.images || []).map((img) => (
-                    <div
-                      key={img.id}
-                      className={`border rounded p-1 flex-shrink-0 ${img.is_primary ? 'border-primary border-2 bg-light' : ''}`}
-                      style={{ width: '108px' }}
-                    >
-                      <img
-                        src={img.image_url}
-                        alt={img.alt_text || p.name}
-                        className="w-100 rounded mb-1"
-                        style={{ height: '64px', objectFit: 'cover' }}
-                      />
-                      <div className="d-flex gap-1">
-                        {!img.is_primary ? (
+                  <div className="d-flex gap-2 overflow-auto pb-2 mb-2">
+                    {(p.images || []).map((img) => (
+                      <div
+                        key={img.id}
+                        className={`border rounded p-1 flex-shrink-0 ${img.is_primary ? 'border-primary border-2 bg-light' : ''}`}
+                        style={{ width: '108px' }}
+                      >
+                        <img
+                          src={img.image_url}
+                          alt={img.alt_text || p.name}
+                          className="w-100 rounded mb-1"
+                          style={{ height: '64px', objectFit: 'cover' }}
+                        />
+                        <div className="d-flex gap-1">
+                          {!img.is_primary ? (
+                            <button
+                              type="button"
+                              className="btn btn-outline-kpc-cobalt py-0 px-1 flex-grow-1"
+                              style={{ fontSize: '0.68rem' }}
+                              onClick={() => onSetPrimaryPhoto(p.id, img.id)}
+                            >
+                              Set Primary
+                            </button>
+                          ) : (
+                            <span className="badge bg-kpc-cobalt flex-grow-1" style={{ fontSize: '0.65rem' }}>
+                              Primary
+                            </span>
+                          )}
                           <button
                             type="button"
-                            className="btn btn-outline-kpc-cobalt py-0 px-1 flex-grow-1"
+                            className="btn btn-outline-danger py-0 px-1"
                             style={{ fontSize: '0.68rem' }}
-                            onClick={() => onSetPrimaryPhoto(p.id, img.id)}
+                            onClick={() => onDeleteProductPhoto(p.id, img.id)}
+                            title="Delete photo"
                           >
-                            Primary
+                            <i className="bi bi-trash"></i>
                           </button>
-                        ) : (
-                          <span className="badge bg-kpc-cobalt flex-grow-1" style={{ fontSize: '0.65rem' }}>
-                            Primary
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {staged.length > 0 && (
+                    <div className="border rounded p-2 bg-light mb-2">
+                      <div className="d-flex justify-content-between align-items-center mb-1">
+                        <span className="small fw-semibold text-kpc-slate">
+                          Staged ({staged.length}) ·{' '}
+                          <span className="font-mono text-success">
+                            {staged.reduce((sum, s) => sum + s.sizeKb, 0)} KB
                           </span>
-                        )}
+                        </span>
                         <button
                           type="button"
-                          className="btn btn-outline-danger py-0 px-1"
-                          style={{ fontSize: '0.68rem' }}
-                          onClick={() => onDeleteProductPhoto(p.id, img.id)}
-                          title="Delete photo"
+                          className="btn btn-link btn-sm p-0 text-danger text-decoration-none"
+                          onClick={() => handleClearStagedProductPhotos(p.id)}
                         >
-                          <i className="bi bi-trash"></i>
+                          Clear
                         </button>
                       </div>
+                      <div className="d-flex gap-1 overflow-auto mb-2">
+                        {staged.map((st, idx) => (
+                          <div key={idx} className="position-relative flex-shrink-0 border rounded bg-white p-1" style={{ width: '64px' }}>
+                            <img src={st.previewUrl} alt="Staged preview" className="w-100 rounded" style={{ height: '42px', objectFit: 'cover' }} />
+                            <div className="font-mono text-center text-muted" style={{ fontSize: '0.62rem' }}>
+                              {st.sizeKb} KB
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === `prod-upload-${p.id}`}
+                        className="btn btn-sm btn-kpc-amber w-100 fw-semibold"
+                        onClick={() => handleConfirmStagedProductUpload(p)}
+                      >
+                        {busyId === `prod-upload-${p.id}`
+                          ? 'Uploading...'
+                          : `Upload ${staged.length} ${staged.length === 1 ? 'Photo' : 'Photos'}`}
+                      </button>
                     </div>
-                  ))}
-                </div>
+                  )}
 
-                <div className="d-flex gap-2 mt-auto pt-2 border-top">
-                  <label className="btn btn-sm btn-kpc-cobalt flex-grow-1 mb-0">
-                    <i className="bi bi-plus-circle me-1"></i>Add Photo
-                    <input
-                      type="file"
-                      accept=".jpg,.jpeg,.png,.webp,.svg"
-                      multiple
-                      hidden
-                      onChange={(e) => onUploadProductPhotos(p.id, e.target.files, (p.images || []).length === 0)}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-kpc-slate"
-                    onClick={() => onOpenProductPhotoModal(p.id)}
-                  >
-                    Bulk Manager
-                  </button>
+                  <div className="mt-auto pt-2 border-top">
+                    <label className="btn btn-sm btn-kpc-cobalt w-100 mb-0">
+                      <i className="bi bi-plus-circle me-1"></i>+ Add Photo (Multi-Select / Drop)
+                      <input
+                        type="file"
+                        accept=".jpg,.jpeg,.png,.webp,.svg"
+                        multiple
+                        hidden
+                        onChange={(e) => {
+                          handleStageProductFiles(p.id, e.target.files);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -443,59 +715,94 @@ export default function AdminMediaHub({
         <form
           onSubmit={(e) =>
             handleCreateMedia(e, 'INFRASTRUCTURE', newInfra, () =>
-              setNewInfra({ title: '', subtitle_or_spec: '', category_tag: 'Machinery', display_order: infraAssets.length + 1, file: null })
+              setNewInfra({
+                title: '',
+                subtitle_or_spec: '',
+                category_tag: INFRA_BAY_TAGS[0],
+                display_order: nextInfraOrder,
+                file: null,
+                previewUrl: '',
+                sizeKb: 0,
+              })
             )
           }
-          className="row g-2 align-items-end p-3 rounded bg-light border mb-3"
+          className="p-3 rounded bg-light border mb-3"
         >
-          <div className="col-md-3">
-            <label className="form-label small fw-semibold mb-1">Bay / Machine Title</label>
-            <input
-              type="text"
-              className="form-control form-control-sm"
-              placeholder="e.g. 5-Axis VMC Bed #2"
-              value={newInfra.title}
-              onChange={(e) => setNewInfra({ ...newInfra, title: e.target.value })}
-              required
-            />
+          <div className="row g-2 align-items-end">
+            <div className="col-md-3">
+              <label className="form-label small fw-semibold mb-1">Bay / Machine Title</label>
+              <input
+                type="text"
+                className="form-control form-control-sm"
+                placeholder="e.g. 5-Axis VMC Bed #2"
+                value={newInfra.title}
+                onChange={(e) => setNewInfra({ ...newInfra, title: e.target.value })}
+                required
+              />
+            </div>
+            <div className="col-md-3">
+              <label className="form-label small fw-semibold mb-1">Technical Specs / Bed Capacity</label>
+              <input
+                type="text"
+                className="form-control form-control-sm"
+                placeholder="e.g. Bed: 1400x800mm | ±0.02mm"
+                value={newInfra.subtitle_or_spec}
+                onChange={(e) => setNewInfra({ ...newInfra, subtitle_or_spec: e.target.value })}
+              />
+            </div>
+            <div className="col-md-2">
+              <label className="form-label small fw-semibold mb-1">Bay Tag</label>
+              <select
+                className="form-select form-select-sm"
+                value={newInfra.category_tag}
+                onChange={(e) => setNewInfra({ ...newInfra, category_tag: e.target.value })}
+              >
+                {INFRA_BAY_TAGS.map((tag) => (
+                  <option key={tag} value={tag}>
+                    {tag}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="col-md-1">
+              <label className="form-label small fw-semibold mb-1">Order</label>
+              <input
+                type="number"
+                min={1}
+                className="form-control form-control-sm font-mono"
+                value={newInfra.display_order}
+                onChange={(e) => setNewInfra({ ...newInfra, display_order: Number(e.target.value) })}
+              />
+            </div>
+            <div className="col-md-2">
+              <label className="form-label small fw-semibold mb-1">Image File</label>
+              <input
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,.svg"
+                className="form-control form-control-sm"
+                onChange={(e) => prepareSingleFilePreview(e.target.files[0], setNewInfra)}
+                required
+              />
+            </div>
+            <div className="col-md-1">
+              <button type="submit" disabled={busyId === 'create-INFRASTRUCTURE'} className="btn btn-sm btn-kpc-cobalt w-100">
+                {busyId === 'create-INFRASTRUCTURE' ? '...' : 'Upload'}
+              </button>
+            </div>
           </div>
-          <div className="col-md-4">
-            <label className="form-label small fw-semibold mb-1">Technical Specs / Bed Capacity</label>
-            <input
-              type="text"
-              className="form-control form-control-sm"
-              placeholder="e.g. Bed: 1400x800mm | ±0.02mm | .STEP CAM"
-              value={newInfra.subtitle_or_spec}
-              onChange={(e) => setNewInfra({ ...newInfra, subtitle_or_spec: e.target.value })}
-            />
-          </div>
-          <div className="col-md-2">
-            <label className="form-label small fw-semibold mb-1">Bay Tag</label>
-            <input
-              type="text"
-              className="form-control form-control-sm"
-              value={newInfra.category_tag}
-              onChange={(e) => setNewInfra({ ...newInfra, category_tag: e.target.value })}
-            />
-          </div>
-          <div className="col-md-2">
-            <label className="form-label small fw-semibold mb-1">Image File</label>
-            <input
-              type="file"
-              accept=".jpg,.jpeg,.png,.webp,.svg"
-              className="form-control form-control-sm"
-              onChange={(e) => setNewInfra({ ...newInfra, file: e.target.files[0] || null })}
-              required
-            />
-          </div>
-          <div className="col-md-1">
-            <button type="submit" disabled={busyId === 'create-INFRASTRUCTURE'} className="btn btn-sm btn-kpc-cobalt w-100">
-              {busyId === 'create-INFRASTRUCTURE' ? '...' : 'Upload'}
-            </button>
-          </div>
+          {newInfra.previewUrl && (
+            <div className="d-inline-flex align-items-center gap-2 bg-white border rounded px-2 py-1 mt-2 small">
+              <img src={newInfra.previewUrl} alt="Infra preview" className="rounded" style={{ width: '48px', height: '32px', objectFit: 'cover' }} />
+              <span className="font-mono text-success fw-semibold">Compressed: {newInfra.sizeKb} KB</span>
+            </div>
+          )}
         </form>
 
-        <div className="row g-3">{infraAssets.map((item) => renderSectionAssetCard(item, false))}</div>
+        <div className="row g-3">
+          {infraAssets.map((item, idx) =>
+            renderSectionAssetCard(item, infraAssets, idx, 'INFRASTRUCTURE', false)
+          )}
+        </div>
       </div>
 
       {/* Sub-panel 4: Completed Work / Portfolio Gallery Photos */}
@@ -525,77 +832,92 @@ export default function AdminMediaHub({
               setNewPortfolio({
                 title: '',
                 subtitle_or_spec: '',
-                category_tag: 'Wooden Tooling',
-                display_order: portfolioAssets.length + 1,
+                category_tag: PORTFOLIO_CATEGORIES[0],
+                display_order: nextPortfolioOrder,
                 file: null,
+                previewUrl: '',
+                sizeKb: 0,
               })
             )
           }
-          className="row g-2 align-items-end p-3 rounded bg-light border mb-3"
+          className="p-3 rounded bg-light border mb-3"
         >
-          <div className="col-md-3">
-            <label className="form-label small fw-semibold mb-1">Project / Tooling Title</label>
-            <input
-              type="text"
-              className="form-control form-control-sm"
-              placeholder="e.g. Slurry Pump Volute Pattern"
-              value={newPortfolio.title}
-              onChange={(e) => setNewPortfolio({ ...newPortfolio, title: e.target.value })}
-              required
-            />
+          <div className="row g-2 align-items-end">
+            <div className="col-md-3">
+              <label className="form-label small fw-semibold mb-1">Project / Tooling Title</label>
+              <input
+                type="text"
+                className="form-control form-control-sm"
+                placeholder="e.g. Slurry Pump Volute Pattern"
+                value={newPortfolio.title}
+                onChange={(e) => setNewPortfolio({ ...newPortfolio, title: e.target.value })}
+                required
+              />
+            </div>
+            <div className="col-md-3">
+              <label className="form-label small fw-semibold mb-1">Caption / Material &amp; Tol Spec</label>
+              <input
+                type="text"
+                className="form-control form-control-sm"
+                placeholder="e.g. Burma Teak | 1.0% CI Shrinkage"
+                value={newPortfolio.subtitle_or_spec}
+                onChange={(e) => setNewPortfolio({ ...newPortfolio, subtitle_or_spec: e.target.value })}
+              />
+            </div>
+            <div className="col-md-2">
+              <label className="form-label small fw-semibold mb-1">Gallery Category</label>
+              <select
+                className="form-select form-select-sm"
+                value={newPortfolio.category_tag}
+                onChange={(e) => setNewPortfolio({ ...newPortfolio, category_tag: e.target.value })}
+              >
+                {PORTFOLIO_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="col-md-1">
+              <label className="form-label small fw-semibold mb-1">Order</label>
+              <input
+                type="number"
+                min={1}
+                className="form-control form-control-sm font-mono"
+                value={newPortfolio.display_order}
+                onChange={(e) => setNewPortfolio({ ...newPortfolio, display_order: Number(e.target.value) })}
+              />
+            </div>
+            <div className="col-md-2">
+              <label className="form-label small fw-semibold mb-1">Photo File</label>
+              <input
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,.svg"
+                className="form-control form-control-sm"
+                onChange={(e) => prepareSingleFilePreview(e.target.files[0], setNewPortfolio)}
+                required
+              />
+            </div>
+            <div className="col-md-1">
+              <button type="submit" disabled={busyId === 'create-PORTFOLIO_GALLERY'} className="btn btn-sm btn-kpc-amber w-100">
+                {busyId === 'create-PORTFOLIO_GALLERY' ? '...' : 'Add'}
+              </button>
+            </div>
           </div>
-          <div className="col-md-3">
-            <label className="form-label small fw-semibold mb-1">Caption / Material &amp; Tol Spec</label>
-            <input
-              type="text"
-              className="form-control form-control-sm"
-              placeholder="e.g. Burma Teak | 1.0% CI Shrinkage"
-              value={newPortfolio.subtitle_or_spec}
-              onChange={(e) => setNewPortfolio({ ...newPortfolio, subtitle_or_spec: e.target.value })}
-            />
-          </div>
-          <div className="col-md-2">
-            <label className="form-label small fw-semibold mb-1">Gallery Category</label>
-            <select
-              className="form-select form-select-sm"
-              value={newPortfolio.category_tag}
-              onChange={(e) => setNewPortfolio({ ...newPortfolio, category_tag: e.target.value })}
-            >
-              {PORTFOLIO_CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="col-md-1">
-            <label className="form-label small fw-semibold mb-1">Order</label>
-            <input
-              type="number"
-              min={1}
-              className="form-control form-control-sm font-mono"
-              value={newPortfolio.display_order}
-              onChange={(e) => setNewPortfolio({ ...newPortfolio, display_order: Number(e.target.value) })}
-            />
-          </div>
-          <div className="col-md-2">
-            <label className="form-label small fw-semibold mb-1">Photo File</label>
-            <input
-              type="file"
-              accept=".jpg,.jpeg,.png,.webp,.svg"
-              className="form-control form-control-sm"
-              onChange={(e) => setNewPortfolio({ ...newPortfolio, file: e.target.files[0] || null })}
-              required
-            />
-          </div>
-          <div className="col-md-1">
-            <button type="submit" disabled={busyId === 'create-PORTFOLIO_GALLERY'} className="btn btn-sm btn-kpc-amber w-100">
-              {busyId === 'create-PORTFOLIO_GALLERY' ? '...' : 'Add'}
-            </button>
-          </div>
+          {newPortfolio.previewUrl && (
+            <div className="d-inline-flex align-items-center gap-2 bg-white border rounded px-2 py-1 mt-2 small">
+              <img src={newPortfolio.previewUrl} alt="Portfolio preview" className="rounded" style={{ width: '48px', height: '32px', objectFit: 'cover' }} />
+              <span className="font-mono text-success fw-semibold">Compressed: {newPortfolio.sizeKb} KB</span>
+            </div>
+          )}
         </form>
 
-        <div className="row g-3">{visiblePortfolio.map((item) => renderSectionAssetCard(item, true))}</div>
+        <div className="row g-3">
+          {visiblePortfolio.map((item) => {
+            const fullIdx = portfolioAssets.findIndex((a) => a.id === item.id);
+            return renderSectionAssetCard(item, portfolioAssets, fullIdx, 'PORTFOLIO_GALLERY', true);
+          })}
+        </div>
       </div>
 
       {/* Edit Media Metadata Modal */}
@@ -629,7 +951,7 @@ export default function AdminMediaHub({
                 </div>
                 <div className="row g-2">
                   <div className="col-7">
-                    <label className="form-label small fw-semibold mb-1">Category Tag</label>
+                    <label className="form-label small fw-semibold mb-1">Category / Bay Tag</label>
                     {editingAsset.allowCategoryTagSelect ? (
                       <select
                         className="form-select form-select-sm"
@@ -639,6 +961,18 @@ export default function AdminMediaHub({
                         {PORTFOLIO_CATEGORIES.map((c) => (
                           <option key={c} value={c}>
                             {c}
+                          </option>
+                        ))}
+                      </select>
+                    ) : editingAsset.section_key === 'INFRASTRUCTURE' ? (
+                      <select
+                        className="form-select form-select-sm"
+                        value={editingAsset.category_tag || INFRA_BAY_TAGS[0]}
+                        onChange={(e) => setEditingAsset({ ...editingAsset, category_tag: e.target.value })}
+                      >
+                        {INFRA_BAY_TAGS.map((tag) => (
+                          <option key={tag} value={tag}>
+                            {tag}
                           </option>
                         ))}
                       </select>
