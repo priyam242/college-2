@@ -1,55 +1,58 @@
 ================================================================================
-KHODEL PATTERN CRAFT — SMART 2-DOOR AUTH GATE, SPEEDUP & CUSTOMER UI FIX PROOF
+KHODEL PATTERN CRAFT — CLEAN PRODUCT UX, 100% DYNAMIC ADMIN CONTROL & PRIVACY LOCK PROOF
 ================================================================================
 
-1. 2-DOOR ROLE-LOCKED LOGIN GATE & 1-TRIP INLINE BOOTSTRAP
-   - AuthModal.jsx keeps ONLY 2 equal segmented tabs: Customer | Workshop Staff
-     (no Admin tab in public login modal; /admin-login preserved as optional alias).
-   - POST /api/auth/login enforces strict login_portal separation:
-     * Door 1 (login_portal="CUSTOMER"): Allows ONLY CUSTOMER. ADMIN & EMPLOYEE
-       are rejected with HTTP 403 ("Invalid Customer account credentials.").
-     * Door 2 (login_portal="EMPLOYEE"): Allows BOTH EMPLOYEE and ADMIN (routes
-       EMPLOYEE -> Assigned Shop-Floor Jobs; ADMIN -> Overview & KPIs). CUSTOMER
-       is rejected with HTTP 403 ("Customer accounts must sign in using the Customer tab.").
-   - TokenResponse returns "initial_bootstrap" computed in the same DB session on
-     /api/auth/login & /api/auth/register; AdminPortal, CustomerPortal, and
-     EmployeePortal hydrate synchronously in 0ms without a second /api/bootstrap/* call.
-   - AuthModal silently pre-warms /api/health when opened.
+1. CLEAN, LOGICAL PRODUCT DETAIL PAGE (frontend/src/components/ProductDetailPage.jsx)
+   - Top Header + 4-Tile Key Spec Summary Grid:
+     * Category badge + SKU, Pattern Title, concise 2-line industrial summary, and
+       4 tiles: Standard Dimensions, Build Accuracy, Dispatch Lead Time, Price / Billing.
+   - Logical Standard vs Custom Mode Switcher:
+     * Standard Pattern (As Shown) [Default]: displays ONLY Pattern Material selector
+       (populated dynamically from Product.supported_materials) + Quantity (- 1 +) stepper.
+       Hides Upload Drawing, Notes / Requirements, L x W x H, and Advanced Specs completely.
+     * Custom Size / My Drawing: reveals Required Dimensions (L x W x H mm), Drawing/Photo
+       Upload (Max 10 MB), Custom Requirements / Notes, and collapsible Advanced Foundry Specs.
+   - Product-Only Dynamic WhatsApp CTA:
+     * Visible ONLY on ProductDetailPage.jsx with label "Discuss This Pattern on WhatsApp"
+       (no phone number displayed in button text); href reads live Company.whatsapp_number
+       and hides automatically if blank.
 
-2. VERCEL + SUPABASE LATENCY OPTIMIZATIONS
-   - Removed @app.middleware("http") lazy_bootstrap_guard; DB initialization runs
-     once per worker via database.register_init_callback(ensure_database_initialized).
-   - Bumped DB_SCHEMA_VERSION = "2026.12.v9" and migrated legacy seeded ProductImage
-     rows (/api/catalogue/images/db/* without ?v=) to static Vercel CDN URLs:
-     /images/wooden-pattern.jpg, /images/metallic-cnc-pattern.jpg, /images/corebox-pattern.jpg.
-   - Deferred BackupLog.snapshot_json, capped AuditLog query to 25 rows, disabled
-     redundant pool_pre_ping SELECT 1 on warm pool (pool_recycle=45s on Vercel).
-   - /api/sync/version uses zero-SQL in-memory ws_manager.get_sync_snapshot(),
-     and frontend polls every 15000ms (paused when document.hidden).
-   - Homepage /api/catalogue/home-bundle cached in localStorage (kpc_home_bundle_v9).
+2. 100% DYNAMIC ADMIN MASTER CONTROL (EXCEPT USER PERSONAL DETAILS!)
+   - Backend (models.py, schemas.py, main.py DB_SCHEMA_VERSION="2026.12.v11", seed.py,
+     routes/auth.py, routes/admin_ai.py, routes/catalogue.py, routes/billing.py,
+     routes/quotations.py):
+     * Extended Company table with whatsapp_number, maps_url, hero_badge, hero_title,
+       hero_subtitle, hsn_code, gst_rate_percent, bank_branch, bank_account_holder,
+       bank_upi_id, default_payment_terms, and default_quote_validity_days.
+     * Added PUT /api/admin/company (ADMIN only) updating Brand, WhatsApp, Maps, Hero,
+       Catalogue Price Display, GST/HSN, and Official Invoice Bank/UPI details live across
+       Navbar, Sidebar, VisitorPortal, ProductDetailPage, InvoiceModal, ChallanModal, and
+       JobCardModal.
+     * Extended Product with supported_materials (+ supported_materials_list serialization),
+       and full Category & Product Add/Edit/Delete controls in AdminPortal -> Pattern Catalogue.
+   - Strict User Privacy Boundary:
+     * Backend PUT/PATCH /api/admin/users/{user_id} explicitly blocks Admin from modifying
+       Customer/Employee personal details (HTTP 403) and AdminPortal -> Team & User Accounts
+       displays the Privacy Lock policy.
+     * Authenticated Customers & Employees edit ONLY their own personal details via
+       PUT /api/auth/profile (Full Name, validated 10-digit Indian Mobile Phone, Department,
+       and Customer Company/GSTIN Billing Profile).
 
-3. CUSTOMER PORTAL UI FIXES
-   - CustomerPortal.jsx: Filtered out empty/"NONE"/"N/A" company strings so
-     "Buyer Portal / Overview • NON" never appears.
-   - CustomerPortal.jsx & Sidebar.jsx: Replaced duplicate "CUSTOMER WORKSPACE"
-     heading with "NAVIGATION", removed count badge from "New Custom CAD Inquiry",
-     and hid all "0" sidebar pill badges when count === 0.
+3. VERIFICATION, RELATIONAL E2E VIDEO & LIVE DEPLOYMENT PROOFS
+   - Pytest API Suite (backend/tests/test_api.py): 22 passed, 1 warning in 27.74s (100% PASSED).
+   - Frontend Production Build (cd frontend && npm run build): vite build in 1.83s (0 errors).
+   - Playwright Full 6-Act Relational E2E Walkthrough & Bug-Hunt Video (1366x768 + Mobile 390x844):
+     * console_errors: 0, page_errors: 0, bad_responses: 0
+     * Deliverables (local recordings/, gitignored):
+       d:\college 2\recordings\kpc_master_admin_and_clean_ux_e2e.webm (21,996,924 bytes)
+       d:\college 2\recordings\kpc_master_admin_and_clean_ux_e2e.mp4  (5,135,168 bytes)
+   - Live Production Deployment (https://khodal-pattern.vercel.app):
+     * GET /                          -> 200 (len=1418)
+     * GET /api/health                -> 200 (database_backend=postgresql, db_env_detected=true, db_fallback_reason=null)
+     * GET /api/catalogue/home-bundle -> 200 (whatsapp_number, bank_branch, hero_title & supported_materials_list active)
 
-4. VERIFICATION RESULTS (ALL REAL EXECUTED OUTPUTS)
-   - Pytest Suite (backend/tests/test_api.py): 20 passed, 1 warning in 37.35s (100% PASSED).
-   - Frontend Production Build (npm run build): vite build succeeded in 1.59s (0 errors).
-   - Playwright Desktop (1366x768) & Mobile (390x844) Audit: PLAYWRIGHT_DESKTOP_AND_MOBILE_AUDIT_PASSED
-     * Verified Admin blocked on Customer tab (403), Admin succeeds on Workshop Staff
-       tab -> tab=dashboard in 1 single /api/auth/login call (0 post-login /api/bootstrap/admin calls).
-     * Verified Customer Portal has 0 "• NON", 0 duplicate "CUSTOMER WORKSPACE", 0 "0" badges.
-
-5. LIVE VERCEL PRODUCTION PROBE (https://khodal-pattern.vercel.app)
-   - GET  /api/health                -> 200 (database_backend: postgresql, db_env_detected: True, db_fallback_reason: None)
-   - GET  /api/catalogue/home-bundle -> 200 (718ms)
-     [('KPC-WD-101', '/images/wooden-pattern.jpg'),
-      ('KPC-AL-201', '/images/metallic-cnc-pattern.jpg'),
-      ('KPC-CB-301', '/images/corebox-pattern.jpg')]
-   - POST /api/auth/login (Admin on CUSTOMER) -> 403 Invalid Customer account credentials.
-   - POST /api/auth/login (Admin on EMPLOYEE) -> 200 role=ADMIN has_bootstrap=True
-   - POST /api/auth/login (Customer on EMPLOYEE) -> 403 Customer accounts must sign in using the Customer tab.
-   - GET  /api/sync/version          -> 200 {'version': 1, 'last_event': 'INIT'}
+4. CREDENTIALS REFERENCE
+   - Admin (Proprietor): admin@khodelpattern.com    / Admin@123  (Sign in via "Workshop Staff" tab)
+   - Employee (Staff):   employee@khodelpattern.com / Emp@123    (Sign in via "Workshop Staff" tab)
+   - Customer (Buyer):   customer@khodelpattern.com / Cust@123   (Sign in via "Customer" tab)
+================================================================================
