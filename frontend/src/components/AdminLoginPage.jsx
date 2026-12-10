@@ -4,7 +4,7 @@ import { apiFetch, setTabAuth } from '../services/api';
 import KPCLogo from './KPCLogo';
 import PasswordInput from './PasswordInput';
 
-export default function AdminLoginPage({ currentUser, companyInfo = null, onLoginSuccess, onBackHome, onLogout }) {
+export default function AdminLoginPage({ currentUser, companyInfo = null, customLogoUrl = null, onLoginSuccess, onBackHome, onLogout }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -53,7 +53,7 @@ export default function AdminLoginPage({ currentUser, companyInfo = null, onLogi
                 border: '1px solid rgba(255, 255, 255, 0.14)',
               }}
             >
-              <KPCLogo size={40} />
+              <KPCLogo size={40} customLogoUrl={customLogoUrl || companyInfo?.logo_url} />
             </div>
             <div>
               <div className="font-mono text-kpc-amber" style={{ fontSize: '0.7rem', letterSpacing: '0.08em' }}>

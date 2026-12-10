@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react';
 import { KPC_BRAND } from '../constants';
+import KPCLogo from './KPCLogo';
 
-export default function ChallanModal({ order, delivery = null, companyInfo = null, onClose }) {
+export default function ChallanModal({ order, delivery = null, companyInfo = null, customLogoUrl = null, onClose }) {
   useEffect(() => {
     const onAfterPrint = () => document.body.classList.remove('printing-invoice');
     window.addEventListener('afterprint', onAfterPrint);
@@ -52,16 +53,19 @@ export default function ChallanModal({ order, delivery = null, companyInfo = nul
           <div className="modal-body p-4 bg-white" style={{ color: '#0F172A' }}>
             {/* Plant Consignor Header */}
             <div className="d-flex flex-wrap justify-content-between align-items-start border-bottom border-2 border-dark pb-3 mb-3 gap-2">
-              <div>
-                <h4 className="fw-bold text-kpc-navy mb-0">{companyInfo?.name || KPC_BRAND.name}</h4>
-                <div className="small text-muted">{companyInfo?.tagline || 'Precision Wooden & Metallic Foundry Pattern Tooling'}</div>
-                <div className="small">{companyInfo?.address || KPC_BRAND.address}</div>
-                <div className="small">
-                  Phone: {companyInfo?.phone_landline || KPC_BRAND.phoneLandline} |{' '}
-                  {companyInfo?.phone_mobile || KPC_BRAND.phoneMobile}
-                </div>
-                <div className="small fw-bold font-mono text-kpc-navy mt-1">
-                  GSTIN: {companyInfo?.gstin || KPC_BRAND.gstin} | State Code: {companyInfo?.state_code || KPC_BRAND.stateCode}
+              <div className="d-flex align-items-start gap-3">
+                <KPCLogo size={46} customLogoUrl={customLogoUrl || companyInfo?.logo_url} />
+                <div>
+                  <h4 className="fw-bold text-kpc-navy mb-0">{companyInfo?.name || KPC_BRAND.name}</h4>
+                  <div className="small text-muted">{companyInfo?.tagline || 'Precision Wooden & Metallic Foundry Pattern Tooling'}</div>
+                  <div className="small">{companyInfo?.address || KPC_BRAND.address}</div>
+                  <div className="small">
+                    Phone: {companyInfo?.phone_landline || KPC_BRAND.phoneLandline} |{' '}
+                    {companyInfo?.phone_mobile || KPC_BRAND.phoneMobile}
+                  </div>
+                  <div className="small fw-bold font-mono text-kpc-navy mt-1">
+                    GSTIN: {companyInfo?.gstin || KPC_BRAND.gstin} | State Code: {companyInfo?.state_code || KPC_BRAND.stateCode}
+                  </div>
                 </div>
               </div>
               <div className="text-end font-mono">

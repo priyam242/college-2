@@ -5,7 +5,7 @@ import { validateEmailFormat, validateIndianPhone } from '../utils/validators';
 import KPCLogo from './KPCLogo';
 import PasswordInput from './PasswordInput';
 
-export default function AuthModal({ show, companyInfo = null, onClose, onLoginSuccess, initialRole = 'CUSTOMER', authNotice = '' }) {
+export default function AuthModal({ show, companyInfo = null, customLogoUrl = null, onClose, onLoginSuccess, initialRole = 'CUSTOMER', authNotice = '' }) {
   const [loginRole, setLoginRole] = useState(initialRole || 'CUSTOMER');
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [email, setEmail] = useState('');
@@ -116,7 +116,7 @@ export default function AuthModal({ show, companyInfo = null, onClose, onLoginSu
                   border: '1px solid rgba(255, 255, 255, 0.14)',
                 }}
               >
-                <KPCLogo size={38} />
+                <KPCLogo size={38} customLogoUrl={customLogoUrl || companyInfo?.logo_url} />
               </div>
               <div>
                 <h5 className="modal-title mb-0 fw-bold">{companyInfo?.name || KPC_BRAND.name}</h5>

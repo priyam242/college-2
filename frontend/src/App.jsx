@@ -345,6 +345,9 @@ export default function App() {
   const handleAuthSuccess = async (loggedInUser, inlineBootstrap = null) => {
     skipPortalFetchRef.current = true;
     setInitialBootstrap(inlineBootstrap || null);
+    if (Array.isArray(inlineBootstrap?.notifications)) {
+      setNotifications(inlineBootstrap.notifications);
+    }
     setUser(loggedInUser);
     setAuthModal({ open: false, tab: 'login', defaultRole: 'CUSTOMER' });
 
@@ -397,14 +400,53 @@ export default function App() {
     }
   }, [user, refreshTrigger, viewMode, loadNotifications]);
 
-  const handleMarkNotifsRead = async () => {
-    if (!user) return;
+  const handleMarkOneNotifRead = async (notifId) => {
+    if (!user || !notifId) return;
+    setNotifications((prev) => prev.map((n) => (n.id === notifId ? { ...n, is_read: true } : n)));
     try {
-      await apiFetch('/api/billing/notifications/read-all', { method: 'POST' });
-      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      await apiFetch(`/api/billing/notifications/${notifId}/read`, { method: 'POST' });
     } catch {
       // Ignore
     }
+  };
+
+  const handleMarkNotifsRead = async () => {
+    if (!user) return;
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    try {
+      await apiFetch('/api/billing/notifications/read-all', { method: 'POST' });
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleClearNotifs = async () => {
+    if (!user) return;
+    setNotifications([]);
+    try {
+      await apiFetch('/api/billing/notifications/clear', { method: 'DELETE' });
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleJumpToNotification = (notif) => {
+    if (!user) return;
+    const role = user.role_name;
+    let targetTab = notif?.link_tab || (role === 'ADMIN' ? 'dashboard' : role === 'EMPLOYEE' ? 'jobs' : 'overview');
+    if (role === 'ADMIN') {
+      if (targetTab === 'orders') targetTab = 'production';
+      if (targetTab === 'overview') targetTab = 'dashboard';
+    } else if (role === 'CUSTOMER') {
+      if (targetTab === 'quotations') targetTab = 'quotes';
+      if (targetTab === 'production') targetTab = 'orders';
+    }
+    setSelectedProduct(null);
+    setPendingRouteProductId(null);
+    setRequestedPortalTab({ tab: targetTab, ts: Date.now() });
+    setViewMode('portal');
+    pushRouteState('portal', null, targetTab, false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleLogout = () => {
@@ -536,6 +578,7 @@ export default function App() {
       <Navbar
         user={user}
         companyInfo={companyInfo}
+        customLogoUrl={logoUrl}
         viewMode={viewMode}
         notifications={notifications}
         onLogoGoHome={handleLogoGoHome}
@@ -549,7 +592,10 @@ export default function App() {
         searchTerm={searchTerm}
         onSearchChange={setSearchTerm}
         onSearchSubmit={handleSearchSubmit}
+        onMarkOneNotifRead={handleMarkOneNotifRead}
         onMarkNotifsRead={handleMarkNotifsRead}
+        onClearNotifs={handleClearNotifs}
+        onJumpToNotification={handleJumpToNotification}
         onOpenAuth={(defaultRole = 'CUSTOMER') =>
           setAuthModal({ open: true, tab: 'login', defaultRole })
         }
@@ -561,6 +607,7 @@ export default function App() {
           mode="drawer"
           user={user}
           companyInfo={companyInfo}
+          customLogoUrl={logoUrl}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onGoPublicHome={handleLogoGoHome}
@@ -604,6 +651,7 @@ export default function App() {
           <AdminLoginPage
             currentUser={user}
             companyInfo={companyInfo}
+            customLogoUrl={logoUrl}
             onLoginSuccess={handleAuthSuccess}
             onBackHome={handleLogoGoHome}
             onLogout={handleLogout}
@@ -612,6 +660,7 @@ export default function App() {
           user.role_name === 'ADMIN' ? (
             <AdminPortal
               user={user}
+              customLogoUrl={logoUrl}
               initialBootstrap={initialBootstrap}
               onConsumeBootstrap={() => setInitialBootstrap(null)}
               refreshTrigger={refreshTrigger}
@@ -695,6 +744,7 @@ export default function App() {
         <AuthModal
           show={authModal.open}
           companyInfo={companyInfo}
+          customLogoUrl={logoUrl}
           initialRole={authModal.defaultRole}
           onClose={() => setAuthModal({ open: false, tab: 'login', defaultRole: 'CUSTOMER' })}
           onLoginSuccess={handleAuthSuccess}

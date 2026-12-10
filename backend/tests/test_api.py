@@ -1782,7 +1782,7 @@ def test_login_rate_limit_hero_carousel_and_wood_deduplication_v6(client):
     from app import main as app_main
     from app.routes.auth import clear_login_rate_limits
 
-    assert app_main.DB_SCHEMA_VERSION == "2026.12.v11"
+    assert app_main.DB_SCHEMA_VERSION == "2026.12.v12"
     clear_login_rate_limits()
 
     # 1. Brute-force rate limiter: 8 failed attempts -> 401, 9th -> 429 Too Many Requests
@@ -2661,6 +2661,321 @@ def test_catalogue_atomic_create_with_photos_and_zero_svg_placeholders(client: T
     assert len(p2_after["images"]) == 1
     assert ".svg" not in p2_after["images"][0]["image_url"].lower()
     assert p2_after["images"][0]["is_primary"] is True
+
+
+def test_automated_messaging_all_7_triggers_and_bell_controls(client: TestClient):
+    admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+    emp_token = _login(client, "employee@khodelpattern.com", "Emp@123")
+    emp_hdr = {"Authorization": f"Bearer {emp_token}"}
+
+    # 1. Trigger 1: WELCOME_CUSTOMER on fresh registration
+    r_reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Vikas Foundry Buyer",
+            "email": "vikas.msg@foundry.in",
+            "phone": "+91 9825011223",
+            "password": "Pass@123",
+            "company_name": "Vikas Iron Castings Pvt Ltd",
+            "gstin": "24AABCV1234F1Z2",
+            "city": "Ahmedabad",
+        },
+    )
+    assert r_reg.status_code == 201, r_reg.text
+    cust_token = r_reg.json()["access_token"]
+    cust_hdr = {"Authorization": f"Bearer {cust_token}"}
+
+    c_notifs = client.get("/api/billing/notifications", headers=cust_hdr).json()
+    assert any(n["event_type"] == "WELCOME_CUSTOMER" for n in c_notifs)
+
+    # Admin creates material for LOW_STOCK_ALERT trigger test later
+    r_mat = client.post(
+        "/api/inventory/materials",
+        headers=admin_hdr,
+        json={
+            "code": "RM-MSG-01",
+            "name": "Msg Test Burma Teak",
+            "category": "Timber",
+            "unit": "CFT",
+            "unit_cost_inr": 4200,
+            "reorder_level": 15,
+            "initial_quantity": 20,
+            "warehouse_location": "Bay A",
+        },
+    )
+    assert r_mat.status_code == 201, r_mat.text
+    mat_id = r_mat.json()["id"]
+
+    # 2. Trigger 2: RFQ_SUBMITTED -> notifies both Admin and Customer
+    r_rfq = client.post(
+        "/api/rfqs",
+        headers=cust_hdr,
+        data={
+            "title": "Automated Msg Split Housing Pattern",
+            "pattern_type": "Split Pattern",
+            "material_preference": "Burma Teak Wood",
+            "length_mm": "550",
+            "width_mm": "420",
+            "height_mm": "280",
+            "quantity": "1",
+        },
+    )
+    assert r_rfq.status_code == 201, r_rfq.text
+    rfq_id = r_rfq.json()["id"]
+
+    a_notifs = client.get("/api/billing/notifications", headers=admin_hdr).json()
+    assert any(n["event_type"] == "RFQ_SUBMITTED" and n["link_tab"] == "rfqs" for n in a_notifs)
+    c_notifs = client.get("/api/billing/notifications", headers=cust_hdr).json()
+    assert any(n["event_type"] == "RFQ_SUBMITTED" and n["link_tab"] == "quotes" for n in c_notifs)
+
+    # 3. Trigger 3: QUOTATION_SENT & QUOTATION_REVISED -> notifies Customer
+    r_q = client.post(
+        "/api/quotations",
+        headers=admin_hdr,
+        json={
+            "rfq_id": rfq_id,
+            "lead_time_days": 12,
+            "validity_days": 15,
+            "payment_terms": "50% Advance",
+            "items": [
+                {"description": "Split Housing Tooling", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 40000}
+            ],
+        },
+    )
+    assert r_q.status_code == 201, r_q.text
+    q_id = r_q.json()["id"]
+    r_rev = client.put(
+        f"/api/quotations/{q_id}/revise",
+        headers=admin_hdr,
+        json={
+            "lead_time_days": 10,
+            "validity_days": 15,
+            "payment_terms": "50% Advance",
+            "remarks": "Expedited tooling delivery",
+            "items": [
+                {"description": "Split Housing Tooling", "hsn_code": "8480", "quantity": 1, "unit": "Set", "unit_price_inr": 38000}
+            ],
+        },
+    )
+    assert r_rev.status_code == 200, r_rev.text
+    c_notifs = client.get("/api/billing/notifications", headers=cust_hdr).json()
+    assert any(n["event_type"] == "QUOTATION_SENT" for n in c_notifs)
+    assert any(n["event_type"] == "QUOTATION_REVISED" for n in c_notifs)
+
+    # 4. Trigger 4: ORDER_CONFIRMED -> notifies Admin and Customer
+    r_acc = client.post(
+        f"/api/quotations/{q_id}/decision",
+        headers=cust_hdr,
+        json={"action": "ACCEPT", "advance_payment_mode": "NEFT", "advance_utr_ref": "UTR998877", "advance_amount_inr": 20000},
+    )
+    assert r_acc.status_code == 200, r_acc.text
+    order_id = r_acc.json()["created_order"]["id"]
+    a_notifs = client.get("/api/billing/notifications", headers=admin_hdr).json()
+    c_notifs = client.get("/api/billing/notifications", headers=cust_hdr).json()
+    assert any(n["event_type"] == "ORDER_CONFIRMED" and "UTR998877" in n["message"] for n in a_notifs)
+    assert any(n["event_type"] == "ORDER_CONFIRMED" and n["link_tab"] == "orders" for n in c_notifs)
+
+    # 5. Trigger 5: JOB_ASSIGNED & JOB_REOPENED -> notifies Employee with instructions
+    emps = client.get("/api/admin/employees", headers=admin_hdr).json()
+    emp_id = next(e["id"] for e in emps if e["email"] == "employee@khodelpattern.com")
+    r_assign = client.post(
+        "/api/orders/jobs/assign",
+        headers=admin_hdr,
+        json={
+            "order_id": order_id,
+            "assigned_employee_id": emp_id,
+            "workstation": "VMC Bay 2",
+            "priority": "HIGH",
+            "instructions": "Keep 1.5mm parting core clearance",
+            "target_end_date": "2026-12-28",
+        },
+    )
+    assert r_assign.status_code == 200, r_assign.text
+    job_id = r_assign.json()["job_id"]
+    e_notifs = client.get("/api/billing/notifications", headers=emp_hdr).json()
+    assert any(
+        n["event_type"] == "JOB_ASSIGNED" and "Keep 1.5mm parting core clearance" in n["message"]
+        for n in e_notifs
+    )
+
+    # 6. Trigger 6: WORK_STARTED, WORK_COMPLETED + LOW_STOCK_ALERT
+    assert client.post(f"/api/orders/jobs/{job_id}/start", headers=emp_hdr).status_code == 200
+    a_notifs = client.get("/api/billing/notifications", headers=admin_hdr).json()
+    c_notifs = client.get("/api/billing/notifications", headers=cust_hdr).json()
+    assert any(n["event_type"] == "WORK_STARTED" for n in a_notifs)
+    assert any(n["event_type"] == "WORK_STARTED" for n in c_notifs)
+
+    # Consume 7 CFT out of 20 CFT -> 13 CFT <= reorder_level (15) => triggers LOW_STOCK_ALERT!
+    r_done = client.post(
+        f"/api/orders/jobs/{job_id}/complete",
+        headers=emp_hdr,
+        data={"remarks": "CMM checked OK", "consumed_material_id": str(mat_id), "consumed_qty": "7"},
+    )
+    assert r_done.status_code == 200, r_done.text
+    assert r_done.json()["is_low_stock"] is True
+
+    # Test Reopen sends JOB_REOPENED to Employee, then mark completed again
+    assert client.post(
+        f"/api/orders/jobs/{job_id}/reopen",
+        headers=admin_hdr,
+        json={"reason": "Add brass dowel bush"},
+    ).status_code == 200
+    e_notifs = client.get("/api/billing/notifications", headers=emp_hdr).json()
+    assert any(n["event_type"] == "JOB_REOPENED" and "Add brass dowel bush" in n["message"] for n in e_notifs)
+    assert client.post(f"/api/orders/jobs/{job_id}/complete", headers=emp_hdr, data={"remarks": "Dowels verified"}).status_code == 200
+
+    a_notifs = client.get("/api/billing/notifications", headers=admin_hdr).json()
+    c_notifs = client.get("/api/billing/notifications", headers=cust_hdr).json()
+    assert any(n["event_type"] == "WORK_COMPLETED" for n in a_notifs)
+    assert any(n["event_type"] == "WORK_COMPLETED" for n in c_notifs)
+    assert any(n["event_type"] == "LOW_STOCK_ALERT" for n in a_notifs)
+
+    # 7. Trigger 7: ORDER_DISPATCHED & SUPPORT_REPLY (both Inquiry & Complaint)
+    r_disp = client.post(
+        "/api/orders/deliveries",
+        headers=admin_hdr,
+        json={
+            "order_id": order_id,
+            "transporter_name": "VRL Industrial Cargo",
+            "lr_number": "LR-VRL-8821",
+            "vehicle_number": "GJ-01-AB-9900",
+            "driver_phone": "9825011111",
+        },
+    )
+    assert r_disp.status_code == 201, r_disp.text
+
+    r_comp = client.post(
+        "/api/billing/complaints",
+        headers=cust_hdr,
+        json={"order_id": order_id, "subject": "Check Dowel Fitment", "description": "Please confirm dowel pin diameter", "priority": "MEDIUM"},
+    )
+    assert r_comp.status_code == 201, r_comp.text
+    comp_id = r_comp.json()["id"]
+    assert client.put(
+        f"/api/billing/complaints/{comp_id}/resolve",
+        headers=admin_hdr,
+        json={"status": "RESOLVED", "resolution": "Confirmed H7 tolerance dowel fitment."},
+    ).status_code == 200
+
+    c_notifs = client.get("/api/billing/notifications", headers=cust_hdr).json()
+    assert any(n["event_type"] == "ORDER_DISPATCHED" and "LR-VRL-8821" in n["message"] for n in c_notifs)
+    assert any(n["event_type"] == "SUPPORT_REPLY" and "H7 tolerance dowel" in n["message"] for n in c_notifs)
+
+    # Bell controls: single mark read, clear bell, Admin config/test/logs
+    first_notif_id = c_notifs[0]["id"]
+    assert client.post(f"/api/billing/notifications/{first_notif_id}/read", headers=cust_hdr).status_code == 200
+    assert client.delete("/api/billing/notifications/clear", headers=cust_hdr).status_code == 200
+    assert client.get("/api/billing/notifications", headers=cust_hdr).json() == []
+
+    # Admin Messaging Config + Test + Logs remain intact even after customer clears bell!
+    r_cfg_put = client.put(
+        "/api/admin/messaging/config",
+        headers=admin_hdr,
+        json={"smtp_host": "smtp.example.org", "smtp_port": 587, "smtp_user": "erp@kpc.in", "email_enabled": True, "webhook_enabled": False},
+    )
+    assert r_cfg_put.status_code == 200, r_cfg_put.text
+    assert r_cfg_put.json()["smtp_host"] == "smtp.example.org"
+
+    r_test_msg = client.post("/api/admin/messaging/test", headers=admin_hdr)
+    assert r_test_msg.status_code == 200, r_test_msg.text
+    assert r_test_msg.json()["event_type"] == "SYSTEM_TEST"
+
+    logs = client.get("/api/admin/messaging/logs", headers=admin_hdr).json()
+    assert len(logs) >= 6
+    assert any(l["event_type"] == "ORDER_DISPATCHED" for l in logs)
+
+
+def test_inventory_edit_delete_po_receive_and_whatsapp_sanitizer(client: TestClient):
+    admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+
+    # 1. WhatsApp sanitizer checks (+91 spaces/hyphens & 10-digit Indian mobile)
+    r_w1 = client.put("/api/admin/company", headers=admin_hdr, json={"whatsapp_number": "+91 98250-12345"})
+    assert r_w1.status_code == 200, r_w1.text
+    assert r_w1.json()["whatsapp_number"] == "919825012345"
+
+    r_w2 = client.put("/api/admin/company", headers=admin_hdr, json={"whatsapp_number": "99792 31737"})
+    assert r_w2.status_code == 200, r_w2.text
+    assert r_w2.json()["whatsapp_number"] == "919979231737"
+
+    # 2. Raw Material Create -> Edit -> Delete (disposable) + PO Receive stock increment
+    r_sup = client.post(
+        "/api/inventory/suppliers",
+        headers=admin_hdr,
+        json={"name": "Odhav Alloy Suppliers", "phone": "9825044556", "city": "Ahmedabad"},
+    )
+    assert r_sup.status_code == 201, r_sup.text
+    sup_id = r_sup.json()["id"]
+
+    r_m1 = client.post(
+        "/api/inventory/materials",
+        headers=admin_hdr,
+        json={
+            "code": "RM-DEL-01",
+            "name": "Temp Typo Resin",
+            "category": "Resin / Coating",
+            "unit": "Ltr",
+            "unit_cost_inr": 650,
+            "reorder_level": 5,
+            "initial_quantity": 10,
+        },
+    )
+    assert r_m1.status_code == 201, r_m1.text
+    m1_id = r_m1.json()["id"]
+
+    r_m1_edit = client.put(
+        f"/api/inventory/materials/{m1_id}",
+        headers=admin_hdr,
+        json={"name": "Corrected Epoxy Resin", "quantity_on_hand": 14, "unit_cost_inr": 700},
+    )
+    assert r_m1_edit.status_code == 200, r_m1_edit.text
+    mats = client.get("/api/inventory/materials", headers=admin_hdr).json()
+    edited = next(m for m in mats if m["id"] == m1_id)
+    assert edited["name"] == "Corrected Epoxy Resin"
+    assert edited["quantity_on_hand"] == 14.0
+
+    r_m1_del = client.delete(f"/api/inventory/materials/{m1_id}", headers=admin_hdr)
+    assert r_m1_del.status_code == 200, r_m1_del.text
+
+    # 3. PO Create + Receive Goods stock increment (20 + 15 = 35)
+    r_m2 = client.post(
+        "/api/inventory/materials",
+        headers=admin_hdr,
+        json={
+            "code": "RM-PO-TEST",
+            "name": "Al 6061 Billet Block",
+            "category": "Metal Alloy",
+            "unit": "Kg",
+            "unit_cost_inr": 380,
+            "reorder_level": 10,
+            "initial_quantity": 20,
+            "supplier_id": sup_id,
+        },
+    )
+    assert r_m2.status_code == 201, r_m2.text
+    m2_id = r_m2.json()["id"]
+
+    r_po = client.post(
+        "/api/inventory/purchase-orders",
+        headers=admin_hdr,
+        json={
+            "supplier_id": sup_id,
+            "expected_date": "2026-12-25",
+            "items": [{"raw_material_id": m2_id, "quantity": 15, "unit_price_inr": 380}],
+        },
+    )
+    assert r_po.status_code == 201, r_po.text
+    po_id = r_po.json()["id"]
+
+    r_rec = client.post(f"/api/inventory/purchase-orders/{po_id}/receive", headers=admin_hdr)
+    assert r_rec.status_code == 200, r_rec.text
+    assert r_rec.json()["status"] == "RECEIVED"
+
+    mats_after = client.get("/api/inventory/materials", headers=admin_hdr).json()
+    m2_after = next(m for m in mats_after if m["id"] == m2_id)
+    assert m2_after["quantity_on_hand"] == 35.0
+
 
 
 

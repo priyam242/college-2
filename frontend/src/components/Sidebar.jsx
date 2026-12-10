@@ -1,4 +1,5 @@
 import React from 'react';
+import KPCLogo from './KPCLogo';
 
 export function cleanUserDisplayName(fullName) {
   if (!fullName) return 'User';
@@ -13,6 +14,7 @@ export default function Sidebar({
   role = 'CUSTOMER',
   user = null,
   companyInfo = null,
+  customLogoUrl = null,
   activeKey = '',
   onSelect,
   groups = [],
@@ -61,10 +63,13 @@ export default function Sidebar({
           aria-label="Website Navigation Drawer"
         >
           <div className="kpc-sidebar-header d-flex justify-content-between align-items-center">
-            <div>
-              <div className="fw-bold text-white small">{companyInfo?.name || 'Khodel Pattern Craft'}</div>
-              <div className="font-mono text-white-50" style={{ fontSize: '0.68rem' }}>
-                G.I.D.C. ODHAV &bull; AHMEDABAD
+            <div className="d-flex align-items-center gap-2 overflow-hidden">
+              <KPCLogo size={28} customLogoUrl={customLogoUrl || companyInfo?.logo_url} />
+              <div className="overflow-hidden">
+                <div className="fw-bold text-white small text-truncate">{companyInfo?.name || 'Khodel Pattern Craft'}</div>
+                <div className="font-mono text-white-50" style={{ fontSize: '0.68rem' }}>
+                  G.I.D.C. ODHAV &bull; AHMEDABAD
+                </div>
               </div>
             </div>
             <button

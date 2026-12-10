@@ -8,7 +8,7 @@ from app.auth import get_current_user, require_roles
 from app.database import get_db_session
 from app.models import AIPriceEstimate, RFQ, RFQDocument, User
 from app.storage import upload_asset_to_supabase
-from app.notifications_service import notify_rfq_submitted
+from app.messaging_service import dispatch_automated_message
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/rfqs", tags=["Pattern Order Inquiries & RFQs"])
@@ -234,9 +234,25 @@ async def submit_rfq(
         entity_id=str(rfq.id),
         details={"rfq_number": rfq.rfq_number, "title": rfq.title},
         notify_role="ADMIN",
-        notify_title=f"New RFQ {rfq.rfq_number}",
-        notify_message=f"{cust_company} submitted '{rfq.title}' ({rfq.material_preference}).",
+        notify_title=f"New Pattern Inquiry {rfq.rfq_number}",
+        notify_message=f"New Pattern Inquiry {rfq.rfq_number} from {cust_company}: '{rfq.title}' ({rfq.material_preference}).",
         link_tab="rfqs",
+        cta_hint="Open Customer RFQs & Quotations to review engineering specs and send an official GST quote.",
+    )
+    dispatch_automated_message(
+        db=db,
+        event_type="RFQ_SUBMITTED",
+        title=f"Inquiry {rfq.rfq_number} Received",
+        message=f"Thank you! Your pattern inquiry '{rfq.title}' ({rfq.rfq_number}) has been received by our Odhav G.I.D.C. engineering desk.",
+        notify_role="CUSTOMER",
+        notify_user_id=current_user.id,
+        recipient_email=current_user.email,
+        recipient_name=current_user.full_name,
+        link_tab="quotes",
+        entity_type="RFQ",
+        entity_id=str(rfq.id),
+        cta_hint="Check My Inquiries & Quotes in your Buyer Portal once our team issues your official GST quotation.",
+        commit=True,
     )
 
     refreshed = (
@@ -250,12 +266,6 @@ async def submit_rfq(
         .first()
     )
     serialized = _serialize_rfq(refreshed)
-    notify_rfq_submitted(
-        rfq_number=rfq.rfq_number,
-        title=rfq.title,
-        customer_name=cust_company,
-        customer_email=current_user.email,
-    )
     await ws_manager.broadcast_event(
         "RFQ_SUBMITTED",
         {"rfq": serialized},
@@ -507,6 +517,21 @@ async def repeat_rfq_inquiry(
         notify_title=f"Repeat Order Inquiry: {cloned.rfq_number}",
         notify_message=f"Repeat pattern inquiry {cloned.rfq_number} cloned from {src.rfq_number} ({cloned.title}).",
         link_tab="rfqs",
+        event_type_override="RFQ_SUBMITTED",
+    )
+    dispatch_automated_message(
+        db=db,
+        event_type="RFQ_SUBMITTED",
+        title=f"Repeat Inquiry {cloned.rfq_number} Submitted",
+        message=f"Your repeat pattern inquiry {cloned.rfq_number} (cloned from {src.rfq_number}) has been submitted to KPC Engineering.",
+        notify_role="CUSTOMER",
+        notify_user_id=current_user.id,
+        recipient_email=current_user.email,
+        recipient_name=current_user.full_name,
+        link_tab="quotes",
+        entity_type="RFQ",
+        entity_id=str(cloned.id),
+        commit=True,
     )
     await ws_manager.broadcast_event(
         "RFQ_SUBMITTED",

@@ -35,6 +35,21 @@ function buildMaterialOptions(product) {
   return Array.from(new Set(defaults));
 }
 
+const ALLOY_SHRINKAGE_MAP = {
+  'Grey Cast Iron': '1.0%',
+  'SG / Ductile Iron': '1.2%',
+  'Aluminium Alloy': '1.3%',
+  'Cast Steel': '2.0%',
+  'Bronze / Gunmetal': '1.5%',
+};
+
+function normalizeWhatsappDigits(raw) {
+  let d = String(raw ?? '').replace(/\D/g, '');
+  if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  if (d.length === 10 && /^[6-9]/.test(d)) d = `91${d}`;
+  return d;
+}
+
 function defaultMaterialOption(product) {
   const opts = buildMaterialOptions(product);
   return opts[0] || 'Seasoned Burma Teak Wood';
@@ -104,7 +119,7 @@ export default function ProductDetailPage({
   const showIndicativePrice = companyInfo?.catalogue_price_mode === 'INDICATIVE_REF';
   const gstRate = Number(companyInfo?.gst_rate_percent ?? 18);
   const productHsn = product.hsn_code || companyInfo?.hsn_code || '8480';
-  const whatsappDigits = String(companyInfo?.whatsapp_number ?? '919979231737').replace(/\D/g, '');
+  const whatsappDigits = normalizeWhatsappDigits(companyInfo?.whatsapp_number ?? '919979231737');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -553,13 +568,19 @@ export default function ProductDetailPage({
                           <select
                             className="form-select form-select-sm"
                             value={castingAlloy}
-                            onChange={(e) => setCastingAlloy(e.target.value)}
+                            onChange={(e) => {
+                              const nextAlloy = e.target.value;
+                              setCastingAlloy(nextAlloy);
+                              if (ALLOY_SHRINKAGE_MAP[nextAlloy]) {
+                                setShrinkage(ALLOY_SHRINKAGE_MAP[nextAlloy]);
+                              }
+                            }}
                           >
                             <option>Grey Cast Iron</option>
                             <option>SG / Ductile Iron</option>
                             <option>Aluminium Alloy</option>
                             <option>Cast Steel</option>
-                            <option>Brass / Bronze</option>
+                            <option>Bronze / Gunmetal</option>
                           </select>
                         </div>
                         <div className="col-6 col-md-3">
@@ -569,9 +590,11 @@ export default function ProductDetailPage({
                             value={shrinkage}
                             onChange={(e) => setShrinkage(e.target.value)}
                           >
-                            <option value="1.0%">1.0% (CI / Al)</option>
-                            <option value="1.5%">1.5% (SG / Brass)</option>
-                            <option value="2.0%">2.0% (Steel)</option>
+                            <option value="1.0%">1.0% (Grey CI)</option>
+                            <option value="1.2%">1.2% (SG Iron)</option>
+                            <option value="1.3%">1.3% (Aluminium)</option>
+                            <option value="1.5%">1.5% (Bronze / Gunmetal)</option>
+                            <option value="2.0%">2.0% (Cast Steel)</option>
                             <option value="2.5%">2.5% (Mn Steel)</option>
                           </select>
                         </div>

@@ -2,11 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { KPC_BRAND, amountToIndianWords, formatINR } from '../constants';
 import { apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
+import KPCLogo from './KPCLogo';
 
 export default function InvoiceModal({
   invoice,
   quotation = null,
   companyInfo = null,
+  customLogoUrl = null,
   onClose,
   onPaid,
   canPay = false,
@@ -137,13 +139,16 @@ export default function InvoiceModal({
           <div className="modal-body p-4">
             {/* Supplier Header */}
             <div className="d-flex justify-content-between align-items-start border-bottom pb-3 mb-3">
-              <div>
-                <h4 className="fw-bold text-kpc-navy mb-0">{seller.name}</h4>
-                <div className="small text-muted">Manufacturer of Precision Wooden &amp; Metallic Foundry Patterns</div>
-                <div className="small">{seller.address}</div>
-                <div className="small">Phone: {seller.phone} | Email: {seller.email || KPC_BRAND.email}</div>
-                <div className="small fw-bold text-kpc-navy font-mono mt-1">
-                  Supplier GSTIN: {seller.gstin} | State Code: {seller.state_name || 'Gujarat'} ({seller.state_code || '24'})
+              <div className="d-flex align-items-start gap-3">
+                <KPCLogo size={46} customLogoUrl={customLogoUrl || companyInfo?.logo_url} />
+                <div>
+                  <h4 className="fw-bold text-kpc-navy mb-0">{seller.name}</h4>
+                  <div className="small text-muted">Manufacturer of Precision Wooden &amp; Metallic Foundry Patterns</div>
+                  <div className="small">{seller.address}</div>
+                  <div className="small">Phone: {seller.phone} | Email: {seller.email || KPC_BRAND.email}</div>
+                  <div className="small fw-bold text-kpc-navy font-mono mt-1">
+                    Supplier GSTIN: {seller.gstin} | State Code: {seller.state_name || 'Gujarat'} ({seller.state_code || '24'})
+                  </div>
                 </div>
               </div>
               <div className="text-end">

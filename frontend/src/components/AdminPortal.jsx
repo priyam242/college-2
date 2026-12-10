@@ -242,6 +242,7 @@ function AdminSimpleOrderTracker({ order }) {
 
 export default function AdminPortal({
   user,
+  customLogoUrl = null,
   initialBootstrap = null,
   onConsumeBootstrap,
   refreshTrigger,
@@ -373,6 +374,32 @@ export default function AdminPortal({
   });
   const [directOrderModalOpen, setDirectOrderModalOpen] = useState(false);
   const [savingDirectOrder, setSavingDirectOrder] = useState(false);
+  const [resolveIssueModal, setResolveIssueModal] = useState(null);
+  const [resolveIssueNotes, setResolveIssueNotes] = useState('Tooling recalibrated and verified by QA.');
+  const [cancelOrderModalId, setCancelOrderModalId] = useState(null);
+  const [cancelOrderReason, setCancelOrderReason] = useState('Cancelled by Proprietor');
+  const [replyInquiryModal, setReplyInquiryModal] = useState(null);
+  const [replyInquiryText, setReplyInquiryText] = useState('Our Odhav engineering desk will connect with you shortly.');
+  const [replyInquiryStatus, setReplyInquiryStatus] = useState('RESPONDED');
+  const [resolveComplaintModal, setResolveComplaintModal] = useState(null);
+  const [resolveComplaintText, setResolveComplaintText] = useState('Issue verified and corrected by KPC Quality Assurance.');
+  const [resolveComplaintStatus, setResolveComplaintStatus] = useState('RESOLVED');
+  const [msgConfigForm, setMsgConfigForm] = useState({
+    smtp_host: '',
+    smtp_port: 587,
+    smtp_user: '',
+    smtp_pass: '',
+    smtp_from: '',
+    webhook_url: '',
+    email_enabled: true,
+    webhook_enabled: true,
+    has_smtp_pass: false,
+    smtp_configured: false,
+    webhook_configured: false,
+  });
+  const [dispatchLogs, setDispatchLogs] = useState([]);
+  const [savingMsgConfig, setSavingMsgConfig] = useState(false);
+  const [testingMsg, setTestingMsg] = useState(false);
   const [directOrderForm, setDirectOrderForm] = useState({
     buyer_name: '',
     buyer_phone: '',
@@ -444,7 +471,13 @@ export default function AdminPortal({
 
   useEffect(() => {
     if (requestedTab?.tab) {
-      setTab(requestedTab.tab);
+      const mapped =
+        requestedTab.tab === 'orders'
+          ? 'production'
+          : requestedTab.tab === 'overview'
+          ? 'dashboard'
+          : requestedTab.tab;
+      setTab(mapped);
     }
   }, [requestedTab]);
 
@@ -476,6 +509,7 @@ export default function AdminPortal({
     setSysInfo(boot?.settings || { settings: [], backups: [], database_backend: boot?.database_backend || '' });
     setCompanyInfo(boot?.company || null);
     if (boot?.company) {
+      onCompanyUpdated?.(boot.company);
       setCompanyForm({
         name: boot.company.name || '',
         initials: boot.company.initials || 'KPC',
@@ -505,6 +539,16 @@ export default function AdminPortal({
       });
     }
     setMediaAssets(Array.isArray(boot?.media_assets) ? boot.media_assets : []);
+    if (boot?.messaging_config) {
+      setMsgConfigForm((prev) => ({
+        ...prev,
+        ...boot.messaging_config,
+        smtp_pass: '',
+      }));
+    }
+    if (Array.isArray(boot?.dispatch_logs)) {
+      setDispatchLogs(boot.dispatch_logs);
+    }
     if (Array.isArray(boot?.notifications)) {
       onNotificationsSync?.(boot.notifications);
     }
@@ -721,15 +765,30 @@ export default function AdminPortal({
     }
   };
 
-  const handleResolveIssue = async (issueId) => {
-    const notes = window.prompt('Enter resolution notes:', 'Tooling recalibrated and verified by QA.');
-    if (!notes) return;
-    await apiFetch(`/api/orders/issues/${issueId}/resolve`, {
-      method: 'PUT',
-      body: JSON.stringify({ status: 'RESOLVED', resolution_notes: notes }),
-    });
-    realtimeBus.publishLocal('PRODUCTION_ISSUE_RESOLVED', { issueId });
-    await loadAll();
+  const handleResolveIssue = (issue) => {
+    const issueObj = typeof issue === 'object' ? issue : { id: issue, title: `Issue #${issue}` };
+    setResolveIssueNotes(issueObj.resolution_notes || 'Tooling recalibrated and verified by QA.');
+    setResolveIssueModal(issueObj);
+  };
+
+  const handleConfirmResolveIssue = async (e) => {
+    e.preventDefault();
+    if (!resolveIssueModal) return;
+    try {
+      await apiFetch(`/api/orders/issues/${resolveIssueModal.id}/resolve`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          status: 'RESOLVED',
+          resolution_notes: resolveIssueNotes.trim() || 'Tooling recalibrated and verified by QA.',
+        }),
+      });
+      realtimeBus.publishLocal('PRODUCTION_ISSUE_RESOLVED', { issueId: resolveIssueModal.id });
+      setFeedback(`Workshop issue "${resolveIssueModal.title}" marked RESOLVED.`);
+      setResolveIssueModal(null);
+      await loadAll(true);
+    } catch (err) {
+      setFeedback(`Resolve Error: ${err.message}`);
+    }
   };
 
   const openDispatchModal = (ord) => {
@@ -1294,10 +1353,15 @@ export default function AdminPortal({
       const fd = new FormData();
       fd.append('media_type', mediaType);
       fd.append('file', compressed);
-      await apiFetch('/api/auth/company/media', { method: 'POST', body: fd });
+      const updatedComp = await apiFetch('/api/auth/company/media', { method: 'POST', body: fd });
+      if (updatedComp) {
+        setCompanyInfo(updatedComp);
+        onCompanyUpdated?.(updatedComp);
+      }
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { company_media: mediaType });
+      realtimeBus.publishLocal('COMPANY_UPDATED', { company_media: mediaType });
       setFeedback(`Company ${mediaType} updated and synced live.`);
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(`Media Error: ${err.message}`);
     }
@@ -1305,10 +1369,15 @@ export default function AdminPortal({
 
   const handleDeleteCompanyMedia = async (mediaType) => {
     try {
-      await apiFetch(`/api/auth/company/media/${mediaType}`, { method: 'DELETE' });
-      realtimeBus.publishLocal('CATALOGUE_UPDATED', { company_media: mediaType });
+      const updatedComp = await apiFetch(`/api/auth/company/media/${mediaType}`, { method: 'DELETE' });
+      if (updatedComp) {
+        setCompanyInfo(updatedComp);
+        onCompanyUpdated?.(updatedComp);
+      }
+      realtimeBus.publishLocal('CATALOGUE_UPDATED', { company_media: mediaType, removed: true });
+      realtimeBus.publishLocal('COMPANY_UPDATED', { company_media: mediaType, removed: true });
       setFeedback(`Company custom ${mediaType} removed (reverted to default KPC emblem).`);
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(err.message);
     }
@@ -1419,7 +1488,7 @@ export default function AdminPortal({
       }
       resetMaterialForm();
       realtimeBus.publishLocal('INVENTORY_UPDATED', {});
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(`Material Error: ${err.message}`);
     }
@@ -1430,7 +1499,7 @@ export default function AdminPortal({
     try {
       await apiFetch(`/api/inventory/materials/${matId}`, { method: 'DELETE' });
       setFeedback('Raw material removed.');
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(`Material Error: ${err.message}`);
     }
@@ -1483,17 +1552,23 @@ export default function AdminPortal({
     }
   };
 
-  const handleAdminCancelOrder = async (ordId) => {
-    const reason = window.prompt('Admin Order Cancellation Reason:', 'Cancelled by Proprietor');
-    if (reason === null) return;
+  const handleAdminCancelOrder = (ordId) => {
+    setCancelOrderReason('Cancelled by Proprietor');
+    setCancelOrderModalId(ordId);
+  };
+
+  const handleConfirmAdminCancelOrder = async (e) => {
+    e.preventDefault();
+    if (!cancelOrderModalId) return;
     try {
-      const res = await apiFetch(`/api/orders/${ordId}/cancel`, {
+      const res = await apiFetch(`/api/orders/${cancelOrderModalId}/cancel`, {
         method: 'POST',
-        body: JSON.stringify({ reason }),
+        body: JSON.stringify({ reason: cancelOrderReason.trim() || 'Cancelled by Proprietor' }),
       });
       realtimeBus.publishLocal('ORDER_CANCELLED', res);
+      setCancelOrderModalId(null);
       setFeedback(`Order ${res.order_number} cancelled.`);
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(`Error: ${err.message}`);
     }
@@ -1514,14 +1589,94 @@ export default function AdminPortal({
     URL.revokeObjectURL(url);
   };
 
-  const handleReplyInquiry = async (inqId) => {
-    const reply = window.prompt('Enter reply to customer inquiry:', 'Our Odhav team will visit your foundry tomorrow.');
-    if (!reply) return;
-    await apiFetch(`/api/billing/inquiries/${inqId}/reply`, {
-      method: 'PUT',
-      body: JSON.stringify({ admin_reply: reply, status: 'RESPONDED' }),
-    });
-    await loadAll();
+  const handleReplyInquiry = (inq) => {
+    const inqObj = typeof inq === 'object' ? inq : { id: inq, subject: `Inquiry #${inq}` };
+    setReplyInquiryText(inqObj.admin_reply || 'Our Odhav team will review your requirements and connect shortly.');
+    setReplyInquiryStatus(inqObj.status === 'RESOLVED' ? 'RESOLVED' : 'RESPONDED');
+    setReplyInquiryModal(inqObj);
+  };
+
+  const handleConfirmReplyInquiry = async (e) => {
+    e.preventDefault();
+    if (!replyInquiryModal) return;
+    try {
+      await apiFetch(`/api/billing/inquiries/${replyInquiryModal.id}/reply`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          admin_reply: replyInquiryText.trim(),
+          status: replyInquiryStatus,
+        }),
+      });
+      setReplyInquiryModal(null);
+      setFeedback('Automated support reply sent to customer.');
+      await loadAll(true);
+    } catch (err) {
+      setFeedback(`Reply Error: ${err.message}`);
+    }
+  };
+
+  const handleOpenResolveComplaint = (comp) => {
+    setResolveComplaintText(comp.resolution || 'Verified by Quality Assurance team.');
+    setResolveComplaintStatus('RESOLVED');
+    setResolveComplaintModal(comp);
+  };
+
+  const handleConfirmResolveComplaint = async (e) => {
+    e.preventDefault();
+    if (!resolveComplaintModal) return;
+    try {
+      await apiFetch(`/api/billing/complaints/${resolveComplaintModal.id}/resolve`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          status: resolveComplaintStatus,
+          resolution: resolveComplaintText.trim(),
+        }),
+      });
+      setResolveComplaintModal(null);
+      setFeedback('QA ticket resolution saved and automated alert sent to customer.');
+      await loadAll(true);
+    } catch (err) {
+      setFeedback(`Ticket Error: ${err.message}`);
+    }
+  };
+
+  const handleSaveMessagingConfig = async (e) => {
+    e.preventDefault();
+    setSavingMsgConfig(true);
+    try {
+      const updated = await apiFetch('/api/admin/messaging/config', {
+        method: 'PUT',
+        body: JSON.stringify({
+          smtp_host: msgConfigForm.smtp_host,
+          smtp_port: Number(msgConfigForm.smtp_port || 587),
+          smtp_user: msgConfigForm.smtp_user,
+          smtp_pass: msgConfigForm.smtp_pass || undefined,
+          smtp_from: msgConfigForm.smtp_from,
+          webhook_url: msgConfigForm.webhook_url,
+          email_enabled: Boolean(msgConfigForm.email_enabled),
+          webhook_enabled: Boolean(msgConfigForm.webhook_enabled),
+        }),
+      });
+      setMsgConfigForm((prev) => ({ ...prev, ...updated, smtp_pass: '' }));
+      setFeedback('Automated Messaging Gateway (SMTP / Webhook) settings saved.');
+    } catch (err) {
+      setFeedback(`Messaging Config Error: ${err.message}`);
+    } finally {
+      setSavingMsgConfig(false);
+    }
+  };
+
+  const handleSendTestAutomatedMessage = async () => {
+    setTestingMsg(true);
+    try {
+      const res = await apiFetch('/api/admin/messaging/test', { method: 'POST' });
+      setFeedback(`Test Automated Message delivered (${res.channel_status})! Check the Navbar Bell.`);
+      await loadAll(true);
+    } catch (err) {
+      setFeedback(`Test Message Error: ${err.message}`);
+    } finally {
+      setTestingMsg(false);
+    }
   };
 
   const handleTriggerBackup = async () => {
@@ -1674,6 +1829,7 @@ export default function AdminPortal({
         role="ADMIN"
         user={user}
         companyInfo={companyInfo}
+        customLogoUrl={customLogoUrl}
         activeKey={tab}
         onSelect={handleSelectTab}
         groups={adminSidebarGroups}
@@ -2114,7 +2270,7 @@ export default function AdminPortal({
                           {iss.status === 'OPEN' && (
                             <button
                               className="btn btn-sm btn-success py-0"
-                              onClick={() => handleResolveIssue(iss.id)}
+                              onClick={() => handleResolveIssue(iss)}
                             >
                               Resolve
                             </button>
@@ -2925,31 +3081,83 @@ export default function AdminPortal({
           <div className="row g-4">
             <div className="col-md-6">
               <div className="kpc-card p-3 h-100">
-                <h6 className="fw-bold text-kpc-slate">Customer Inquiries</h6>
+                <h6 className="fw-bold text-kpc-slate mb-2">Customer Inquiries ({inquiries.length})</h6>
                 {inquiries.length === 0 ? (
                   <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
                     No customer support inquiries received yet.
                   </div>
                 ) : (
-                inquiries.map((i) => (
-                  <div key={i.id} className="border-bottom py-2 small d-flex justify-content-between align-items-start">
-                    <div>
-                      <strong>{i.subject}</strong> — {i.name} ({i.email})
-                      <div className="text-muted">{i.message}</div>
-                      {i.admin_reply && <div className="text-success">Replied: {i.admin_reply}</div>}
+                <div className="d-grid gap-2">
+                {inquiries.map((i) => (
+                  <div key={i.id} className="border rounded p-2 small bg-white">
+                    <div className="d-flex justify-content-between align-items-start gap-2">
+                      <div>
+                        <strong>{i.subject}</strong> — {i.name} <span className="text-muted font-mono">({i.email})</span>
+                      </div>
+                      <span className={`badge font-mono ${i.status === 'RESOLVED' ? 'bg-success' : i.status === 'RESPONDED' ? 'bg-kpc-cobalt' : 'bg-secondary'}`}>
+                        {i.status}
+                      </span>
                     </div>
-                    {i.status === 'OPEN' && (
-                      <button className="btn btn-sm btn-kpc-cobalt py-0" onClick={() => handleReplyInquiry(i.id)}>
-                        Reply
-                      </button>
+                    <div className="text-muted mt-1">{i.message}</div>
+                    {i.admin_reply && (
+                      <div className="text-success mt-1 p-1 px-2 bg-light rounded border">
+                        <strong>KPC Reply:</strong> {i.admin_reply}
+                      </div>
                     )}
+                    <div className="mt-2">
+                      <button className="btn btn-sm btn-outline-kpc-cobalt py-0" onClick={() => handleReplyInquiry(i)}>
+                        <i className="bi bi-reply me-1"></i>{i.admin_reply ? 'Update Reply' : 'Reply'}
+                      </button>
+                    </div>
                   </div>
-                ))
+                ))}
+                </div>
                 )}
               </div>
             </div>
-            <div className="col-md-6">
-              <div className="kpc-card p-3 h-100">
+            <div className="col-md-6 d-grid gap-3 align-content-start">
+              <div className="kpc-card p-3">
+                <h6 className="fw-bold text-kpc-slate mb-2">Order Complaints &amp; QA Support Tickets ({complaints.length})</h6>
+                {complaints.length === 0 ? (
+                  <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
+                    No customer QA complaints or order tickets raised yet.
+                  </div>
+                ) : (
+                  <div className="d-grid gap-2">
+                    {complaints.map((c) => (
+                      <div key={c.id} className="small border rounded p-2 bg-white">
+                        <div className="d-flex justify-content-between align-items-center gap-2">
+                          <strong>{c.subject}</strong>
+                          <span className={`badge font-mono ${c.status === 'RESOLVED' ? 'bg-success' : 'bg-warning text-dark'}`}>
+                            {c.status}
+                          </span>
+                        </div>
+                        <div className="text-muted mt-1">{c.description}</div>
+                        {c.customer_name && (
+                          <div className="font-mono text-muted mt-1" style={{ fontSize: '0.72rem' }}>
+                            Buyer: {c.customer_name} {c.order_id ? `• Order #${c.order_id}` : ''}
+                          </div>
+                        )}
+                        {c.resolution && (
+                          <div className="text-success mt-1 p-1 px-2 bg-success bg-opacity-10 rounded border border-success">
+                            <strong>Resolution:</strong> {c.resolution}
+                          </div>
+                        )}
+                        <div className="mt-2">
+                          <button
+                            className="btn btn-sm btn-kpc-cobalt py-0"
+                            onClick={() => handleOpenResolveComplaint(c)}
+                          >
+                            <i className="bi bi-check2-circle me-1"></i>{c.resolution ? 'Update Resolution' : 'Resolve / Reply'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="kpc-card p-3">
                 <h6 className="fw-bold text-kpc-slate">Recent Payments Ledger</h6>
                 {payments.length === 0 ? (
                   <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
@@ -2964,16 +3172,6 @@ export default function AdminPortal({
                     <div className="fw-bold text-success font-mono">{formatINR(p.amount_inr)}</div>
                   </div>
                 ))
-                )}
-                {complaints.length > 0 && (
-                  <div className="mt-3">
-                    <h6 className="fw-bold text-kpc-slate">QA Complaints ({complaints.length})</h6>
-                    {complaints.map((c) => (
-                      <div key={c.id} className="small border-bottom py-1">
-                        <strong>{c.subject}</strong> <span className="badge bg-secondary">{c.status}</span>
-                      </div>
-                    ))}
-                  </div>
                 )}
               </div>
             </div>
@@ -3253,6 +3451,178 @@ export default function AdminPortal({
             </form>
           )}
 
+          {/* Automated Messaging Channels & Dispatch Log */}
+          <div className="row g-4">
+            <div className="col-lg-5">
+              <form onSubmit={handleSaveMessagingConfig} className="kpc-card p-3 h-100">
+                <div className="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
+                  <div>
+                    <h6 className="fw-bold text-kpc-slate mb-0">
+                      <i className="bi bi-envelope-check text-kpc-cobalt me-2"></i>Automated Messaging Channels
+                    </h6>
+                    <small className="text-muted">In-App Bell is always ON. Configure optional Email &amp; Webhook alerts.</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-kpc-amber fw-semibold text-nowrap"
+                    disabled={testingMsg}
+                    onClick={handleSendTestAutomatedMessage}
+                  >
+                    <i className="bi bi-broadcast me-1"></i>
+                    {testingMsg ? 'Sending...' : 'Send Test Automated Message'}
+                  </button>
+                </div>
+
+                <div className="row g-2 small">
+                  <div className="col-8">
+                    <label className="form-label fw-semibold mb-1">SMTP Host</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="smtp.gmail.com"
+                      value={msgConfigForm.smtp_host}
+                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, smtp_host: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-4">
+                    <label className="form-label fw-semibold mb-1">Port</label>
+                    <input
+                      type="number"
+                      className="form-control form-control-sm font-mono"
+                      value={msgConfigForm.smtp_port}
+                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, smtp_port: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label fw-semibold mb-1">SMTP User / Email</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="alerts@khodelpattern.com"
+                      value={msgConfigForm.smtp_user}
+                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, smtp_user: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label fw-semibold mb-1">
+                      SMTP App Password {msgConfigForm.has_smtp_pass ? '(Configured)' : ''}
+                    </label>
+                    <PasswordInput
+                      value={msgConfigForm.smtp_pass}
+                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, smtp_pass: e.target.value })}
+                      placeholder={msgConfigForm.has_smtp_pass ? 'Leave blank to keep' : 'Optional SMTP key'}
+                      autoComplete="new-password"
+                    />
+                  </div>
+                  <div className="col-12">
+                    <label className="form-label fw-semibold mb-1">Sender From Email</label>
+                    <input
+                      type="email"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="noreply@khodelpattern.com"
+                      value={msgConfigForm.smtp_from}
+                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, smtp_from: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-12">
+                    <label className="form-label fw-semibold mb-1">WhatsApp / ERP Webhook URL (Optional)</label>
+                    <input
+                      type="url"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="https://your-gateway.example/kpc-webhook"
+                      value={msgConfigForm.webhook_url}
+                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, webhook_url: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-6 d-flex align-items-center gap-2 mt-2">
+                    <input
+                      type="checkbox"
+                      id="kpcEmailEnabled"
+                      className="form-check-input"
+                      checked={Boolean(msgConfigForm.email_enabled)}
+                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, email_enabled: e.target.checked })}
+                    />
+                    <label htmlFor="kpcEmailEnabled" className="form-check-label fw-semibold">
+                      Enable Auto Email
+                    </label>
+                  </div>
+                  <div className="col-6 d-flex align-items-center gap-2 mt-2">
+                    <input
+                      type="checkbox"
+                      id="kpcWebhookEnabled"
+                      className="form-check-input"
+                      checked={Boolean(msgConfigForm.webhook_enabled)}
+                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, webhook_enabled: e.target.checked })}
+                    />
+                    <label htmlFor="kpcWebhookEnabled" className="form-check-label fw-semibold">
+                      Enable Webhook
+                    </label>
+                  </div>
+                </div>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt mt-3 fw-semibold" disabled={savingMsgConfig}>
+                  <i className="bi bi-save me-1"></i>
+                  {savingMsgConfig ? 'Saving Config...' : 'Save Messaging Config'}
+                </button>
+              </form>
+            </div>
+
+            <div className="col-lg-7">
+              <div className="kpc-card p-3 h-100">
+                <div className="d-flex justify-content-between align-items-center border-bottom pb-2 mb-2">
+                  <h6 className="fw-bold text-kpc-slate mb-0">
+                    <i className="bi bi-send-check text-kpc-amber me-2"></i>
+                    Automated Message Dispatch Log ({dispatchLogs.length})
+                  </h6>
+                  <span className="badge bg-light text-kpc-slate border font-mono">Live Delivery Trail</span>
+                </div>
+                <div style={{ maxHeight: '340px', overflowY: 'auto' }} className="table-responsive">
+                  <table className="table table-sm small mb-0">
+                    <thead className="table-light">
+                      <tr>
+                        <th>Event</th>
+                        <th>Target</th>
+                        <th>Message</th>
+                        <th>Channel</th>
+                        <th>Time</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {dispatchLogs.length === 0 ? (
+                        <tr>
+                          <td colSpan="5" className="text-center text-muted py-4">
+                            No automated alerts dispatched yet. Use &quot;Send Test Automated Message&quot; or submit an RFQ to see live logs.
+                          </td>
+                        </tr>
+                      ) : (
+                        dispatchLogs.map((d) => (
+                          <tr key={d.id}>
+                            <td><span className="badge bg-kpc-slate font-mono">{d.event_type}</span></td>
+                            <td className="font-mono">
+                              <div>{d.role_target || 'USER'}</div>
+                              {d.recipient_email && <small className="text-muted">{d.recipient_email}</small>}
+                            </td>
+                            <td>
+                              <div className="fw-semibold text-kpc-slate">{d.title}</div>
+                              <div className="text-muted" style={{ fontSize: '0.75rem' }}>{d.message}</div>
+                            </td>
+                            <td>
+                              <span className="badge bg-success bg-opacity-10 text-success border border-success font-mono" style={{ fontSize: '0.68rem' }}>
+                                {d.channel_status || 'IN_APP_DELIVERED'}
+                              </span>
+                            </td>
+                            <td className="text-muted font-mono text-nowrap" style={{ fontSize: '0.72rem' }}>
+                              {d.created_at ? new Date(d.created_at).toLocaleString('en-IN') : ''}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="row g-4">
           <div className="col-lg-7">
             <div className="kpc-card p-3">
@@ -3345,7 +3715,7 @@ export default function AdminPortal({
           mediaAssets={mediaAssets}
           products={products}
           companyInfo={companyInfo}
-          onRefresh={loadAll}
+          onRefresh={() => loadAll(true)}
           onFeedback={setFeedback}
           onUploadCompanyMedia={handleUploadCompanyMedia}
           onDeleteCompanyMedia={handleDeleteCompanyMedia}
@@ -5130,6 +5500,7 @@ export default function AdminPortal({
         <ChallanModal
           order={selectedChallanOrder}
           companyInfo={companyInfo}
+          customLogoUrl={customLogoUrl}
           onClose={() => setSelectedChallanOrder(null)}
         />
       )}
@@ -5138,6 +5509,7 @@ export default function AdminPortal({
         invoice={selectedInvoice}
         quotation={selectedQuotePrint}
         companyInfo={companyInfo}
+        customLogoUrl={customLogoUrl}
         canPay={false}
         onClose={() => {
           setSelectedInvoice(null);
@@ -5157,8 +5529,157 @@ export default function AdminPortal({
         <JobCardModal
           job={jobCardModalJob}
           companyInfo={companyInfo}
+          customLogoUrl={customLogoUrl}
           onClose={() => setJobCardModalJob(null)}
         />
+      )}
+
+      {/* Resolve Workshop Issue Modal */}
+      {resolveIssueModal && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
+          <div className="modal-dialog modal-dialog-centered">
+            <form onSubmit={handleConfirmResolveIssue} className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h5 className="modal-title fw-bold">
+                  <i className="bi bi-tools me-2 text-kpc-amber"></i>Resolve Workshop Issue
+                </h5>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setResolveIssueModal(null)}></button>
+              </div>
+              <div className="modal-body">
+                <div className="small fw-semibold mb-2 text-kpc-slate">{resolveIssueModal.title}</div>
+                <label className="form-label small fw-semibold">Admin Resolution Notes</label>
+                <textarea
+                  rows="3"
+                  className="form-control form-control-sm"
+                  value={resolveIssueNotes}
+                  onChange={(e) => setResolveIssueNotes(e.target.value)}
+                  required
+                ></textarea>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setResolveIssueModal(null)}>Cancel</button>
+                <button type="submit" className="btn btn-sm btn-success">Mark Issue Resolved</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Cancel Order Modal */}
+      {cancelOrderModalId && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
+          <div className="modal-dialog modal-dialog-centered">
+            <form onSubmit={handleConfirmAdminCancelOrder} className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h5 className="modal-title fw-bold">
+                  <i className="bi bi-x-circle me-2 text-kpc-amber"></i>Admin Order Cancellation
+                </h5>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setCancelOrderModalId(null)}></button>
+              </div>
+              <div className="modal-body">
+                <label className="form-label small fw-semibold">Cancellation Reason</label>
+                <textarea
+                  rows="2"
+                  className="form-control form-control-sm"
+                  value={cancelOrderReason}
+                  onChange={(e) => setCancelOrderReason(e.target.value)}
+                  required
+                ></textarea>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setCancelOrderModalId(null)}>Keep Order</button>
+                <button type="submit" className="btn btn-sm btn-danger">Confirm Cancellation</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Reply to Customer Inquiry Modal */}
+      {replyInquiryModal && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
+          <div className="modal-dialog modal-dialog-centered">
+            <form onSubmit={handleConfirmReplyInquiry} className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h5 className="modal-title fw-bold">
+                  <i className="bi bi-reply me-2 text-kpc-amber"></i>Reply to Customer Inquiry
+                </h5>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setReplyInquiryModal(null)}></button>
+              </div>
+              <div className="modal-body">
+                <div className="small text-muted mb-2">
+                  <strong>{replyInquiryModal.subject}</strong> &mdash; {replyInquiryModal.name}
+                </div>
+                <div className="mb-2">
+                  <label className="form-label small fw-semibold">Ticket Status</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={replyInquiryStatus}
+                    onChange={(e) => setReplyInquiryStatus(e.target.value)}
+                  >
+                    <option value="RESPONDED">RESPONDED</option>
+                    <option value="RESOLVED">RESOLVED</option>
+                  </select>
+                </div>
+                <label className="form-label small fw-semibold">Reply Message (Triggers Automated Notification)</label>
+                <textarea
+                  rows="3"
+                  className="form-control form-control-sm"
+                  value={replyInquiryText}
+                  onChange={(e) => setReplyInquiryText(e.target.value)}
+                  required
+                ></textarea>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setReplyInquiryModal(null)}>Cancel</button>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt">Send Automated Reply</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Resolve Customer QA Ticket / Complaint Modal */}
+      {resolveComplaintModal && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
+          <div className="modal-dialog modal-dialog-centered">
+            <form onSubmit={handleConfirmResolveComplaint} className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h5 className="modal-title fw-bold">
+                  <i className="bi bi-check2-circle me-2 text-kpc-amber"></i>Resolve Customer QA Ticket
+                </h5>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setResolveComplaintModal(null)}></button>
+              </div>
+              <div className="modal-body">
+                <div className="small fw-semibold mb-1">{resolveComplaintModal.subject}</div>
+                <div className="small text-muted mb-2">{resolveComplaintModal.description}</div>
+                <div className="mb-2">
+                  <label className="form-label small fw-semibold">Status</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={resolveComplaintStatus}
+                    onChange={(e) => setResolveComplaintStatus(e.target.value)}
+                  >
+                    <option value="RESOLVED">RESOLVED</option>
+                    <option value="IN_REVIEW">IN_REVIEW</option>
+                  </select>
+                </div>
+                <label className="form-label small fw-semibold">Official Resolution Note (Notifies Customer)</label>
+                <textarea
+                  rows="3"
+                  className="form-control form-control-sm"
+                  value={resolveComplaintText}
+                  onChange={(e) => setResolveComplaintText(e.target.value)}
+                  required
+                ></textarea>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setResolveComplaintModal(null)}>Cancel</button>
+                <button type="submit" className="btn btn-sm btn-success">Save Resolution &amp; Notify</button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
       </div>
     </div>

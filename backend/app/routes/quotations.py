@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_roles
 from app.database import get_db_session
 from app.gst_utils import calculate_gst_breakdown, resolve_place_of_supply, validate_gstin
-from app.notifications_service import notify_order_confirmed, notify_quotation_sent
+from app.messaging_service import dispatch_automated_message
 from app.models import (
     BusinessProfile,
     Company,
@@ -201,6 +201,8 @@ async def create_and_send_quotation(
     rfq.status = "QUOTED"
     db.commit()
 
+    valid_days = payload.validity_days or 15
+    gst_label = "18% IGST" if gst["tax_type"] == "INTER_STATE_IGST" else "9% CGST + 9% SGST"
     record_audit_and_notification(
         db=db,
         actor_id=current_user.id,
@@ -213,8 +215,12 @@ async def create_and_send_quotation(
         notify_role="CUSTOMER",
         notify_user_id=rfq.customer_id,
         notify_title=f"Quotation {q_num} Received",
-        notify_message=f"Khodel Pattern Craft sent quotation {q_num} (Total ₹{total:,.2f} incl. GST) for {rfq.title}.",
-        link_tab="quotations",
+        notify_message=(
+            f"Official GST quotation {q_num} for {rfq.title}: Total ₹{total:,.2f} incl. {gst_label} "
+            f"(Valid {valid_days} days)."
+        ),
+        link_tab="quotes",
+        cta_hint="Open My Inquiries & Quotes in your Buyer Portal to inspect, download PDF, or accept.",
     )
 
     refreshed = (
@@ -228,14 +234,6 @@ async def create_and_send_quotation(
         .first()
     )
     serialized = _serialize_quotation(refreshed, db.query(Company).first())
-    notify_quotation_sent(
-        quote_number=quote.quote_number,
-        rfq_number=quote.rfq.rfq_number if quote.rfq else "",
-        total_inr=total,
-        tax_type=gst["tax_type"],
-        customer_email=refreshed.customer.email if refreshed and refreshed.customer else None,
-        customer_name=refreshed.customer.full_name if refreshed and refreshed.customer else "Customer",
-    )
     await ws_manager.broadcast_event(
         "QUOTATION_SENT",
         {"quotation": serialized},
@@ -470,20 +468,59 @@ async def decide_quotation(
 
     db.commit()
 
-    record_audit_and_notification(
-        db=db,
-        actor_id=current_user.id,
-        actor_email=current_user.email,
-        actor_role=current_user.role.name,
-        action=f"QUOTATION_{action}",
-        entity_type="QUOTATION",
-        entity_id=str(quote.id),
-        details={"quote_number": quote.quote_number, "created_order": created_order},
-        notify_role="ADMIN",
-        notify_title=f"Quotation {quote.quote_number}: {quote.status}",
-        notify_message=f"Customer responded {action} on {quote.quote_number}.",
-        link_tab="orders" if action == "ACCEPT" else "rfqs",
-    )
+    if action == "ACCEPT" and created_order:
+        utr_note = f" (Advance Ref: {adv_utr})" if adv_utr else ""
+        record_audit_and_notification(
+            db=db,
+            actor_id=current_user.id,
+            actor_email=current_user.email,
+            actor_role=current_user.role.name,
+            action="ORDER_CONFIRMED",
+            entity_type="ORDER",
+            entity_id=str(created_order["id"]),
+            details={"quote_number": quote.quote_number, "created_order": created_order},
+            notify_role="ADMIN",
+            notify_title=f"Order Confirmed: {created_order['order_number']}",
+            notify_message=(
+                f"{current_user.full_name} accepted {quote.quote_number} "
+                f"(Total ₹{float(quote.total_inr):,.2f}){utr_note}. Invoice {created_order['invoice_number']} issued."
+            ),
+            link_tab="production",
+            cta_hint="Open Active Orders & Jobs to assign a workshop craftsman.",
+        )
+        dispatch_automated_message(
+            db=db,
+            event_type="ORDER_CONFIRMED",
+            title=f"Order {created_order['order_number']} & Invoice Generated",
+            message=(
+                f"Your pattern order {created_order['order_number']} (GST Invoice {created_order['invoice_number']}, "
+                f"Total ₹{float(quote.total_inr):,.2f}) is confirmed and queued for workshop fabrication."
+            ),
+            notify_role="CUSTOMER",
+            notify_user_id=quote.customer_id,
+            recipient_email=current_user.email,
+            recipient_name=current_user.full_name,
+            link_tab="orders",
+            entity_type="ORDER",
+            entity_id=str(created_order["id"]),
+            cta_hint="Track fabrication milestones and print your A4 GST Invoice inside Active Orders.",
+            commit=True,
+        )
+    else:
+        record_audit_and_notification(
+            db=db,
+            actor_id=current_user.id,
+            actor_email=current_user.email,
+            actor_role=current_user.role.name,
+            action=f"QUOTATION_{action}",
+            entity_type="QUOTATION",
+            entity_id=str(quote.id),
+            details={"quote_number": quote.quote_number, "created_order": created_order},
+            notify_role="ADMIN",
+            notify_title=f"Quotation {quote.quote_number}: {quote.status}",
+            notify_message=f"Customer responded {action} on {quote.quote_number}.",
+            link_tab="rfqs",
+        )
 
     await ws_manager.broadcast_event(
         "QUOTATION_DECISION",
@@ -494,13 +531,6 @@ async def decide_quotation(
         },
         target_roles=["ADMIN", "CUSTOMER", "EMPLOYEE"],
     )
-    if action == "ACCEPT" and created_order:
-        notify_order_confirmed(
-            order_number=created_order["order_number"],
-            total_inr=float(quote.total_inr),
-            customer_email=current_user.email,
-            customer_name=current_user.full_name,
-        )
 
     return {
         "quotation_id": quote.id,
@@ -583,6 +613,8 @@ async def revise_and_resend_quotation(
 
     db.commit()
 
+    rev_valid_days = payload.validity_days or 15
+    gst_label = "18% IGST" if gst["tax_type"] == "INTER_STATE_IGST" else "9% CGST + 9% SGST"
     record_audit_and_notification(
         db=db,
         actor_id=current_user.id,
@@ -599,8 +631,12 @@ async def revise_and_resend_quotation(
         notify_role="CUSTOMER",
         notify_user_id=quote.customer_id,
         notify_title=f"Revised Quotation {quote.quote_number} (Rev {quote.revision_number})",
-        notify_message=f"KPC updated {quote.quote_number} to ₹{total:,.2f} incl. GST.",
-        link_tab="quotations",
+        notify_message=(
+            f"KPC updated {quote.quote_number} (Rev {quote.revision_number}) to ₹{total:,.2f} incl. {gst_label} "
+            f"(Valid {rev_valid_days} days)."
+        ),
+        link_tab="quotes",
+        cta_hint="Open My Inquiries & Quotes to review and accept the revised GST quotation.",
     )
 
     refreshed = (
@@ -614,14 +650,6 @@ async def revise_and_resend_quotation(
         .first()
     )
     serialized = _serialize_quotation(refreshed, db.query(Company).first())
-    notify_quotation_sent(
-        quote_number=quote.quote_number,
-        rfq_number=quote.rfq.rfq_number if quote.rfq else "",
-        total_inr=total,
-        tax_type=gst["tax_type"],
-        customer_email=refreshed.customer.email if refreshed and refreshed.customer else None,
-        customer_name=refreshed.customer.full_name if refreshed and refreshed.customer else "Customer",
-    )
     await ws_manager.broadcast_event(
         "QUOTATION_SENT",
         {"quotation": serialized},

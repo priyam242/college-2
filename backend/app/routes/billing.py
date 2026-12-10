@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, get_optional_user, require_roles
 from app.database import get_db_session
+from app.messaging_service import dispatch_automated_message, serialize_notification
 from app.models import (
     Company,
     Complaint,
@@ -265,6 +266,17 @@ async def create_inquiry(
     db.add(inq)
     db.commit()
     db.refresh(inq)
+    dispatch_automated_message(
+        db=db,
+        event_type="SUPPORT_TICKET",
+        title=f"New Customer Inquiry: {inq.subject}",
+        message=f"From {inq.name} ({inq.email}): {inq.message}",
+        notify_role="ADMIN",
+        link_tab="billing",
+        entity_type="INQUIRY",
+        entity_id=str(inq.id),
+        commit=True,
+    )
     await ws_manager.broadcast_event("INQUIRY_CREATED", {"id": inq.id, "subject": inq.subject}, target_roles=["ADMIN"])
     return {"id": inq.id, "status": inq.status}
 
@@ -282,8 +294,31 @@ async def reply_inquiry(
     inq.admin_reply = payload.admin_reply
     inq.status = payload.status
     db.commit()
+
+    target_user_id = inq.user_id
+    if not target_user_id and inq.email:
+        matched_u = db.query(User).filter(User.email == inq.email.lower()).first()
+        if matched_u:
+            target_user_id = matched_u.id
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="SUPPORT_REPLY",
+        entity_type="INQUIRY",
+        entity_id=str(inq.id),
+        details={"subject": inq.subject, "status": inq.status},
+        notify_role="CUSTOMER",
+        notify_user_id=target_user_id,
+        recipient_email=inq.email,
+        recipient_name=inq.name,
+        notify_title=f"Support Reply: {inq.subject}",
+        notify_message=f"Khodel Pattern Craft replied ({inq.status}): {payload.admin_reply}",
+        link_tab="support",
+    )
     await ws_manager.broadcast_event("INQUIRY_UPDATED", {"id": inq.id}, target_roles=["ADMIN", "CUSTOMER"])
-    return {"id": inq.id, "status": inq.status}
+    return {"id": inq.id, "status": inq.status, "admin_reply": inq.admin_reply}
 
 
 @router.get("/complaints")
@@ -291,7 +326,7 @@ def list_complaints(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
-    query = db.query(Complaint)
+    query = db.query(Complaint).options(joinedload(Complaint.user))
     if current_user.role.name == "CUSTOMER":
         query = query.filter(Complaint.user_id == current_user.id)
     rows = query.order_by(Complaint.id.desc()).all()
@@ -299,6 +334,9 @@ def list_complaints(
         {
             "id": r.id,
             "order_id": r.order_id,
+            "user_id": r.user_id,
+            "customer_name": r.user.full_name if r.user else "",
+            "customer_email": r.user.email if r.user else "",
             "subject": r.subject,
             "description": r.description,
             "priority": r.priority,
@@ -327,6 +365,17 @@ async def create_complaint(
     db.add(comp)
     db.commit()
     db.refresh(comp)
+    dispatch_automated_message(
+        db=db,
+        event_type="SUPPORT_TICKET",
+        title=f"New QA Support Ticket: {comp.subject}",
+        message=f"From {current_user.full_name} ({comp.priority}): {comp.description}",
+        notify_role="ADMIN",
+        link_tab="billing",
+        entity_type="COMPLAINT",
+        entity_id=str(comp.id),
+        commit=True,
+    )
     await ws_manager.broadcast_event("COMPLAINT_CREATED", {"id": comp.id}, target_roles=["ADMIN"])
     return {"id": comp.id, "status": comp.status}
 
@@ -338,14 +387,31 @@ async def resolve_complaint(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db_session),
 ):
-    comp = db.query(Complaint).filter(Complaint.id == complaint_id).first()
+    comp = db.query(Complaint).options(joinedload(Complaint.user)).filter(Complaint.id == complaint_id).first()
     if not comp:
         raise HTTPException(status_code=404, detail="Complaint not found")
     comp.status = payload.status
     comp.resolution = payload.resolution
     db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="SUPPORT_REPLY",
+        entity_type="COMPLAINT",
+        entity_id=str(comp.id),
+        details={"subject": comp.subject, "status": comp.status},
+        notify_role="CUSTOMER",
+        notify_user_id=comp.user_id,
+        recipient_email=comp.user.email if comp.user else None,
+        recipient_name=comp.user.full_name if comp.user else None,
+        notify_title=f"QA Ticket {comp.status}: {comp.subject}",
+        notify_message=f"Khodel Pattern Craft updated your ticket '{comp.subject}' ({comp.status}): {payload.resolution}",
+        link_tab="support",
+    )
     await ws_manager.broadcast_event("COMPLAINT_UPDATED", {"id": comp.id}, target_roles=["ADMIN", "CUSTOMER"])
-    return {"id": comp.id, "status": comp.status}
+    return {"id": comp.id, "status": comp.status, "resolution": comp.resolution}
 
 
 @router.get("/notifications")
@@ -357,25 +423,42 @@ def list_notifications(
     rows = (
         db.query(Notification)
         .filter(
-            (Notification.user_id == current_user.id)
-            | ((Notification.user_id.is_(None)) & (Notification.role_target == role_name))
+            Notification.is_dismissed.is_(False),
+            (
+                (Notification.user_id == current_user.id)
+                | ((Notification.user_id.is_(None)) & (Notification.role_target == role_name))
+            ),
         )
         .order_by(Notification.id.desc())
-        .limit(30)
+        .limit(40)
         .all()
     )
-    return [
-        {
-            "id": n.id,
-            "title": n.title,
-            "message": n.message,
-            "event_type": n.event_type,
-            "link_tab": n.link_tab,
-            "is_read": n.is_read,
-            "created_at": n.created_at.isoformat(),
-        }
-        for n in rows
-    ]
+    return [serialize_notification(n) for n in rows]
+
+
+@router.post("/notifications/{notif_id}/read")
+def mark_single_notification_read(
+    notif_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    role_name = current_user.role.name if current_user.role else "CUSTOMER"
+    n = (
+        db.query(Notification)
+        .filter(
+            Notification.id == notif_id,
+            (
+                (Notification.user_id == current_user.id)
+                | ((Notification.user_id.is_(None)) & (Notification.role_target == role_name))
+            ),
+        )
+        .first()
+    )
+    if not n:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    n.is_read = True
+    db.commit()
+    return {"id": n.id, "is_read": True}
 
 
 @router.post("/notifications/read-all")
@@ -387,8 +470,11 @@ def mark_notifications_read(
     rows = (
         db.query(Notification)
         .filter(
-            (Notification.user_id == current_user.id)
-            | ((Notification.user_id.is_(None)) & (Notification.role_target == role_name))
+            Notification.is_dismissed.is_(False),
+            (
+                (Notification.user_id == current_user.id)
+                | ((Notification.user_id.is_(None)) & (Notification.role_target == role_name))
+            ),
         )
         .all()
     )
@@ -396,3 +482,27 @@ def mark_notifications_read(
         n.is_read = True
     db.commit()
     return {"updated": len(rows)}
+
+
+@router.delete("/notifications/clear")
+def clear_user_notifications(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    role_name = current_user.role.name if current_user.role else "CUSTOMER"
+    rows = (
+        db.query(Notification)
+        .filter(
+            Notification.is_dismissed.is_(False),
+            (
+                (Notification.user_id == current_user.id)
+                | ((Notification.user_id.is_(None)) & (Notification.role_target == role_name))
+            ),
+        )
+        .all()
+    )
+    for n in rows:
+        n.is_read = True
+        n.is_dismissed = True
+    db.commit()
+    return {"cleared": len(rows)}

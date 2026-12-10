@@ -108,6 +108,38 @@ function SimpleCustomerOrderTracker({ order }) {
             </div>
           );
         })}
+      {cancelOrderModalId && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)', zIndex: 1080 }}>
+          <div className="modal-dialog modal-dialog-centered">
+            <form onSubmit={handleConfirmCancelOrder} className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h5 className="modal-title fw-bold">
+                  <i className="bi bi-x-circle me-2 text-kpc-amber"></i>Cancel Pre-Machining Order
+                </h5>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setCancelOrderModalId(null)}></button>
+              </div>
+              <div className="modal-body">
+                <label className="form-label small fw-semibold">Reason for pre-machining order cancellation</label>
+                <textarea
+                  rows="2"
+                  className="form-control form-control-sm"
+                  value={cancelOrderReason}
+                  onChange={(e) => setCancelOrderReason(e.target.value)}
+                  required
+                ></textarea>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setCancelOrderModalId(null)}>
+                  Keep Order
+                </button>
+                <button type="submit" className="btn btn-sm btn-danger">
+                  Confirm Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
       </div>
     </div>
   );
@@ -151,6 +183,8 @@ export default function CustomerPortal({
   const [previewDoc, setPreviewDoc] = useState(null);
   const [negModal, setNegModal] = useState(null);
   const [negForm, setNegForm] = useState({ target_price_inr: '', feedback: '' });
+  const [cancelOrderModalId, setCancelOrderModalId] = useState(null);
+  const [cancelOrderReason, setCancelOrderReason] = useState('Specification / design revision needed');
   const [acceptModalQuote, setAcceptModalQuote] = useState(null);
   const [acceptForm, setAcceptForm] = useState({
     advance_payment_mode: 'UPI / QR',
@@ -215,7 +249,8 @@ export default function CustomerPortal({
 
   useEffect(() => {
     if (requestedTab?.tab && !prefilledProduct) {
-      setTab(requestedTab.tab);
+      const mapped = requestedTab.tab === 'quotations' ? 'quotes' : requestedTab.tab;
+      setTab(mapped);
     }
   }, [requestedTab]);
 
@@ -393,15 +428,21 @@ export default function CustomerPortal({
     }
   };
 
-  const handleCancelOrder = async (orderId) => {
-    const reason = window.prompt('Reason for pre-machining order cancellation:', 'Specification / design revision needed');
-    if (reason === null) return;
+  const handleCancelOrder = (orderId) => {
+    setCancelOrderReason('Specification / design revision needed');
+    setCancelOrderModalId(orderId);
+  };
+
+  const handleConfirmCancelOrder = async (e) => {
+    e.preventDefault();
+    if (!cancelOrderModalId) return;
     try {
-      const res = await apiFetch(`/api/orders/${orderId}/cancel`, {
+      const res = await apiFetch(`/api/orders/${cancelOrderModalId}/cancel`, {
         method: 'POST',
-        body: JSON.stringify({ reason }),
+        body: JSON.stringify({ reason: cancelOrderReason.trim() || 'Specification / design revision needed' }),
       });
       realtimeBus.publishLocal('ORDER_CANCELLED', res);
+      setCancelOrderModalId(null);
       setFeedback(`Order ${res.order_number} cancelled.`);
       await loadAll();
     } catch (err) {
@@ -923,12 +964,27 @@ export default function CustomerPortal({
                   <select
                     className="form-select form-select-sm"
                     value={rfqForm.casting_alloy}
-                    onChange={(e) => setRfqForm({ ...rfqForm, casting_alloy: e.target.value })}
+                    onChange={(e) => {
+                      const alloy = e.target.value;
+                      const map = {
+                        'Grey Cast Iron': '1.0%',
+                        'SG / Ductile Iron': '1.2%',
+                        'Aluminium Alloy': '1.3%',
+                        'Cast Steel': '2.0%',
+                        'Bronze / Gunmetal': '1.5%',
+                      };
+                      setRfqForm((prev) => ({
+                        ...prev,
+                        casting_alloy: alloy,
+                        shrinkage_allowance: map[alloy] || prev.shrinkage_allowance,
+                      }));
+                    }}
                   >
-                    <option>Grey Cast Iron</option>
-                    <option>SG/Ductile Iron</option>
-                    <option>Aluminium Alloy</option>
-                    <option>Cast Steel</option>
+                    <option value="Grey Cast Iron">Grey Cast Iron</option>
+                    <option value="SG / Ductile Iron">SG / Ductile Iron</option>
+                    <option value="Aluminium Alloy">Aluminium Alloy</option>
+                    <option value="Cast Steel">Cast Steel</option>
+                    <option value="Bronze / Gunmetal">Bronze / Gunmetal</option>
                   </select>
                 </div>
                 <div className="col-6">
@@ -938,8 +994,10 @@ export default function CustomerPortal({
                     value={rfqForm.shrinkage_allowance}
                     onChange={(e) => setRfqForm({ ...rfqForm, shrinkage_allowance: e.target.value })}
                   >
-                    <option value="1.0%">1.0% (Grey CI / Al)</option>
-                    <option value="1.5%">1.5% (SG Iron / Brass)</option>
+                    <option value="1.0%">1.0% (Grey Cast Iron)</option>
+                    <option value="1.2%">1.2% (SG / Ductile Iron)</option>
+                    <option value="1.3%">1.3% (Aluminium Alloy)</option>
+                    <option value="1.5%">1.5% (Bronze / Gunmetal)</option>
                     <option value="2.0%">2.0% (Cast Steel)</option>
                     <option value="Custom">Custom Allowance</option>
                   </select>
@@ -1680,24 +1738,48 @@ export default function CustomerPortal({
             </form>
 
             <div className="kpc-card p-3">
-              <h6 className="fw-bold text-kpc-slate">My Tickets &amp; Inquiries</h6>
+              <h6 className="fw-bold text-kpc-slate mb-2">
+                My Tickets &amp; Inquiries ({complaints.length + inquiries.length})
+              </h6>
               {complaints.length === 0 && inquiries.length === 0 && (
                 <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
                   No support tickets or general inquiries raised yet.
                 </div>
               )}
-              {complaints.map((c) => (
-                <div key={c.id} className="border-bottom py-1 small">
-                  <strong>{c.subject}</strong> <span className="badge bg-kpc-cobalt font-mono">{c.status}</span>
-                  {c.resolution && <div className="text-success">Resolution: {c.resolution}</div>}
-                </div>
-              ))}
-              {inquiries.map((i) => (
-                <div key={i.id} className="border-bottom py-1 small">
-                  <strong>Inquiry: {i.subject}</strong> <span className="badge bg-secondary">{i.status}</span>
-                  {i.admin_reply && <div className="text-kpc-slate">KPC Reply: {i.admin_reply}</div>}
-                </div>
-              ))}
+              <div className="d-grid gap-2">
+                {complaints.map((c) => (
+                  <div key={`comp-${c.id}`} className="border rounded p-2 bg-white small">
+                    <div className="d-flex justify-content-between align-items-center gap-2">
+                      <strong>{c.subject}</strong>
+                      <span className={`badge font-mono ${c.status === 'RESOLVED' ? 'bg-success' : 'bg-kpc-cobalt'}`}>
+                        {c.status}
+                      </span>
+                    </div>
+                    <div className="text-muted mt-1">{c.description}</div>
+                    {c.resolution && (
+                      <div className="mt-2 p-2 rounded bg-success bg-opacity-10 border border-success text-success">
+                        <strong><i className="bi bi-check2-circle me-1"></i>KPC Resolution:</strong> {c.resolution}
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {inquiries.map((i) => (
+                  <div key={`inq-${i.id}`} className="border rounded p-2 bg-white small">
+                    <div className="d-flex justify-content-between align-items-center gap-2">
+                      <strong>Inquiry: {i.subject}</strong>
+                      <span className={`badge font-mono ${i.status === 'RESOLVED' ? 'bg-success' : i.status === 'RESPONDED' ? 'bg-kpc-cobalt' : 'bg-secondary'}`}>
+                        {i.status}
+                      </span>
+                    </div>
+                    <div className="text-muted mt-1">{i.message}</div>
+                    {i.admin_reply && (
+                      <div className="mt-2 p-2 rounded bg-light border text-kpc-slate">
+                        <strong><i className="bi bi-chat-left-text me-1 text-kpc-cobalt"></i>KPC Reply:</strong> {i.admin_reply}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -2027,6 +2109,38 @@ export default function CustomerPortal({
                 </div>
               </form>
             </div>
+          </div>
+        </div>
+      )}
+      {cancelOrderModalId && (
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)', zIndex: 1080 }}>
+          <div className="modal-dialog modal-dialog-centered">
+            <form onSubmit={handleConfirmCancelOrder} className="modal-content">
+              <div className="modal-header bg-kpc-slate text-white">
+                <h5 className="modal-title fw-bold">
+                  <i className="bi bi-x-circle me-2 text-kpc-amber"></i>Cancel Pre-Machining Order
+                </h5>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setCancelOrderModalId(null)}></button>
+              </div>
+              <div className="modal-body">
+                <label className="form-label small fw-semibold">Reason for pre-machining order cancellation</label>
+                <textarea
+                  rows="2"
+                  className="form-control form-control-sm"
+                  value={cancelOrderReason}
+                  onChange={(e) => setCancelOrderReason(e.target.value)}
+                  required
+                ></textarea>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setCancelOrderModalId(null)}>
+                  Keep Order
+                </button>
+                <button type="submit" className="btn btn-sm btn-danger">
+                  Confirm Cancel
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -44,6 +44,7 @@ export default function EmployeePortal({
   const [issueOpenJobId, setIssueOpenJobId] = useState(null);
   const [issueForm, setIssueForm] = useState({ title: '', severity: 'MEDIUM', description: '', delay_days: 0 });
   const [busyJobId, setBusyJobId] = useState(null);
+  const [issueQtyMap, setIssueQtyMap] = useState({});
   const [feedback, setFeedback] = useState('');
   const [connError, setConnError] = useState(false);
   const [previewDoc, setPreviewDoc] = useState(null);
@@ -214,13 +215,15 @@ export default function EmployeePortal({
   };
 
   const handleConsumeStock = async (materialId) => {
+    const rawQty = Number(issueQtyMap[materialId] ?? 5);
+    const qty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 5;
     try {
       await apiFetch(`/api/inventory/materials/${materialId}/adjust`, {
         method: 'POST',
-        body: JSON.stringify({ quantity_delta: -5 }),
+        body: JSON.stringify({ quantity_delta: -qty }),
       });
       realtimeBus.publishLocal('INVENTORY_UPDATED', { materialId });
-      setFeedback('Shop-floor stock deduction recorded.');
+      setFeedback(`Shop-floor stock deduction (-${qty}) recorded.`);
       loadData(true);
     } catch (err) {
       setFeedback(`Error: ${err.message}`);
@@ -664,6 +667,7 @@ export default function EmployeePortal({
                       <th>Severity</th>
                       <th>Details</th>
                       <th>Status</th>
+                      <th>Admin Resolution</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -677,6 +681,13 @@ export default function EmployeePortal({
                           <span className={`badge ${iss.status === 'RESOLVED' ? 'bg-success' : 'bg-danger'}`}>
                             {iss.status}
                           </span>
+                        </td>
+                        <td className="text-muted">
+                          {iss.resolution_notes ? (
+                            <span className="text-success fw-semibold">{iss.resolution_notes}</span>
+                          ) : (
+                            'Pending Admin Review'
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -725,12 +736,24 @@ export default function EmployeePortal({
                         )}
                       </td>
                       <td>
-                        <button
-                          className="btn btn-sm btn-outline-kpc-slate"
-                          onClick={() => handleConsumeStock(m.id)}
-                        >
-                          Issue -5 {m.unit}
-                        </button>
+                        <div className="d-flex align-items-center gap-1">
+                          <input
+                            type="number"
+                            min="0.5"
+                            step="0.5"
+                            className="form-control form-control-sm font-mono"
+                            style={{ width: '70px' }}
+                            value={issueQtyMap[m.id] ?? 5}
+                            onChange={(e) => setIssueQtyMap((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                            aria-label={`Quantity for ${m.name}`}
+                          />
+                          <button
+                            className="btn btn-sm btn-outline-kpc-slate text-nowrap"
+                            onClick={() => handleConsumeStock(m.id)}
+                          >
+                            Issue {m.unit}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

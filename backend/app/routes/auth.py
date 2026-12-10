@@ -13,7 +13,8 @@ from app.auth import (
 )
 from app.database import get_db_session
 from app.gst_utils import resolve_place_of_supply, validate_gstin
-from app.models import BusinessProfile, Company, Role, SystemSetting, User
+from app.messaging_service import dispatch_automated_message
+from app.models import BusinessProfile, Company, Role, SiteMediaAsset, SystemSetting, User
 from app.schemas import (
     BusinessProfileBase,
     ChangePasswordRequest,
@@ -195,11 +196,13 @@ async def delete_company_media(
     if media_type == "logo":
         company.logo_data = None
         company.logo_mime = None
+        db.query(SiteMediaAsset).filter(SiteMediaAsset.section_key == "LOGO").delete(synchronize_session=False)
     else:
         company.banner_data = None
         company.banner_mime = None
     db.commit()
     await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"company_media": media_type, "removed": True})
+    await ws_manager.broadcast_event("COMPANY_UPDATED", {"company_media": media_type, "removed": True})
     return get_company_info(db)
 
 
@@ -257,7 +260,25 @@ def register_customer(payload: UserRegisterRequest, db: Session = Depends(get_db
         notify_role="ADMIN",
         notify_title="New B2B Customer Registered",
         notify_message=f"{profile.company_name} ({user.email}) registered on KPC portal.",
+        link_tab="users",
+    )
+    dispatch_automated_message(
+        db=db,
+        event_type="WELCOME_CUSTOMER",
+        title="Welcome to Khodel Pattern Craft",
+        message=(
+            f"Your B2B buyer account for {profile.company_name} is now active. "
+            "Browse our Pattern Catalogue, configure tooling specs, or upload custom CAD drawings anytime."
+        ),
+        notify_role="CUSTOMER",
+        notify_user_id=user.id,
+        recipient_email=user.email,
+        recipient_name=user.full_name,
         link_tab="overview",
+        entity_type="USER",
+        entity_id=str(user.id),
+        cta_hint="Explore the Pattern Catalogue or submit a Custom CAD Inquiry from your Buyer Portal.",
+        commit=True,
     )
 
     user = (

@@ -4,6 +4,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.auth import require_roles
 from app.database import ACTIVE_DB_BACKEND, get_db_session
+from app.messaging_service import get_messaging_config, serialize_notification
 from app.models import AuditLog, CustomerOrder, InventoryStock, Notification, ProductionUpdate, Quotation, RFQ, User
 from app.routes.admin_ai import (
     get_admin_kpis,
@@ -69,6 +70,7 @@ def bootstrap_admin_portal(
 ):
     """Return the entire Admin ERP state in 1 single HTTP request and 1 DB connection."""
     settings_data = get_system_settings(current_user=current_user, db=db)
+    dispatch_rows = db.query(Notification).order_by(Notification.id.desc()).limit(40).all()
     return {
         "kpis": get_admin_kpis(current_user=current_user, db=db),
         "rfqs": list_rfqs(current_user=current_user, db=db),
@@ -92,6 +94,8 @@ def bootstrap_admin_portal(
         "backups": settings_data.get("backups", []),
         "company": get_company_info(db=db),
         "notifications": list_notifications(current_user=current_user, db=db),
+        "messaging_config": get_messaging_config(db=db, include_secrets=False),
+        "dispatch_logs": [serialize_notification(n) for n in dispatch_rows],
         "database_backend": ACTIVE_DB_BACKEND,
         "sync_version": compute_sync_version(db),
     }

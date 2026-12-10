@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import KPCLogo from './KPCLogo';
+import NotificationBellDrawer from './NotificationBellDrawer';
 import { cleanUserDisplayName } from './Sidebar';
 
 export default function Navbar({
   user,
   companyInfo = null,
+  customLogoUrl = null,
   viewMode,
   notifications = [],
   onLogoGoHome,
@@ -14,7 +16,10 @@ export default function Navbar({
   onOpenPortalTab,
   onOpenAuth,
   onLogout,
+  onMarkOneNotifRead,
   onMarkNotifsRead,
+  onClearNotifs,
+  onJumpToNotification,
   searchTerm = '',
   onSearchChange,
   onSearchSubmit,
@@ -69,7 +74,7 @@ export default function Navbar({
             aria-label="Khodel Pattern Craft Home"
             title="Go to Home Page"
           >
-            <KPCLogo size={36} />
+            <KPCLogo size={36} customLogoUrl={customLogoUrl || companyInfo?.logo_url} />
             <div className="lh-sm">
               <div
                 className="fw-bold text-white text-nowrap"
@@ -141,47 +146,34 @@ export default function Navbar({
                   type="button"
                   className="btn btn-sm kpc-nav-icon-btn position-relative"
                   onClick={() => {
-                    const next = !notifOpen;
-                    setNotifOpen(next);
+                    setNotifOpen((v) => !v);
                     setUserMenuOpen(false);
-                    if (next && unreadCount > 0) onMarkNotifsRead?.();
                   }}
-                  aria-label="Notifications"
+                  aria-label="Automated Messages & Alerts"
+                  data-testid="navbar-bell-btn"
                 >
                   <i className="bi bi-bell"></i>
                   {unreadCount > 0 && (
                     <span
-                      className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-kpc-amber text-dark font-mono"
+                      className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger text-white font-mono"
                       style={{ fontSize: '0.62rem' }}
+                      data-testid="navbar-bell-badge"
                     >
                       {unreadCount}
                     </span>
                   )}
                 </button>
-
-                {notifOpen && (
-                  <div className="kpc-nav-dropdown kpc-nav-dropdown-wide">
-                    <div className="d-flex justify-content-between align-items-center px-3 py-2 border-bottom">
-                      <strong className="small text-kpc-slate">Alerts &amp; Updates</strong>
-                      <span className="badge bg-light text-dark border font-mono">{notifications.length}</span>
-                    </div>
-                    <div style={{ maxHeight: '260px', overflowY: 'auto' }}>
-                      {notifications.length === 0 ? (
-                        <div className="p-3 text-muted small text-center">No recent alerts.</div>
-                      ) : (
-                        notifications.slice(0, 8).map((n) => (
-                          <div key={n.id} className="px-3 py-2 border-bottom small">
-                            <div className="fw-semibold text-kpc-slate">{n.title}</div>
-                            <div className="text-muted" style={{ fontSize: '0.78rem' }}>
-                              {n.message}
-                            </div>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                )}
               </div>
+
+              <NotificationBellDrawer
+                open={notifOpen}
+                onClose={() => setNotifOpen(false)}
+                notifications={notifications}
+                onMarkOneRead={onMarkOneNotifRead}
+                onMarkAllRead={onMarkNotifsRead}
+                onClearAll={onClearNotifs}
+                onJumpToNotification={onJumpToNotification}
+              />
 
               {/* User Account Dropdown */}
               <div className="position-relative">

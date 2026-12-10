@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { KPC_BRAND, PRODUCTION_STAGES, STAGE_LABEL_MAP } from '../constants';
+import KPCLogo from './KPCLogo';
 
 const QC_CHECKLIST_ITEMS = [
   { step: '01', item: 'CAD / CAM Geometry, Parting Line & Core Print Layout Check', criteria: 'Matches customer .STEP/.DWG rev' },
@@ -20,7 +21,7 @@ function parseShrinkagePct(shrinkStr) {
   return match ? parseFloat(match[1]) : 1.0;
 }
 
-export default function JobCardModal({ job, companyInfo = null, onClose }) {
+export default function JobCardModal({ job, companyInfo = null, customLogoUrl = null, onClose }) {
   useEffect(() => {
     const onAfterPrint = () => document.body.classList.remove('printing-invoice');
     window.addEventListener('afterprint', onAfterPrint);
@@ -78,12 +79,15 @@ export default function JobCardModal({ job, companyInfo = null, onClose }) {
           <div className="modal-body p-4 bg-white print-area" style={{ color: '#0F172A' }}>
             {/* Top Workshop Header */}
             <div className="d-flex justify-content-between align-items-start border-bottom border-2 border-dark pb-3 mb-3">
-              <div>
-                <h4 className="fw-bold mb-1 text-uppercase" style={{ letterSpacing: '0.03em' }}>
-                  {companyInfo?.name || KPC_BRAND.name} &mdash; Workshop Traveller
-                </h4>
-                <div className="small text-muted">
-                  {companyInfo?.address || KPC_BRAND.address} &bull; Shop Floor Internal Production Sheet
+              <div className="d-flex align-items-start gap-3">
+                <KPCLogo size={44} customLogoUrl={customLogoUrl || companyInfo?.logo_url} />
+                <div>
+                  <h4 className="fw-bold mb-1 text-uppercase" style={{ letterSpacing: '0.03em' }}>
+                    {companyInfo?.name || KPC_BRAND.name} &mdash; Workshop Traveller
+                  </h4>
+                  <div className="small text-muted">
+                    {companyInfo?.address || KPC_BRAND.address} &bull; Shop Floor Internal Production Sheet
+                  </div>
                 </div>
               </div>
               <div className="text-end font-mono">

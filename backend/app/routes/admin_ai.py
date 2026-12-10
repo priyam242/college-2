@@ -35,11 +35,18 @@ from app.models import (
     SystemSetting,
     User,
 )
+from app.messaging_service import (
+    dispatch_automated_message,
+    get_messaging_config,
+    sanitize_whatsapp_number,
+    serialize_notification,
+)
 from app.schemas import (
     AIChatRequest,
     AdminResetPasswordRequest,
     CompanySettingsUpdate,
     EmployeeCreate,
+    MessagingConfigUpdate,
     SystemSettingUpdate,
     UserStatusUpdate,
 )
@@ -418,7 +425,7 @@ def get_system_settings(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db_session),
 ):
-    rows = db.query(SystemSetting).all()
+    rows = db.query(SystemSetting).filter(~SystemSetting.key.like("msg_%")).all()
     backups = db.query(BackupLog).order_by(BackupLog.id.desc()).limit(10).all()
     return {
         "database_backend": ACTIVE_DB_BACKEND,
@@ -487,8 +494,7 @@ async def update_company_settings(
 
     for key, val in data.items():
         if key == "whatsapp_number" and val is not None:
-            digits = "".join(ch for ch in str(val) if ch.isdigit())
-            setattr(company, key, digits)
+            setattr(company, key, sanitize_whatsapp_number(val))
         elif hasattr(company, key):
             setattr(company, key, val.strip() if isinstance(val, str) else val)
 
@@ -725,6 +731,96 @@ def download_backup_snapshot(
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _upsert_msg_setting(db: Session, key: str, value: str, description: str) -> None:
+    row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+    if row:
+        row.value = value
+    else:
+        db.add(SystemSetting(key=key, value=value, description=description))
+
+
+@router.get("/messaging/config")
+def get_admin_messaging_config(
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    return get_messaging_config(db, include_secrets=False)
+
+
+@router.put("/messaging/config")
+async def update_admin_messaging_config(
+    payload: MessagingConfigUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    data = payload.model_dump(exclude_unset=True)
+    if "smtp_host" in data:
+        _upsert_msg_setting(db, "msg_smtp_host", (data["smtp_host"] or "").strip(), "SMTP server hostname")
+    if "smtp_port" in data and data["smtp_port"] is not None:
+        _upsert_msg_setting(db, "msg_smtp_port", str(int(data["smtp_port"])), "SMTP server port")
+    if "smtp_user" in data:
+        _upsert_msg_setting(db, "msg_smtp_user", (data["smtp_user"] or "").strip(), "SMTP username")
+    if "smtp_pass" in data and data["smtp_pass"] is not None and data["smtp_pass"].strip() != "":
+        _upsert_msg_setting(db, "msg_smtp_pass", data["smtp_pass"].strip(), "SMTP password secret")
+    if "smtp_from" in data:
+        _upsert_msg_setting(db, "msg_smtp_from", (data["smtp_from"] or "").strip(), "SMTP From address")
+    if "webhook_url" in data:
+        _upsert_msg_setting(db, "msg_webhook_url", (data["webhook_url"] or "").strip(), "WhatsApp / ERP webhook URL")
+    if "email_enabled" in data and data["email_enabled"] is not None:
+        _upsert_msg_setting(db, "msg_email_enabled", "true" if data["email_enabled"] else "false", "Enable automated SMTP email")
+    if "webhook_enabled" in data and data["webhook_enabled"] is not None:
+        _upsert_msg_setting(db, "msg_webhook_enabled", "true" if data["webhook_enabled"] else "false", "Enable webhook dispatch")
+
+    db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="MESSAGING_CONFIG_UPDATED",
+        entity_type="SYSTEM_SETTING",
+        entity_id="messaging",
+        details={"updated_keys": [k for k in data.keys() if k != "smtp_pass"]},
+    )
+    return get_messaging_config(db, include_secrets=False)
+
+
+@router.get("/messaging/logs")
+def list_automated_dispatch_logs(
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    rows = db.query(Notification).order_by(Notification.id.desc()).limit(40).all()
+    return [serialize_notification(n) for n in rows]
+
+
+@router.post("/messaging/test")
+async def send_test_automated_message(
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    notif = dispatch_automated_message(
+        db=db,
+        event_type="SYSTEM_TEST",
+        title="Automated Messaging System Verified",
+        message=(
+            f"Test automated dispatch triggered by {current_user.full_name} "
+            f"at Odhav G.I.D.C. Plant Command."
+        ),
+        notify_role="ADMIN",
+        notify_user_id=current_user.id,
+        recipient_email=current_user.email,
+        recipient_name=current_user.full_name,
+        link_tab="audit",
+        entity_type="SYSTEM",
+        entity_id="TEST",
+        cta_hint="In-App Bell + configured Email/Webhook pipelines are active.",
+        commit=True,
+    )
+    ws_manager.bump_sync("SYSTEM_TEST")
+    return serialize_notification(notif)
 
 
 @router.post("/ai-chat")

@@ -495,6 +495,17 @@ class OrderCancelRequest(BaseModel):
     reason: Optional[str] = Field("Cancelled by user before fabrication", max_length=300)
 
 
+class MessagingConfigUpdate(BaseModel):
+    smtp_host: Optional[str] = Field(None, max_length=150)
+    smtp_port: Optional[int] = Field(587, ge=1, le=65535)
+    smtp_user: Optional[str] = Field(None, max_length=150)
+    smtp_pass: Optional[str] = Field(None, max_length=255)
+    smtp_from: Optional[str] = Field(None, max_length=150)
+    webhook_url: Optional[str] = Field(None, max_length=500)
+    email_enabled: Optional[bool] = None
+    webhook_enabled: Optional[bool] = None
+
+
 class SiteMediaAssetOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

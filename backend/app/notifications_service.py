@@ -38,7 +38,7 @@ def _send_smtp_sync(to_email: str, subject: str, html_body: str, text_body: Opti
     msg.attach(MIMEText(html_body, "html", "utf-8"))
 
     try:
-        with smtplib.SMTP(host, port, timeout=10) as server:
+        with smtplib.SMTP(host, port, timeout=3) as server:
             if use_tls:
                 server.starttls()
             server.login(user, password)

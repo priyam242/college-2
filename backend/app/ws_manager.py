@@ -78,6 +78,10 @@ def record_audit_and_notification(
     notify_title: Optional[str] = None,
     notify_message: Optional[str] = None,
     link_tab: Optional[str] = None,
+    recipient_email: Optional[str] = None,
+    recipient_name: Optional[str] = None,
+    event_type_override: Optional[str] = None,
+    cta_hint: Optional[str] = None,
 ) -> Optional[Notification]:
     audit = AuditLog(
         user_id=actor_id,
@@ -92,16 +96,23 @@ def record_audit_and_notification(
 
     notification: Optional[Notification] = None
     if notify_title and notify_message:
-        notification = Notification(
-            user_id=notify_user_id,
-            role_target=notify_role,
+        from app.messaging_service import dispatch_automated_message
+
+        notification = dispatch_automated_message(
+            db=db,
+            event_type=event_type_override or action,
             title=notify_title,
             message=notify_message,
-            event_type=action,
+            notify_role=notify_role,
+            notify_user_id=notify_user_id,
+            recipient_email=recipient_email,
+            recipient_name=recipient_name,
             link_tab=link_tab,
-            is_read=False,
+            entity_type=entity_type,
+            entity_id=str(entity_id),
+            cta_hint=cta_hint,
+            commit=False,
         )
-        db.add(notification)
 
     db.commit()
     ws_manager.bump_sync(action)

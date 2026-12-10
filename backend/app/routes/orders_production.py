@@ -36,7 +36,7 @@ from app.schemas import (
     ProductionIssueCreate,
     ProductionIssueResolve,
 )
-from app.notifications_service import notify_ready_for_dispatch
+from app.messaging_service import dispatch_automated_message
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/orders", tags=["Orders & Production Tracking"])
@@ -480,12 +480,32 @@ async def create_admin_direct_order(
             "total_inr": gst["total_inr"],
             "assigned_employee_id": emp.id if emp else None,
         },
-        notify_role="EMPLOYEE" if emp else None,
-        notify_user_id=emp.id if emp else None,
-        notify_title=f"New Walk-In Job Assigned: {job_num}" if emp else None,
-        notify_message=f"{clean_title} assigned to you for {payload.company_name or payload.buyer_name}." if emp else None,
-        link_tab="jobs",
+        notify_role="EMPLOYEE" if emp else "CUSTOMER",
+        notify_user_id=emp.id if emp else customer.id,
+        notify_title=f"Job {job_num} Assigned: {clean_title}" if emp else f"Order Confirmed: {ord_num}",
+        notify_message=(
+            f"Pattern: {clean_title} | Dims: {clean_dims or 'As specified'} | Target: {expected_date} | Instructions: {job.instructions or 'Follow standard QC'}"
+            if emp
+            else f"Direct factory order {ord_num} (Invoice {inv_num}, Total ₹{gst['total_inr']:,.2f}) created for {payload.company_name or payload.buyer_name}."
+        ),
+        link_tab="jobs" if emp else "orders",
+        event_type_override="JOB_ASSIGNED" if emp else "ORDER_CONFIRMED",
     )
+    if emp:
+        dispatch_automated_message(
+            db=db,
+            event_type="ORDER_CONFIRMED",
+            title=f"Order Confirmed: {ord_num}",
+            message=f"Direct order {ord_num} (Invoice {inv_num}, Total ₹{gst['total_inr']:,.2f}) created for {payload.company_name or payload.buyer_name}.",
+            notify_role="CUSTOMER",
+            notify_user_id=customer.id,
+            recipient_email=customer.email,
+            recipient_name=customer.full_name,
+            link_tab="orders",
+            entity_type="ORDER",
+            entity_id=str(order.id),
+            commit=True,
+        )
     await ws_manager.broadcast_event(
         "ORDER_DIRECT_CREATED",
         {"order_id": order.id, "order_number": ord_num, "job_code": job_num},
@@ -538,7 +558,15 @@ async def assign_production_job(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db_session),
 ):
-    order = db.query(CustomerOrder).filter(CustomerOrder.id == payload.order_id).first()
+    order = (
+        db.query(CustomerOrder)
+        .options(
+            joinedload(CustomerOrder.items),
+            joinedload(CustomerOrder.quotation).joinedload(Quotation.rfq),
+        )
+        .filter(CustomerOrder.id == payload.order_id)
+        .first()
+    )
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
@@ -606,6 +634,12 @@ async def assign_production_job(
     if mat_note:
         await ws_manager.broadcast_event("INVENTORY_UPDATED", {"material_id": payload.deduct_material_id})
 
+    rfq_obj = order.quotation.rfq if order.quotation else None
+    dims_summary = (
+        f"{int(rfq_obj.length_mm)}x{int(rfq_obj.width_mm)}x{int(rfq_obj.height_mm)} mm"
+        if rfq_obj and rfq_obj.length_mm
+        else (order.items[0].dimensions_mm if order.items and order.items[0].dimensions_mm else "As per drawing")
+    )
     record_audit_and_notification(
         db=db,
         actor_id=current_user.id,
@@ -617,9 +651,15 @@ async def assign_production_job(
         details={"job_code": job.job_code, "employee": emp.full_name, "order_number": order.order_number},
         notify_role="EMPLOYEE",
         notify_user_id=emp.id,
-        notify_title=f"Job {job.job_code} Assigned",
-        notify_message=f"You have been assigned {job.title} ({order.order_number}) on {job.workstation}.",
+        recipient_email=emp.email,
+        recipient_name=emp.full_name,
+        notify_title=f"Job {job.job_code} Assigned: {job.title}",
+        notify_message=(
+            f"Pattern: {job.title} | Dims: {dims_summary} | Target: {job.target_end_date or 'TBD'} | "
+            f"Instructions: {job.instructions or 'Standard workshop QC'}"
+        ),
         link_tab="jobs",
+        cta_hint="Open Workshop Tasks & History to inspect instructions/CAD drawing and click Start Work.",
     )
 
     await ws_manager.broadcast_event(
@@ -682,14 +722,20 @@ async def _apply_progress_update(
         remaining_stock = stock.quantity_on_hand
         is_low_stock = stock.quantity_on_hand <= float(mat.reorder_level)
         if is_low_stock:
-            db.add(
-                Notification(
-                    role_target="ADMIN",
-                    title=f"Low Stock Alert: {mat.name}",
-                    message=f"Job {job.job_code} consumed {qty_to_deduct} {mat.unit}. Remaining: {remaining_stock} {mat.unit} (Reorder level: {mat.reorder_level} {mat.unit}).",
-                    event_type="WARNING",
-                    link_tab="inventory",
-                )
+            dispatch_automated_message(
+                db=db,
+                event_type="LOW_STOCK_ALERT",
+                title=f"Low Stock Alert: {mat.name}",
+                message=(
+                    f"Job {job.job_code} consumed {qty_to_deduct} {mat.unit}. "
+                    f"Remaining: {remaining_stock} {mat.unit} (Reorder level: {mat.reorder_level} {mat.unit})."
+                ),
+                notify_role="ADMIN",
+                link_tab="inventory",
+                entity_type="INVENTORY",
+                entity_id=str(mat.id),
+                cta_hint="Open Materials & Suppliers to raise an Auto-PO for replenishment.",
+                commit=False,
             )
 
     photo_bytes = None
@@ -756,27 +802,68 @@ async def _apply_progress_update(
             target_roles=["ADMIN", "EMPLOYEE"],
         )
 
-    record_audit_and_notification(
-        db=db,
-        actor_id=current_user.id,
-        actor_email=current_user.email,
-        actor_role=current_user.role.name,
-        action="PRODUCTION_PROGRESS_UPDATED",
-        entity_type="PRODUCTION_JOB",
-        entity_id=str(job.id),
-        details={
-            "job_code": job.job_code,
-            "stage": stage,
-            "progress_percent": job.progress_percent,
-            "consumed_material": consumed_name,
-            "consumed_qty": consumed_val,
-        },
-        notify_role="CUSTOMER",
-        notify_user_id=job.order.customer_id if job.order else None,
-        notify_title=f"Order {job.order.order_number if job.order else ''} -> {stage}",
-        notify_message=f"{job.job_code} reached {stage} ({job.progress_percent}%): {remarks}",
-        link_tab="orders",
-    )
+    is_done_stage = force_complete or stage in ("READY_FOR_DISPATCH", "ORDER_COMPLETED") or job.progress_percent == 100
+    ord_num = job.order.order_number if job.order else job.job_code
+    if is_done_stage:
+        record_audit_and_notification(
+            db=db,
+            actor_id=current_user.id,
+            actor_email=current_user.email,
+            actor_role=current_user.role.name,
+            action="WORK_COMPLETED",
+            entity_type="PRODUCTION_JOB",
+            entity_id=str(job.id),
+            details={
+                "job_code": job.job_code,
+                "stage": stage,
+                "progress_percent": job.progress_percent,
+                "consumed_material": consumed_name,
+                "consumed_qty": consumed_val,
+            },
+            notify_role="ADMIN",
+            notify_title=f"Job {job.job_code} Completed — Ready for Dispatch",
+            notify_message=f"{current_user.full_name} marked {job.title} ({ord_num}) completed & QC ready: {remarks}",
+            link_tab="production",
+            cta_hint="Open Active Orders & Jobs to schedule Dispatch & LR/Challan.",
+        )
+        if job.order and job.order.customer_id:
+            dispatch_automated_message(
+                db=db,
+                event_type="WORK_COMPLETED",
+                title=f"Pattern Fabrication & QC Completed: {ord_num}",
+                message=f"Your pattern {job.title} ({ord_num}) completed fabrication and dimensional QC inspection at our Odhav workshop.",
+                notify_role="CUSTOMER",
+                notify_user_id=job.order.customer_id,
+                recipient_email=job.order.customer.email if job.order.customer else None,
+                recipient_name=job.order.customer.full_name if job.order.customer else None,
+                link_tab="orders",
+                entity_type="ORDER",
+                entity_id=str(job.order.id),
+                cta_hint="Dispatch and Delivery Challan details will appear shortly in Active Orders.",
+                commit=True,
+            )
+    else:
+        record_audit_and_notification(
+            db=db,
+            actor_id=current_user.id,
+            actor_email=current_user.email,
+            actor_role=current_user.role.name,
+            action="PRODUCTION_PROGRESS_UPDATED",
+            entity_type="PRODUCTION_JOB",
+            entity_id=str(job.id),
+            details={
+                "job_code": job.job_code,
+                "stage": stage,
+                "progress_percent": job.progress_percent,
+                "consumed_material": consumed_name,
+                "consumed_qty": consumed_val,
+            },
+            notify_role="CUSTOMER",
+            notify_user_id=job.order.customer_id if job.order else None,
+            notify_title=f"Order {ord_num} Progress Updated",
+            notify_message=f"{job.job_code} updated ({job.progress_percent}%): {remarks}",
+            link_tab="orders",
+        )
 
     await ws_manager.broadcast_event(
         "PRODUCTION_UPDATED",
@@ -784,7 +871,7 @@ async def _apply_progress_update(
             "job_id": job.id,
             "job_code": job.job_code,
             "order_id": job.order_id,
-            "order_number": job.order.order_number if job.order else "",
+            "order_number": ord_num,
             "stage": stage,
             "progress_percent": job.progress_percent,
             "remarks": remarks,
@@ -792,14 +879,6 @@ async def _apply_progress_update(
         },
         target_roles=["ADMIN", "CUSTOMER", "EMPLOYEE"],
     )
-    if stage in ("READY_FOR_DISPATCH", "ORDER_COMPLETED") and job.order and job.order.customer:
-        notify_ready_for_dispatch(
-            order_number=job.order.order_number,
-            job_code=job.job_code,
-            title=job.title,
-            customer_email=job.order.customer.email,
-            customer_name=job.order.customer.full_name,
-        )
 
     return {
         "job_id": job.id,
@@ -861,15 +940,30 @@ async def start_production_job(
         actor_id=current_user.id,
         actor_email=current_user.email,
         actor_role=current_user.role.name,
-        action="PRODUCTION_JOB_STARTED",
+        action="WORK_STARTED",
         entity_type="PRODUCTION_JOB",
         entity_id=str(job.id),
         details={"job_code": job.job_code, "started_by": current_user.full_name},
         notify_role="ADMIN",
         notify_title=f"Job {job.job_code} Started",
-        notify_message=f"{current_user.full_name} started fabrication for {job.title}.",
+        notify_message=f"{current_user.full_name} started fabrication for {job.title} at Odhav workshop.",
         link_tab="production",
     )
+    if job.order and job.order.customer_id:
+        dispatch_automated_message(
+            db=db,
+            event_type="WORK_STARTED",
+            title=f"Fabrication Started: {job.order.order_number}",
+            message=f"Pattern fabrication for '{job.title}' ({job.order.order_number}) has started at our Odhav G.I.D.C. workshop.",
+            notify_role="CUSTOMER",
+            notify_user_id=job.order.customer_id,
+            recipient_email=job.order.customer.email if job.order.customer else None,
+            recipient_name=job.order.customer.full_name if job.order.customer else None,
+            link_tab="orders",
+            entity_type="ORDER",
+            entity_id=str(job.order.id),
+            commit=True,
+        )
     await ws_manager.broadcast_event(
         "PRODUCTION_UPDATED",
         {"job_id": job.id, "job_code": job.job_code, "simple_status": "PENDING"},
@@ -963,14 +1057,19 @@ async def reopen_production_job(
         actor_id=current_user.id,
         actor_email=current_user.email,
         actor_role="ADMIN",
-        action="PRODUCTION_JOB_REOPENED",
+        action="JOB_REOPENED",
         entity_type="PRODUCTION_JOB",
         entity_id=str(job.id),
         details={"job_code": job.job_code, "reason": reason},
         notify_role="EMPLOYEE",
         notify_user_id=job.assigned_employee_id,
-        notify_title=f"Job {job.job_code} Reopened",
-        notify_message=f"Admin reopened {job.job_code} to Pending: {reason}",
+        recipient_email=job.assigned_employee.email if job.assigned_employee else None,
+        recipient_name=job.assigned_employee.full_name if job.assigned_employee else None,
+        notify_title=f"Job {job.job_code} Reopened: {job.title}",
+        notify_message=(
+            f"Admin reopened {job.job_code} ({job.title}) to Pending | Target: {job.target_end_date or 'TBD'} | "
+            f"Instructions: {reason}"
+        ),
         link_tab="jobs",
     )
     await ws_manager.broadcast_event(
@@ -1099,12 +1198,34 @@ async def resolve_production_issue(
     current_user: User = Depends(require_roles("ADMIN", "EMPLOYEE")),
     db: Session = Depends(get_db_session),
 ):
-    issue = db.query(ProductionIssue).filter(ProductionIssue.id == issue_id).first()
+    issue = (
+        db.query(ProductionIssue)
+        .options(joinedload(ProductionIssue.job))
+        .filter(ProductionIssue.id == issue_id)
+        .first()
+    )
     if not issue:
         raise HTTPException(status_code=404, detail="Issue not found")
     issue.status = payload.status
     issue.resolution_notes = payload.resolution_notes
     db.commit()
+    target_emp_id = issue.reported_by_id or (issue.job.assigned_employee_id if issue.job else None)
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role=current_user.role.name,
+        action="PRODUCTION_ISSUE_RESOLVED",
+        entity_type="PRODUCTION_ISSUE",
+        entity_id=str(issue.id),
+        details={"status": issue.status, "resolution_notes": payload.resolution_notes},
+        notify_role="EMPLOYEE",
+        notify_user_id=target_emp_id,
+        notify_title=f"Workshop Issue Resolved: {issue.title}",
+        notify_message=f"Status: {issue.status} — Note: {payload.resolution_notes or 'Resolved by Administration.'}",
+        link_tab="issues",
+        event_type_override="SUPPORT_REPLY",
+    )
     await ws_manager.broadcast_event("PRODUCTION_ISSUE_RESOLVED", {"issue_id": issue.id})
     return {"id": issue.id, "status": issue.status}
 
@@ -1115,7 +1236,15 @@ async def create_delivery(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db_session),
 ):
-    order = db.query(CustomerOrder).filter(CustomerOrder.id == payload.order_id).first()
+    order = (
+        db.query(CustomerOrder)
+        .options(
+            joinedload(CustomerOrder.items),
+            joinedload(CustomerOrder.quotation).joinedload(Quotation.rfq),
+        )
+        .filter(CustomerOrder.id == payload.order_id)
+        .first()
+    )
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
@@ -1150,21 +1279,41 @@ async def create_delivery(
     db.commit()
     db.refresh(delivery)
 
+    paid_sum = sum(float(p.amount_inr or 0) for p in (order.payments or []) if p.status == "SUCCESS")
+    balance_due = max(0.0, round(float(order.total_amount_inr or 0) - paid_sum, 2))
+    bal_msg = (
+        f" Balance due: ₹{balance_due:,.2f} (check A4 GST Invoice)."
+        if balance_due > 1.0
+        else " Full payment received."
+    )
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="ORDER_DISPATCHED",
+        entity_type="DELIVERY",
+        entity_id=str(delivery.id),
+        details={"order_number": order.order_number, "challan_number": challan_no, "lr_number": payload.lr_number},
+        notify_role="CUSTOMER",
+        notify_user_id=order.customer_id,
+        recipient_email=order.customer.email if order.customer else None,
+        recipient_name=order.customer.full_name if order.customer else None,
+        notify_title=f"Order Dispatched: {order.order_number} (LR: {payload.lr_number or challan_no})",
+        notify_message=(
+            f"Dispatched via {payload.transporter_name} | Vehicle: {payload.vehicle_number or 'N/A'} | "
+            f"LR/Bilty: {payload.lr_number or 'N/A'} | Driver Ph: {payload.driver_phone or 'N/A'} | "
+            f"Challan: {challan_no}.{bal_msg}"
+        ),
+        link_tab="orders",
+        cta_hint="Open Active Orders to print your Delivery Challan / Gate Pass or settle any remaining invoice balance.",
+    )
+
     await ws_manager.broadcast_event(
         "PRODUCTION_UPDATED",
         {"order_id": order.id, "stage": "SHIPPED_IN_TRANSIT", "progress_percent": 85},
         target_roles=["ADMIN", "CUSTOMER", "EMPLOYEE"],
     )
-    if order.customer:
-        notify_ready_for_dispatch(
-            order_number=order.order_number,
-            job_code=job.job_code if job else order.order_number,
-            title=job.title if job else order.order_number,
-            customer_email=order.customer.email,
-            customer_name=order.customer.full_name,
-            transporter=payload.transporter_name,
-            lr_number=payload.lr_number,
-        )
     return {
         "id": delivery.id,
         "challan_number": delivery.challan_number,

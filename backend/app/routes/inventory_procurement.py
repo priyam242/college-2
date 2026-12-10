@@ -3,9 +3,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from app.auth import require_roles
 from app.database import get_db_session
+from app.messaging_service import dispatch_automated_message
 from app.models import (
     InventoryStock,
     POItem,
+    ProductionUpdate,
     PurchaseOrder,
     RawMaterial,
     Supplier,
@@ -144,6 +146,9 @@ async def delete_raw_material(
         raise HTTPException(status_code=404, detail="Raw material not found")
     if db.query(POItem).filter(POItem.raw_material_id == material_id).first():
         raise HTTPException(status_code=400, detail="Cannot delete material linked to Purchase Orders")
+    db.query(ProductionUpdate).filter(ProductionUpdate.consumed_material_id == material_id).update(
+        {ProductionUpdate.consumed_material_id: None}, synchronize_session=False
+    )
     db.delete(mat)
     db.commit()
     await ws_manager.broadcast_event("INVENTORY_UPDATED", {"deleted_material_id": material_id})
@@ -157,12 +162,13 @@ async def adjust_stock(
     current_user: User = Depends(require_roles("ADMIN", "EMPLOYEE")),
     db: Session = Depends(get_db_session),
 ):
+    mat = db.query(RawMaterial).filter(RawMaterial.id == material_id).first()
     stock = (
         db.query(InventoryStock)
         .filter(InventoryStock.raw_material_id == material_id)
         .first()
     )
-    if not stock:
+    if not stock or not mat:
         raise HTTPException(status_code=404, detail="Inventory stock record not found")
 
     new_qty = max(0.0, round(stock.quantity_on_hand + payload.quantity_delta, 2))
@@ -171,6 +177,20 @@ async def adjust_stock(
     if payload.warehouse_location:
         stock.warehouse_location = payload.warehouse_location
     db.commit()
+
+    is_low = new_qty <= float(mat.reorder_level or 0)
+    if is_low:
+        dispatch_automated_message(
+            db=db,
+            event_type="LOW_STOCK_ALERT",
+            title=f"Low Stock Alert: {mat.name}",
+            message=f"Store stock adjusted ({payload.quantity_delta:+} {mat.unit}). Remaining: {new_qty} {mat.unit} (Reorder level: {mat.reorder_level} {mat.unit}).",
+            notify_role="ADMIN",
+            link_tab="inventory",
+            entity_type="INVENTORY",
+            entity_id=str(material_id),
+            commit=True,
+        )
 
     record_audit_and_notification(
         db=db,
@@ -385,6 +405,20 @@ async def receive_purchase_order(
         )
     )
     db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="PO_GOODS_RECEIVED",
+        entity_type="PURCHASE_ORDER",
+        entity_id=str(po.id),
+        details={"po_number": po.po_number, "supplier_invoice": sinv_num},
+        notify_role="ADMIN",
+        notify_title=f"PO {po.po_number} Goods Received",
+        notify_message=f"Stock incremented from Purchase Order {po.po_number} ({sinv_num} recorded).",
+        link_tab="inventory",
+    )
     await ws_manager.broadcast_event("INVENTORY_UPDATED", {"po_id": po.id, "status": "RECEIVED"})
     return {"po_id": po.id, "status": "RECEIVED", "supplier_invoice": sinv_num}
 

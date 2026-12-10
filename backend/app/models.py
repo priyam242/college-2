@@ -598,6 +598,8 @@ class Complaint(Base):
     resolution = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
+    user = relationship("User")
+
 
 class Review(Base):
     __tablename__ = "reviews"
@@ -626,7 +628,12 @@ class Notification(Base):
     message = Column(Text, nullable=False)
     event_type = Column(String(50), default="INFO", nullable=False)
     link_tab = Column(String(100), nullable=True)
+    entity_type = Column(String(50), nullable=True)
+    entity_id = Column(String(50), nullable=True)
+    channel_status = Column(String(80), default="IN_APP_DELIVERED", nullable=False)
+    recipient_email = Column(String(150), nullable=True)
     is_read = Column(Boolean, default=False, nullable=False)
+    is_dismissed = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
