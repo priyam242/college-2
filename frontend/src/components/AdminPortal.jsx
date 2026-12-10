@@ -611,8 +611,6 @@ export default function AdminPortal({
   const [editingProdId, setEditingProdId] = useState(null);
   const [skuManuallyEdited, setSkuManuallyEdited] = useState(false);
   const [catManagerOpen, setCatManagerOpen] = useState(false);
-  const [photoModalProdId, setPhotoModalProdId] = useState(null);
-  const [photoUploading, setPhotoUploading] = useState(false);
   const [draggingOver, setDraggingOver] = useState(false);
   const [stagedPhotos, setStagedPhotos] = useState([]);
   const [customMaterialInput, setCustomMaterialInput] = useState('');
@@ -1620,7 +1618,6 @@ export default function AdminPortal({
 
   const handleUploadProductPhotos = async (prodId, fileList, makePrimary = true) => {
     if (!fileList || fileList.length === 0) return;
-    setPhotoUploading(true);
     try {
       const compressed = await compressImageFiles(fileList);
       const fd = new FormData();
@@ -1635,8 +1632,6 @@ export default function AdminPortal({
       await loadAll();
     } catch (err) {
       setFeedback(`Photo Upload Error: ${err.message}`);
-    } finally {
-      setPhotoUploading(false);
     }
   };
 
@@ -2256,8 +2251,6 @@ export default function AdminPortal({
     }
   };
 
-  const activePhotoProd = photoModalProdId ? products.find((p) => p.id === photoModalProdId) : null;
-
   const adminSidebarGroups = [
     {
       heading: 'OPERATIONS',
@@ -2596,7 +2589,7 @@ export default function AdminPortal({
                         <td>
                           <div>{q.customer_company}</div>
                           <div className="font-mono text-muted" style={{ fontSize: '0.72rem' }}>
-                            POS: {q.place_of_supply_state || 'Gujarat'} ({q.place_of_supply_code || '24'}) |{' '}
+                            Supply: {q.place_of_supply_state || 'Gujarat'} ({q.place_of_supply_code || '24'}) |{' '}
                             {q.tax_type === 'INTER_STATE_IGST' ? 'IGST 18%' : 'CGST 9% + SGST 9%'}
                           </div>
                         </td>
@@ -4581,7 +4574,12 @@ export default function AdminPortal({
                         <span className="font-mono">{companyInfo?.gstin || '24AAEFK7650C1ZM'}</span>
                       </div>
                       {sysInfo.settings
-                        .filter((s) => !s.key.toLowerCase().includes('ai'))
+                        .filter(
+                          (s) =>
+                            !s.key.toLowerCase().includes('ai') &&
+                            !s.key.toLowerCase().includes('schema') &&
+                            s.key !== 'db_schema_version'
+                        )
                         .map((s) => (
                           <div key={s.key} className="small border-bottom py-1">
                             <strong>{SETTING_DISPLAY_LABELS[s.key] || s.key}:</strong>{' '}
@@ -4736,7 +4734,6 @@ export default function AdminPortal({
           onUploadProductPhotos={handleUploadProductPhotos}
           onSetPrimaryPhoto={handleSetPrimaryPhoto}
           onDeleteProductPhoto={handleDeleteProductPhoto}
-          onOpenProductPhotoModal={(prodId) => setPhotoModalProdId(prodId)}
           onEditProduct={(prod) => openEditProductModal(prod)}
         />
       )}
@@ -4924,7 +4921,7 @@ export default function AdminPortal({
 
       {/* Admin Reset User Password Modal */}
       {resetPwdModalUser && (
-        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
           <div className="modal-dialog modal-dialog-centered">
             <form noValidate onSubmit={handleResetUserPassword} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
@@ -4960,7 +4957,7 @@ export default function AdminPortal({
 
       {/* Generate OR Revise Quotation Modal */}
       {(quoteModalRfq || reviseQuote) && (
-        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)' }}>
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)', zIndex: 1080 }}>
           <div className="modal-dialog modal-lg modal-dialog-centered">
             <form noValidate onSubmit={handleSendOrReviseQuotation} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
@@ -5338,106 +5335,6 @@ export default function AdminPortal({
         </div>
       )}
 
-      {/* Product Photo Upload / Delete / Set Primary Manager Modal */}
-      {activePhotoProd && (
-        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
-          <div className="modal-dialog modal-lg modal-dialog-centered">
-            <div className="modal-content">
-              <div className="modal-header bg-kpc-slate text-white">
-                <div>
-                  <h5 className="modal-title fw-bold mb-0">
-                    <i className="bi bi-images text-info me-2"></i>Product Photo Manager
-                  </h5>
-                  <small className="font-mono text-white-50">
-                    {activePhotoProd.sku} — {activePhotoProd.name}
-                  </small>
-                </div>
-                <button type="button" className="btn-close btn-close-white" onClick={() => setPhotoModalProdId(null)}></button>
-              </div>
-              <div className="modal-body">
-                <div
-                  className={`kpc-dropzone p-4 text-center mb-3 ${draggingOver ? 'dragging' : ''}`}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDraggingOver(true);
-                  }}
-                  onDragLeave={() => setDraggingOver(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDraggingOver(false);
-                    handleUploadProductPhotos(activePhotoProd.id, e.dataTransfer.files, true);
-                  }}
-                >
-                  <i className="bi bi-cloud-arrow-up display-6 text-kpc-cobalt"></i>
-                  <div className="fw-semibold mt-2">Drag &amp; Drop Real Product Photos Here</div>
-                  <div className="small text-muted mb-2 font-mono">
-                    Supported: .jpg, .jpeg, .png, .webp, .svg (Stored securely in Central Media Database)
-                  </div>
-                  <label className="btn btn-sm btn-kpc-cobalt mb-0">
-                    {photoUploading ? 'Uploading...' : 'Select Photos from Computer'}
-                    <input
-                      type="file"
-                      multiple
-                      accept=".jpg,.jpeg,.png,.webp,.svg"
-                      hidden
-                      disabled={photoUploading}
-                      onChange={(e) => handleUploadProductPhotos(activePhotoProd.id, e.target.files, false)}
-                    />
-                  </label>
-                </div>
-
-                <h6 className="fw-bold text-kpc-slate small mb-2">
-                  Current Product Images ({(activePhotoProd.images || []).length})
-                </h6>
-                <div className="row g-3">
-                  {(activePhotoProd.images || []).map((img) => (
-                    <div key={img.id} className="col-md-4">
-                      <div className={`border rounded p-2 h-100 d-flex flex-column ${img.is_primary ? 'border-primary border-2 bg-light' : 'bg-white'}`}>
-                        <img
-                          src={img.image_url}
-                          alt={img.alt_text || activePhotoProd.name}
-                          className="w-100 rounded mb-2 border"
-                          style={{ height: '130px', objectFit: 'cover' }}
-                        />
-                        <div className="d-flex justify-content-between align-items-center mb-2">
-                          {img.is_primary ? (
-                            <span className="badge bg-kpc-cobalt font-mono">PRIMARY THUMBNAIL</span>
-                          ) : (
-                            <span className="badge bg-secondary font-mono">GALLERY</span>
-                          )}
-                          <span className="small font-mono text-muted">#{img.id}</span>
-                        </div>
-                        <div className="d-flex gap-1 mt-auto">
-                          {!img.is_primary && (
-                            <button
-                              className="btn btn-sm btn-outline-kpc-cobalt flex-grow-1 py-0"
-                              onClick={() => handleSetPrimaryPhoto(activePhotoProd.id, img.id)}
-                            >
-                              Set Primary
-                            </button>
-                          )}
-                          <button
-                            className="btn btn-sm btn-outline-danger py-0"
-                            onClick={() => handleDeleteProductPhoto(activePhotoProd.id, img.id)}
-                          >
-                            <i className="bi bi-trash me-1"></i>Delete
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="modal-footer">
-                <button className="btn btn-sm btn-secondary" onClick={() => setPhotoModalProdId(null)}>
-                  Done
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Unified Add / Edit Pattern & Direct Photo Upload Modal */}
       {productModalOpen && (() => {
         const liveEditingProd = productFormMode === 'EDIT' && editingProdId
@@ -5446,7 +5343,7 @@ export default function AdminPortal({
         const existingImages = liveEditingProd?.images || [];
         const allChips = Array.from(new Set([...STANDARD_MATERIAL_CHIPS, ...productForm.supported_list]));
         return (
-          <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
+          <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
             <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
               <form noValidate onSubmit={handleSaveProductForm} className="modal-content">
                 <div className="modal-header bg-kpc-slate text-white">
@@ -5714,8 +5611,8 @@ export default function AdminPortal({
                                   style={{ height: '90px', objectFit: 'cover' }}
                                 />
                                 <div className="d-flex justify-content-between align-items-center mb-1">
-                                  <span className={`badge font-mono ${img.is_primary ? 'bg-kpc-cobalt' : 'bg-secondary'}`} style={{ fontSize: '0.65rem' }}>
-                                    {img.is_primary ? 'PRIMARY' : 'GALLERY'}
+                                  <span className={`badge ${img.is_primary ? 'bg-kpc-cobalt' : 'bg-secondary'}`} style={{ fontSize: '0.68rem' }}>
+                                    {img.is_primary ? '\u2605 Main' : 'Photo'}
                                   </span>
                                 </div>
                                 <div className="d-flex gap-1 mt-auto">
@@ -5725,7 +5622,7 @@ export default function AdminPortal({
                                       className="btn btn-sm btn-outline-kpc-cobalt py-0 flex-grow-1"
                                       onClick={() => handleSetPrimaryPhoto(editingProdId, img.id)}
                                     >
-                                      Set Primary
+                                      &#9733; Set Main
                                     </button>
                                   )}
                                   <button
@@ -5773,7 +5670,7 @@ export default function AdminPortal({
                       </label>
                       <div className="text-muted" style={{ fontSize: '0.75rem' }}>
                         {stagedPhotos.length === 0
-                          ? 'Drag & drop photos here or click above. First real photo automatically becomes Primary Thumbnail.'
+                          ? 'Drag & drop photos here or click above. First photo automatically becomes Main Catalogue Photo.'
                           : `${stagedPhotos.length} ${stagedPhotos.length === 1 ? 'photo' : 'photos'} ready to upload on save.`}
                       </div>
                     </div>
@@ -5790,8 +5687,8 @@ export default function AdminPortal({
                                 style={{ height: '90px', objectFit: 'cover' }}
                               />
                               <div className="d-flex justify-content-between align-items-center mb-1">
-                                <span className={`badge font-mono ${sp.isPrimary ? 'bg-kpc-cobalt' : 'bg-secondary'}`} style={{ fontSize: '0.65rem' }}>
-                                  {sp.isPrimary ? 'PRIMARY' : 'STAGED'}
+                                <span className={`badge ${sp.isPrimary ? 'bg-kpc-cobalt' : 'bg-secondary'}`} style={{ fontSize: '0.68rem' }}>
+                                  {sp.isPrimary ? '\u2605 Main' : 'Ready'}
                                 </span>
                               </div>
                               <div className="d-flex gap-1 mt-auto">
@@ -5801,7 +5698,7 @@ export default function AdminPortal({
                                     className="btn btn-sm btn-outline-kpc-cobalt py-0 flex-grow-1"
                                     onClick={() => handleSetStagedPrimary(sp.id)}
                                   >
-                                    Set Primary
+                                    &#9733; Set Main
                                   </button>
                                 )}
                                 <button
@@ -5840,7 +5737,7 @@ export default function AdminPortal({
 
       {/* Manage Categories & Sub-Categories Modal */}
       {catManagerOpen && (
-        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
           <div className="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
@@ -5991,7 +5888,7 @@ export default function AdminPortal({
 
       {/* Assign Production Job Modal */}
       {assignModalOrder && (
-        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)' }}>
+        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)', zIndex: 1080 }}>
           <div className="modal-dialog modal-dialog-centered">
             <form noValidate onSubmit={handleAssignJob} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">

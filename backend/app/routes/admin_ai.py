@@ -437,6 +437,7 @@ def get_system_settings(
     rows = db.query(SystemSetting).filter(
         ~SystemSetting.key.like("msg_%"),
         ~SystemSetting.key.like("wa_%"),
+        SystemSetting.key.notin_(["db_schema_version", "schema_version"]),
     ).all()
     backups = db.query(BackupLog).order_by(BackupLog.id.desc()).limit(10).all()
     return {

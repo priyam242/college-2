@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { compressImageFile, compressImageFiles } from '../utils/imageCompressor';
@@ -82,10 +82,23 @@ export default function AdminMediaHub({
 
   // Product Photo Edit / Replace Modal state
   const [editingProdPhoto, setEditingProdPhoto] = useState(null);
+  const [modalError, setModalError] = useState('');
 
   // Staged multi-photo previews per product_id
   const [stagedProductPhotos, setStagedProductPhotos] = useState({});
   const [dragProdId, setDragProdId] = useState(null);
+  const stagedRef = useRef(stagedProductPhotos);
+  stagedRef.current = stagedProductPhotos;
+
+  useEffect(() => {
+    return () => {
+      Object.values(stagedRef.current || {}).forEach((arr) => {
+        (arr || []).forEach((item) => {
+          if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
+        });
+      });
+    };
+  }, []);
 
   const heroAssets = useMemo(
     () => mediaAssets.filter((m) => m.section_key === 'HERO_BANNER'),
@@ -139,6 +152,7 @@ export default function AdminMediaHub({
         : sectionKey === 'PORTFOLIO_GALLERY'
         ? PORTFOLIO_CATEGORIES[0]
         : 'Plant Banner';
+    setModalError('');
     setAddForm({
       title: '',
       subtitle_or_spec: '',
@@ -151,6 +165,7 @@ export default function AdminMediaHub({
 
   const closeAddModal = () => {
     if (addForm.previewUrl) URL.revokeObjectURL(addForm.previewUrl);
+    setModalError('');
     setAddForm({
       title: '',
       subtitle_or_spec: '',
@@ -162,6 +177,7 @@ export default function AdminMediaHub({
   };
 
   const handleAddModalFileChange = async (rawFile) => {
+    setModalError('');
     if (!rawFile) {
       if (addForm.previewUrl) URL.revokeObjectURL(addForm.previewUrl);
       setAddForm((prev) => ({ ...prev, file: null, previewUrl: '' }));
@@ -173,20 +189,21 @@ export default function AdminMediaHub({
       if (addForm.previewUrl) URL.revokeObjectURL(addForm.previewUrl);
       setAddForm((prev) => ({ ...prev, file: prepared, previewUrl }));
     } catch (err) {
-      onFeedback(`Image Preview Error: ${err.message}`);
+      setModalError(err.message || 'Unable to preview selected image.');
     }
   };
 
   const handleCreateMedia = async (e) => {
     e.preventDefault();
     if (!addModalSection) return;
+    setModalError('');
     const titleErr = validateMinLength(addForm.title, 2, 'Title');
     if (titleErr) {
-      onFeedback(`Validation Error: ${titleErr}`);
+      setModalError(titleErr);
       return;
     }
     if (!addForm.file) {
-      onFeedback('Please select a photo (.jpg, .png, .webp, .svg) before saving.');
+      setModalError('Please select a photo (.jpg, .png, .webp, .svg) before saving.');
       return;
     }
     const sectionList =
@@ -214,13 +231,14 @@ export default function AdminMediaHub({
       onFeedback('New photo added to live website.');
       await onRefresh();
     } catch (err) {
-      onFeedback(`Media Upload Error: ${err.message}`);
+      setModalError(err.message || 'Unable to upload photo.');
     } finally {
       setBusyId(null);
     }
   };
 
   const openUnifiedEditModal = (item) => {
+    setModalError('');
     setEditingAsset({
       ...item,
       newFile: null,
@@ -230,27 +248,30 @@ export default function AdminMediaHub({
 
   const closeUnifiedEditModal = () => {
     if (editingAsset?.newPreviewUrl) URL.revokeObjectURL(editingAsset.newPreviewUrl);
+    setModalError('');
     setEditingAsset(null);
   };
 
   const handleEditModalFileChange = async (rawFile) => {
     if (!rawFile || !editingAsset) return;
+    setModalError('');
     try {
       const prepared = await compressImageFile(rawFile);
       const newPreviewUrl = URL.createObjectURL(prepared);
       if (editingAsset.newPreviewUrl) URL.revokeObjectURL(editingAsset.newPreviewUrl);
       setEditingAsset((prev) => ({ ...prev, newFile: prepared, newPreviewUrl }));
     } catch (err) {
-      onFeedback(`Image Preview Error: ${err.message}`);
+      setModalError(err.message || 'Unable to preview replacement photo.');
     }
   };
 
   const handleSaveEditModal = async (e) => {
     e.preventDefault();
     if (!editingAsset) return;
+    setModalError('');
     const err = validateMinLength(editingAsset.title, 2, 'Title');
     if (err) {
-      onFeedback(`Validation Error: ${err}`);
+      setModalError(err);
       return;
     }
     setBusyId(`edit-${editingAsset.id}`);
@@ -274,7 +295,7 @@ export default function AdminMediaHub({
       onFeedback('Media details updated live.');
       await onRefresh();
     } catch (err) {
-      onFeedback(`Update Error: ${err.message}`);
+      setModalError(err.message || 'Unable to save media changes.');
     } finally {
       setBusyId(null);
     }
@@ -330,6 +351,21 @@ export default function AdminMediaHub({
     }
   };
 
+  const handleRemoveStagedProductPhoto = (prodId, idx) => {
+    setStagedProductPhotos((prev) => {
+      const list = prev[prodId] || [];
+      const target = list[idx];
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      const remaining = list.filter((_, i) => i !== idx);
+      if (remaining.length === 0) {
+        const next = { ...prev };
+        delete next[prodId];
+        return next;
+      }
+      return { ...prev, [prodId]: remaining };
+    });
+  };
+
   const handleClearStagedProductPhotos = (prodId) => {
     const existing = stagedProductPhotos[prodId] || [];
     existing.forEach((item) => URL.revokeObjectURL(item.previewUrl));
@@ -357,6 +393,7 @@ export default function AdminMediaHub({
   };
 
   const openEditProductPhotoModal = (product, image) => {
+    setModalError('');
     setEditingProdPhoto({
       product,
       image,
@@ -369,24 +406,27 @@ export default function AdminMediaHub({
 
   const closeEditProductPhotoModal = () => {
     if (editingProdPhoto?.previewUrl) URL.revokeObjectURL(editingProdPhoto.previewUrl);
+    setModalError('');
     setEditingProdPhoto(null);
   };
 
   const handleProductPhotoReplacePick = async (rawFile) => {
     if (!rawFile || !editingProdPhoto) return;
+    setModalError('');
     try {
       const prepared = await compressImageFile(rawFile);
       const previewUrl = URL.createObjectURL(prepared);
       if (editingProdPhoto.previewUrl) URL.revokeObjectURL(editingProdPhoto.previewUrl);
       setEditingProdPhoto((prev) => ({ ...prev, file: prepared, previewUrl }));
     } catch (err) {
-      onFeedback(`Image Preview Error: ${err.message}`);
+      setModalError(err.message || 'Unable to preview replacement photo.');
     }
   };
 
   const handleSaveProductPhotoEdit = async (e) => {
     e.preventDefault();
     if (!editingProdPhoto) return;
+    setModalError('');
     const { product, image, alt_text, is_primary, file } = editingProdPhoto;
     setBusyId(`prod-img-${image.id}`);
     try {
@@ -406,7 +446,7 @@ export default function AdminMediaHub({
       onFeedback(`Updated photo for ${product.name}.`);
       await onRefresh();
     } catch (err) {
-      onFeedback(`Photo Update Error: ${err.message}`);
+      setModalError(err.message || 'Unable to update product photo.');
     } finally {
       setBusyId(null);
     }
@@ -525,16 +565,28 @@ export default function AdminMediaHub({
                 </div>
               </div>
               <div className="kpc-media-card-footer border-top pt-2">
-                <label className="btn btn-sm btn-kpc-cobalt kpc-media-action-btn mb-0">
+                <label
+                  className={`btn btn-sm btn-kpc-cobalt kpc-media-action-btn mb-0 ${
+                    busyId === 'company-logo' ? 'disabled opacity-75' : ''
+                  }`}
+                >
                   <i className="bi bi-pencil"></i>
-                  <span>Change Logo</span>
+                  <span>{busyId === 'company-logo' ? 'Updating...' : 'Change Logo'}</span>
                   <input
                     type="file"
                     accept=".jpg,.jpeg,.png,.webp,.svg"
                     hidden
-                    onChange={(e) => {
-                      if (e.target.files[0]) onUploadCompanyMedia('logo', e.target.files[0]);
+                    disabled={busyId === 'company-logo'}
+                    onChange={async (e) => {
+                      const picked = e.target.files?.[0];
                       e.target.value = '';
+                      if (!picked) return;
+                      setBusyId('company-logo');
+                      try {
+                        await onUploadCompanyMedia('logo', picked);
+                      } finally {
+                        setBusyId(null);
+                      }
                     }}
                   />
                 </label>
@@ -542,7 +594,15 @@ export default function AdminMediaHub({
                   <button
                     type="button"
                     className="btn btn-sm btn-outline-danger kpc-media-action-btn"
-                    onClick={() => onDeleteCompanyMedia('logo')}
+                    disabled={busyId === 'company-logo'}
+                    onClick={async () => {
+                      setBusyId('company-logo');
+                      try {
+                        await onDeleteCompanyMedia('logo');
+                      } finally {
+                        setBusyId(null);
+                      }
+                    }}
                   >
                     <i className="bi bi-arrow-counterclockwise"></i>
                     <span>Reset Default</span>
@@ -565,7 +625,6 @@ export default function AdminMediaHub({
                 className="btn btn-sm btn-kpc-cobalt fw-semibold kpc-media-action-btn"
                 onClick={() => openAddModal('HERO_BANNER')}
               >
-                <i className="bi bi-plus-lg"></i>
                 <span>+ Add Hero Banner</span>
               </button>
             </div>
@@ -701,13 +760,24 @@ export default function AdminMediaHub({
                         </div>
                         <div className="d-flex gap-2 overflow-auto mb-2">
                           {staged.map((st, idx) => (
-                            <img
-                              key={idx}
-                              src={st.previewUrl}
-                              alt="Selected preview"
-                              className="rounded border bg-white flex-shrink-0"
-                              style={{ width: '56px', height: '42px', objectFit: 'cover' }}
-                            />
+                            <div key={idx} className="position-relative flex-shrink-0">
+                              <img
+                                src={st.previewUrl}
+                                alt="Selected preview"
+                                className="rounded border bg-white d-block"
+                                style={{ width: '56px', height: '42px', objectFit: 'cover' }}
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm p-0 position-absolute top-0 end-0 d-flex align-items-center justify-content-center"
+                                style={{ width: '16px', height: '16px', fontSize: '0.65rem', lineHeight: 1 }}
+                                onClick={() => handleRemoveStagedProductPhoto(p.id, idx)}
+                                title="Remove selected photo"
+                                aria-label="Remove selected photo"
+                              >
+                                &times;
+                              </button>
+                            </div>
                           ))}
                         </div>
                         <button
@@ -725,7 +795,6 @@ export default function AdminMediaHub({
 
                     <div className="kpc-media-card-footer">
                       <label className="btn btn-sm btn-kpc-cobalt kpc-media-action-btn flex-grow-1 mb-0">
-                        <i className="bi bi-plus-lg"></i>
                         <span>+ Add Photos</span>
                         <input
                           type="file"
@@ -774,7 +843,6 @@ export default function AdminMediaHub({
               className="btn btn-sm btn-kpc-cobalt fw-semibold kpc-media-action-btn"
               onClick={() => openAddModal('INFRASTRUCTURE')}
             >
-              <i className="bi bi-plus-lg"></i>
               <span>+ Add Machinery Photo</span>
             </button>
           </div>
@@ -821,7 +889,6 @@ export default function AdminMediaHub({
                 className="btn btn-sm btn-kpc-amber fw-semibold kpc-media-action-btn"
                 onClick={() => openAddModal('PORTFOLIO_GALLERY')}
               >
-                <i className="bi bi-plus-lg"></i>
                 <span>+ Add Gallery Photo</span>
               </button>
             </div>
@@ -851,6 +918,7 @@ export default function AdminMediaHub({
                   <button type="button" className="btn-close btn-close-white" onClick={closeAddModal}></button>
                 </div>
                 <div className="modal-body d-grid gap-3">
+                  {modalError && <div className="alert alert-danger py-2 small mb-0">{modalError}</div>}
                   <div>
                     <label className="form-label small fw-semibold mb-1">{meta.titleLabel}</label>
                     <input
@@ -939,6 +1007,7 @@ export default function AdminMediaHub({
                 <button type="button" className="btn-close btn-close-white" onClick={closeUnifiedEditModal}></button>
               </div>
               <div className="modal-body d-grid gap-3">
+                {modalError && <div className="alert alert-danger py-2 small mb-0">{modalError}</div>}
                 <div className="border rounded p-2 bg-light text-center">
                   <img
                     src={editingAsset.newPreviewUrl || editingAsset.image_url}
@@ -1057,6 +1126,7 @@ export default function AdminMediaHub({
                 ></button>
               </div>
               <div className="modal-body d-grid gap-3">
+                {modalError && <div className="alert alert-danger py-2 small mb-0">{modalError}</div>}
                 <div className="small fw-semibold text-kpc-slate">
                   {editingProdPhoto.product.name}
                 </div>
@@ -1094,12 +1164,15 @@ export default function AdminMediaHub({
                     type="checkbox"
                     className="form-check-input"
                     checked={editingProdPhoto.is_primary}
+                    disabled={Boolean(editingProdPhoto.image?.is_primary)}
                     onChange={(e) =>
                       setEditingProdPhoto((prev) => ({ ...prev, is_primary: e.target.checked }))
                     }
                   />
                   <label className="form-check-label small fw-semibold" htmlFor="editProdPhotoPrimary">
-                    Set as Main Catalogue Photo
+                    {editingProdPhoto.image?.is_primary
+                      ? 'Main Catalogue Photo (use another photo\u2019s \u2605 Set Main button to switch)'
+                      : 'Set as Main Catalogue Photo'}
                   </label>
                 </div>
               </div>

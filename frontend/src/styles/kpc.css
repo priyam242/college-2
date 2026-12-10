@@ -760,6 +760,12 @@ code {
   gap: 0.5rem;
 }
 
+@media (max-width: 479.98px) {
+  .kpc-product-photo-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .kpc-product-photo-tile {
   border: 1px solid #E2E8F0;
   border-radius: 8px;
