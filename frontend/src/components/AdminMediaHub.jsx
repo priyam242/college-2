@@ -340,6 +340,13 @@ export default function AdminMediaHub({
         body: fd,
       });
       realtimeBus.publishLocal('MEDIA_UPDATED', { media_id: editingAsset.id });
+      if (
+        editingAsset.section_key === 'PORTFOLIO_GALLERY' &&
+        portfolioCatFilter !== 'All' &&
+        portfolioCatFilter.toLowerCase() !== (editingAsset.category_tag || '').toLowerCase()
+      ) {
+        setPortfolioCatFilter(editingAsset.category_tag || 'All');
+      }
       closeUnifiedEditModal();
       onFeedback('Media details updated live.');
       await onRefresh();
@@ -1086,6 +1093,19 @@ export default function AdminMediaHub({
                             placeholder="Custom gallery category..."
                             value={modalNewCatName}
                             onChange={(e) => setModalNewCatName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                if (
+                                  addCustomGalleryCategory(modalNewCatName, (clean) =>
+                                    setAddForm((prev) => ({ ...prev, category_tag: clean }))
+                                  )
+                                ) {
+                                  setModalNewCatName('');
+                                  setModalCatInputOpen(false);
+                                }
+                              }
+                            }}
                           />
                           <button
                             type="button"
@@ -1242,6 +1262,19 @@ export default function AdminMediaHub({
                           placeholder="Custom gallery category..."
                           value={modalNewCatName}
                           onChange={(e) => setModalNewCatName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              if (
+                                addCustomGalleryCategory(modalNewCatName, (clean) =>
+                                  setEditingAsset((prev) => ({ ...prev, category_tag: clean }))
+                                )
+                              ) {
+                                setModalNewCatName('');
+                                setModalCatInputOpen(false);
+                              }
+                            }
+                          }}
                         />
                         <button
                           type="button"

@@ -101,16 +101,16 @@ function HorizontalMediaSlider({
   renderCard,
   testId = 'media-slider',
   intervalMs = 5000,
-  maxItems = 5,
+  maxDots = 5,
   prevLabel = 'Previous slide',
   nextLabel = 'Next slide',
 }) {
-  const activeItems = (items || []).slice(0, maxItems);
+  const activeItems = items || [];
   const [startIdx, setStartIdx] = useState(0);
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {
-    setStartIdx(0);
+    setStartIdx((prev) => (activeItems.length > 0 && prev < activeItems.length ? prev : 0));
   }, [activeItems.length]);
 
   useEffect(() => {
@@ -129,10 +129,22 @@ function HorizontalMediaSlider({
     );
   }
 
+  const safeStartIdx = startIdx < activeItems.length ? startIdx : 0;
   const visibleItems = [0, 1, 2].map((offset) => {
-    const actualIdx = (startIdx + offset) % activeItems.length;
+    const actualIdx = (safeStartIdx + offset) % activeItems.length;
     return { item: activeItems[actualIdx], actualIdx };
   });
+
+  const dotCount = Math.min(activeItems.length, maxDots);
+  const dotTargets = Array.from({ length: dotCount }, (_, d) =>
+    activeItems.length <= maxDots
+      ? d
+      : Math.round((d * (activeItems.length - 1)) / Math.max(1, dotCount - 1))
+  );
+  const activeDotIdx =
+    activeItems.length <= maxDots
+      ? safeStartIdx
+      : Math.round((safeStartIdx * (dotCount - 1)) / Math.max(1, activeItems.length - 1));
 
   return (
     <div
@@ -143,19 +155,19 @@ function HorizontalMediaSlider({
       <div className="row g-4">{visibleItems.map(({ item, actualIdx }) => renderCard(item, actualIdx))}</div>
       <div className="d-flex justify-content-between align-items-center mt-3">
         <div className="d-flex align-items-center gap-1">
-          {activeItems.map((item, idx) => (
+          {dotTargets.map((targetIdx, d) => (
             <button
-              key={item.id || idx}
+              key={`dot-${d}`}
               type="button"
-              aria-label={`Slide ${idx + 1}`}
-              onClick={() => setStartIdx(idx)}
+              aria-label={`Slide ${d + 1}`}
+              onClick={() => setStartIdx(targetIdx)}
               style={{
-                width: idx === startIdx ? '20px' : '8px',
+                width: d === activeDotIdx ? '20px' : '8px',
                 height: '8px',
                 borderRadius: '999px',
                 border: 0,
                 padding: 0,
-                backgroundColor: idx === startIdx ? '#0284C7' : '#CBD5E1',
+                backgroundColor: d === activeDotIdx ? '#0284C7' : '#CBD5E1',
                 transition: 'all 0.2s ease',
               }}
             />
@@ -286,13 +298,13 @@ export default function VisitorPortal({
     return matchesSearch && matchesCat;
   });
 
-  const heroSlides = mediaAssets
-    .filter((m) => m.section_key === 'HERO_BANNER' && m.is_active !== false)
-    .slice(0, 5);
+  const heroSlides = mediaAssets.filter(
+    (m) => m.section_key === 'HERO_BANNER' && m.is_active !== false
+  );
   const heroAsset = heroSlides.length > 0 ? heroSlides[heroIdx % heroSlides.length] : null;
-  const infraItems = mediaAssets
-    .filter((m) => m.section_key === 'INFRASTRUCTURE' && m.is_active !== false)
-    .slice(0, 5);
+  const infraItems = mediaAssets.filter(
+    (m) => m.section_key === 'INFRASTRUCTURE' && m.is_active !== false
+  );
   const portfolioItems = mediaAssets.filter(
     (m) => m.section_key === 'PORTFOLIO_GALLERY' && m.is_active !== false
   );
@@ -312,7 +324,19 @@ export default function VisitorPortal({
       : portfolioItems.filter((item) => (item.category_tag || '').toLowerCase() === portfolioFilter.toLowerCase());
 
   useEffect(() => {
-    setHeroIdx(0);
+    if (selectedCat && categories.length > 0 && !categories.some((c) => String(c.id) === String(selectedCat))) {
+      setSelectedCat('');
+    }
+  }, [categories, selectedCat]);
+
+  useEffect(() => {
+    if (portfolioFilter !== 'All' && !portfolioFilters.some((f) => f.toLowerCase() === portfolioFilter.toLowerCase())) {
+      setPortfolioFilter('All');
+    }
+  }, [portfolioFilters, portfolioFilter]);
+
+  useEffect(() => {
+    setHeroIdx((prev) => (heroSlides.length > 0 && prev < heroSlides.length ? prev : 0));
   }, [heroSlides.length]);
 
   useEffect(() => {
@@ -537,7 +561,7 @@ export default function VisitorPortal({
       ) : (
         <HorizontalMediaSlider
           items={filteredProducts}
-          maxItems={5}
+          maxDots={5}
           intervalMs={5000}
           testId="products-carousel"
           prevLabel="Previous patterns"
@@ -701,24 +725,38 @@ export default function VisitorPortal({
                             &rsaquo;
                           </button>
                           <div className="position-absolute bottom-0 start-50 translate-middle-x mb-2 d-flex align-items-center gap-1 bg-dark bg-opacity-65 rounded-pill px-2 py-1">
-                            {heroSlides.map((sl, i) => (
-                              <button
-                                key={sl.id || i}
-                                type="button"
-                                aria-label={`Hero slide ${i + 1}`}
-                                onClick={() => setHeroIdx(i)}
-                                style={{
-                                  width: i === heroIdx % heroSlides.length ? '18px' : '7px',
-                                  height: '7px',
-                                  borderRadius: '999px',
-                                  border: 0,
-                                  padding: 0,
-                                  backgroundColor:
-                                    i === heroIdx % heroSlides.length ? '#F59E0B' : 'rgba(255,255,255,0.6)',
-                                  transition: 'all 0.2s ease',
-                                }}
-                              />
-                            ))}
+                            {(() => {
+                              const safeHeroIdx = heroIdx % heroSlides.length;
+                              const dotCount = Math.min(heroSlides.length, 5);
+                              const activeDot =
+                                heroSlides.length <= 5
+                                  ? safeHeroIdx
+                                  : Math.round((safeHeroIdx * (dotCount - 1)) / Math.max(1, heroSlides.length - 1));
+                              return Array.from({ length: dotCount }, (_, d) => {
+                                const targetIdx =
+                                  heroSlides.length <= 5
+                                    ? d
+                                    : Math.round((d * (heroSlides.length - 1)) / Math.max(1, dotCount - 1));
+                                return (
+                                  <button
+                                    key={`hero-dot-${d}`}
+                                    type="button"
+                                    aria-label={`Hero slide ${d + 1}`}
+                                    onClick={() => setHeroIdx(targetIdx)}
+                                    style={{
+                                      width: d === activeDot ? '18px' : '7px',
+                                      height: '7px',
+                                      borderRadius: '999px',
+                                      border: 0,
+                                      padding: 0,
+                                      backgroundColor:
+                                        d === activeDot ? '#F59E0B' : 'rgba(255,255,255,0.6)',
+                                      transition: 'all 0.2s ease',
+                                    }}
+                                  />
+                                );
+                              });
+                            })()}
                           </div>
                         </>
                       )}
@@ -760,7 +798,7 @@ export default function VisitorPortal({
               </div>
               <HorizontalMediaSlider
                 items={capabilityCards}
-                maxItems={5}
+                maxDots={5}
                 intervalMs={5200}
                 testId="infra-carousel"
                 prevLabel="Previous machinery"
@@ -808,7 +846,7 @@ export default function VisitorPortal({
                 </div>
                 <HorizontalMediaSlider
                   items={portfolioItems}
-                  maxItems={5}
+                  maxDots={5}
                   intervalMs={5500}
                   testId="home-portfolio-carousel"
                   prevLabel="Previous gallery work"
@@ -818,7 +856,7 @@ export default function VisitorPortal({
                       <div
                         className="kpc-card kpc-product-card h-100 overflow-hidden d-flex flex-column"
                         style={{ cursor: 'zoom-in' }}
-                        onClick={() => setGalleryLightbox({ items: portfolioItems.slice(0, 5), idx })}
+                        onClick={() => setGalleryLightbox({ items: portfolioItems, idx })}
                       >
                         <div className="position-relative overflow-hidden" style={{ aspectRatio: '16 / 10' }}>
                           <img
@@ -915,7 +953,7 @@ export default function VisitorPortal({
             ) : (
               <HorizontalMediaSlider
                 items={filteredPortfolio}
-                maxItems={Math.max(filteredPortfolio.length, 5)}
+                maxDots={5}
                 intervalMs={5500}
                 testId="portfolio-carousel"
                 prevLabel="Previous gallery work"
