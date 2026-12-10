@@ -1,7 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { KPC_BRAND, formatINR } from '../constants';
 import { apiFetch } from '../services/api';
-import { validateEmailFormat, validateIndianPhone, validateMinLength } from '../utils/validators';
+import {
+  findFirstFieldError,
+  sanitizeMobileDigits,
+  validateEmailFormat,
+  validateIndianPhone,
+  validateMinLength,
+} from '../utils/validators';
+import FieldErrorBubble from './FieldErrorBubble';
 
 const PORTFOLIO_FILTERS = ['All', 'Wooden Tooling', 'Metallic CNC', 'Core Boxes', 'Quality Inspection'];
 const DEFAULT_MAPS_URL =
@@ -231,6 +238,8 @@ export default function VisitorPortal({
     message: '',
   });
   const [inqStatus, setInqStatus] = useState('');
+  const [inqErrors, setInqErrors] = useState({});
+  const inqFormRef = useRef(null);
 
   const [loadingCat, setLoadingCat] = useState(!hasPreloaded);
   const [catError, setCatError] = useState(false);
@@ -353,16 +362,21 @@ export default function VisitorPortal({
   const handleInquirySubmit = async (e) => {
     e.preventDefault();
     setInqStatus('');
-    const err =
-      validateMinLength(inquiry.name, 2, 'Your Name / Company') ||
-      validateEmailFormat(inquiry.email, true, 'Business Email') ||
-      validateIndianPhone(inquiry.phone, false, 'Phone Number') ||
-      validateMinLength(inquiry.subject, 2, 'Subject') ||
-      validateMinLength(inquiry.message, 5, 'Inquiry Details');
-    if (err) {
-      setInqStatus(`Error: ${err}`);
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'name', error: validateMinLength(inquiry.name, 2, 'Your Name / Company') },
+        { field: 'email', error: validateEmailFormat(inquiry.email, true, 'Business Email') },
+        { field: 'phone', error: validateIndianPhone(inquiry.phone, false, 'Mobile Number') },
+        { field: 'subject', error: validateMinLength(inquiry.subject, 2, 'Subject') },
+        { field: 'message', error: validateMinLength(inquiry.message, 5, 'Inquiry Details') },
+      ],
+      inqFormRef
+    );
+    if (firstErr) {
+      setInqErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    setInqErrors({});
     try {
       await apiFetch('/api/billing/inquiries', {
         method: 'POST',
@@ -370,7 +384,7 @@ export default function VisitorPortal({
           ...inquiry,
           name: inquiry.name.trim(),
           email: inquiry.email.trim().toLowerCase(),
-          phone: inquiry.phone.trim(),
+          phone: sanitizeMobileDigits(inquiry.phone),
           subject: inquiry.subject.trim(),
           message: inquiry.message.trim(),
         }),
@@ -1086,56 +1100,82 @@ export default function VisitorPortal({
                       {inqStatus}
                     </div>
                   )}
-                  <form noValidate onSubmit={handleInquirySubmit}>
+                  <form ref={inqFormRef} noValidate onSubmit={handleInquirySubmit}>
                     <div className="row g-2">
-                      <div className="col-md-6">
+                      <div className="col-md-6 kpc-field-wrap">
                         <input
+                          data-field="name"
                           type="text"
-                          className="form-control form-control-sm"
+                          className={`form-control form-control-sm ${inqErrors.name ? 'is-invalid' : ''}`}
                           placeholder="Your Name / Company"
                           value={inquiry.name}
-                          onChange={(e) => setInquiry({ ...inquiry, name: e.target.value })}
+                          onChange={(e) => {
+                            setInquiry({ ...inquiry, name: e.target.value });
+                            if (inqErrors.name) setInqErrors({});
+                          }}
                           required
                         />
+                        <FieldErrorBubble message={inqErrors.name} />
                       </div>
-                      <div className="col-md-6">
+                      <div className="col-md-6 kpc-field-wrap">
                         <input
+                          data-field="email"
                           type="email"
-                          className="form-control form-control-sm"
+                          className={`form-control form-control-sm ${inqErrors.email ? 'is-invalid' : ''}`}
                           placeholder="Business Email"
                           value={inquiry.email}
-                          onChange={(e) => setInquiry({ ...inquiry, email: e.target.value })}
+                          onChange={(e) => {
+                            setInquiry({ ...inquiry, email: e.target.value });
+                            if (inqErrors.email) setInqErrors({});
+                          }}
                           required
                         />
+                        <FieldErrorBubble message={inqErrors.email} />
                       </div>
-                      <div className="col-md-6">
+                      <div className="col-md-6 kpc-field-wrap">
                         <input
-                          type="text"
-                          className="form-control form-control-sm"
-                          placeholder="Phone (+91 ...)"
+                          data-field="phone"
+                          type="tel"
+                          inputMode="numeric"
+                          className={`form-control form-control-sm ${inqErrors.phone ? 'is-invalid' : ''}`}
+                          placeholder="e.g. 8128884549"
                           value={inquiry.phone}
-                          onChange={(e) => setInquiry({ ...inquiry, phone: e.target.value })}
+                          onChange={(e) => {
+                            setInquiry({ ...inquiry, phone: sanitizeMobileDigits(e.target.value) });
+                            if (inqErrors.phone) setInqErrors({});
+                          }}
                         />
+                        <FieldErrorBubble message={inqErrors.phone} />
                       </div>
-                      <div className="col-md-6">
+                      <div className="col-md-6 kpc-field-wrap">
                         <input
+                          data-field="subject"
                           type="text"
-                          className="form-control form-control-sm"
+                          className={`form-control form-control-sm ${inqErrors.subject ? 'is-invalid' : ''}`}
                           placeholder="Subject (e.g. Pump Impeller Pattern)"
                           value={inquiry.subject}
-                          onChange={(e) => setInquiry({ ...inquiry, subject: e.target.value })}
+                          onChange={(e) => {
+                            setInquiry({ ...inquiry, subject: e.target.value });
+                            if (inqErrors.subject) setInqErrors({});
+                          }}
                           required
                         />
+                        <FieldErrorBubble message={inqErrors.subject} />
                       </div>
-                      <div className="col-12">
+                      <div className="col-12 kpc-field-wrap">
                         <textarea
+                          data-field="message"
                           rows="3"
-                          className="form-control form-control-sm"
+                          className={`form-control form-control-sm ${inqErrors.message ? 'is-invalid' : ''}`}
                           placeholder="Describe casting alloy, shrinkage allowance, quantity, and drawing availability..."
                           value={inquiry.message}
-                          onChange={(e) => setInquiry({ ...inquiry, message: e.target.value })}
+                          onChange={(e) => {
+                            setInquiry({ ...inquiry, message: e.target.value });
+                            if (inqErrors.message) setInqErrors({});
+                          }}
                           required
                         ></textarea>
+                        <FieldErrorBubble message={inqErrors.message} />
                       </div>
                     </div>
                     <button type="submit" className="btn btn-sm btn-kpc-slate mt-2">

@@ -2,9 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { apiBootstrapOnce, apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { compressImageFile } from '../utils/imageCompressor';
-import { validateIndianPhone, validateMinLength, validateNumberRange } from '../utils/validators';
+import {
+  findFirstFieldError,
+  sanitizeMobileDigits,
+  validateIndianPhone,
+  validateMinLength,
+  validateNumberRange,
+} from '../utils/validators';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
+import FieldErrorBubble from './FieldErrorBubble';
 import JobCardModal from './JobCardModal';
 import Sidebar from './Sidebar';
 import SubTabBar from './SubTabBar';
@@ -53,10 +60,15 @@ export default function EmployeePortal({
   const [jobCardModalJob, setJobCardModalJob] = useState(null);
   const [ownProfile, setOwnProfile] = useState({
     full_name: user?.full_name || '',
-    phone: user?.phone || '',
+    phone: sanitizeMobileDigits(user?.phone || ''),
     department: user?.department || 'CNC & Pattern Fabrication',
   });
   const [savingOwnProfile, setSavingOwnProfile] = useState(false);
+  const [issueErrors, setIssueErrors] = useState({});
+  const [profileErrors, setProfileErrors] = useState({});
+  const [completeErrors, setCompleteErrors] = useState({});
+  const profileFormRef = useRef(null);
+  const issueFormRef = useRef(null);
   const hasLoadedRef = useRef(false);
   const lastBootstrapRef = useRef(null);
   const lastRefreshRef = useRef(refreshTrigger);
@@ -143,16 +155,21 @@ export default function EmployeePortal({
   const handleMarkCompleted = async (e, job) => {
     e.preventDefault();
     setFeedback('');
+    setCompleteErrors({});
     const draft = getDraft(job.id);
     if (draft.consumedMaterialId) {
       const qtyErr = validateNumberRange(draft.consumedQty, 'Material Qty Used', { min: 0.01 });
       if (qtyErr) {
-        setFeedback(`Error: ${qtyErr}`);
+        setCompleteErrors({ [job.id]: { consumedQty: qtyErr } });
+        e.currentTarget?.querySelector?.('[data-field="consumedQty"]')?.focus();
         return;
       }
       const mat = materials.find((m) => String(m.id) === String(draft.consumedMaterialId));
       if (mat && Number(draft.consumedQty) > Number(mat.quantity_on_hand || 0)) {
-        setFeedback(`Error: Insufficient stock for ${mat.name} (Available: ${mat.quantity_on_hand} ${mat.unit}).`);
+        setCompleteErrors({
+          [job.id]: { consumedQty: `Insufficient stock (Available: ${mat.quantity_on_hand} ${mat.unit}).` },
+        });
+        e.currentTarget?.querySelector?.('[data-field="consumedQty"]')?.focus();
         return;
       }
     }
@@ -194,14 +211,19 @@ export default function EmployeePortal({
 
   const handleReportIssue = async (e, jobId) => {
     e.preventDefault();
-    const err =
-      validateMinLength(issueForm.title, 3, 'Issue Title') ||
-      validateMinLength(issueForm.description, 5, 'Issue Description') ||
-      validateNumberRange(issueForm.delay_days ?? 0, 'Delay Days', { min: 0, max: 365 });
-    if (err) {
-      setFeedback(`Issue Error: ${err}`);
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'title', error: validateMinLength(issueForm.title, 3, 'Issue Title') },
+        { field: 'delay_days', error: validateNumberRange(issueForm.delay_days ?? 0, 'Delay Days', { min: 0, max: 365 }) },
+        { field: 'description', error: validateMinLength(issueForm.description, 5, 'Issue Description') },
+      ],
+      issueFormRef
+    );
+    if (firstErr) {
+      setIssueErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    setIssueErrors({});
     try {
       const res = await apiFetch(`/api/orders/jobs/${jobId}/issues`, {
         method: 'POST',
@@ -519,18 +541,23 @@ export default function EmployeePortal({
                                   ))}
                                 </select>
                               </div>
-                              <div className="col-6 col-md-2">
+                              <div className="col-6 col-md-2 kpc-field-wrap">
                                 <label className="form-label small fw-semibold mb-1">Qty Used</label>
                                 <input
+                                  data-field="consumedQty"
                                   type="number"
                                   min="0"
                                   step="0.1"
-                                  className="form-control form-control-sm font-mono"
+                                  className={`form-control form-control-sm font-mono ${completeErrors[job.id]?.consumedQty ? 'is-invalid' : ''}`}
                                   placeholder="Qty"
                                   value={draft.consumedQty}
-                                  onChange={(e) => setDraftField(job.id, { consumedQty: e.target.value })}
+                                  onChange={(e) => {
+                                    setDraftField(job.id, { consumedQty: e.target.value });
+                                    if (completeErrors[job.id]?.consumedQty) setCompleteErrors({});
+                                  }}
                                   disabled={!draft.consumedMaterialId}
                                 />
+                                <FieldErrorBubble message={completeErrors[job.id]?.consumedQty} />
                               </div>
                               <div className="col-6 col-md-3">
                                 <label className="form-label small fw-semibold mb-1">Finished Photo (Optional)</label>
@@ -562,18 +589,23 @@ export default function EmployeePortal({
                         )}
 
                         {issueOpenJobId === job.id && (
-                          <form noValidate onSubmit={(e) => handleReportIssue(e, job.id)} className="mt-3 p-3 border border-danger rounded bg-white">
+                          <form ref={issueFormRef} noValidate onSubmit={(e) => handleReportIssue(e, job.id)} className="mt-3 p-3 border border-danger rounded bg-white">
                             <div className="fw-bold small text-danger mb-2">Report Shop Issue to Admin</div>
                             <div className="row g-2 mb-2">
-                              <div className="col-md-6">
+                              <div className="col-md-6 kpc-field-wrap">
                                 <input
+                                  data-field="title"
                                   type="text"
-                                  className="form-control form-control-sm"
+                                  className={`form-control form-control-sm ${issueErrors.title ? 'is-invalid' : ''}`}
                                   placeholder="What problem happened? (e.g. Wood crack / Missing spec)"
                                   value={issueForm.title}
-                                  onChange={(e) => setIssueForm({ ...issueForm, title: e.target.value })}
+                                  onChange={(e) => {
+                                    setIssueForm({ ...issueForm, title: e.target.value });
+                                    if (issueErrors.title) setIssueErrors({});
+                                  }}
                                   required
                                 />
+                                <FieldErrorBubble message={issueErrors.title} />
                               </div>
                               <div className="col-6 col-md-3">
                                 <select
@@ -586,28 +618,40 @@ export default function EmployeePortal({
                                   <option value="HIGH">HIGH</option>
                                 </select>
                               </div>
-                              <div className="col-6 col-md-3">
+                              <div className="col-6 col-md-3 kpc-field-wrap">
                                 <input
+                                  data-field="delay_days"
                                   type="number"
                                   min="0"
-                                  className="form-control form-control-sm"
+                                  className={`form-control form-control-sm ${issueErrors.delay_days ? 'is-invalid' : ''}`}
                                   placeholder="Delay days"
                                   value={issueForm.delay_days}
-                                  onChange={(e) => setIssueForm({ ...issueForm, delay_days: e.target.value })}
+                                  onChange={(e) => {
+                                    setIssueForm({ ...issueForm, delay_days: e.target.value });
+                                    if (issueErrors.delay_days) setIssueErrors({});
+                                  }}
                                 />
+                                <FieldErrorBubble message={issueErrors.delay_days} />
                               </div>
                             </div>
-                            <textarea
-                              rows="2"
-                              className="form-control form-control-sm mb-2"
-                              placeholder="Describe what help is needed from Admin..."
-                              value={issueForm.description}
-                              onChange={(e) => setIssueForm({ ...issueForm, description: e.target.value })}
-                              required
-                            ></textarea>
+                            <div className="kpc-field-wrap mb-2">
+                              <textarea
+                                data-field="description"
+                                rows="2"
+                                className={`form-control form-control-sm ${issueErrors.description ? 'is-invalid' : ''}`}
+                                placeholder="Describe what help is needed from Admin..."
+                                value={issueForm.description}
+                                onChange={(e) => {
+                                  setIssueForm({ ...issueForm, description: e.target.value });
+                                  if (issueErrors.description) setIssueErrors({});
+                                }}
+                                required
+                              ></textarea>
+                              <FieldErrorBubble message={issueErrors.description} />
+                            </div>
                             <div className="d-flex gap-2">
                               <button type="submit" className="btn btn-sm btn-danger">Send Help Request</button>
-                              <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setIssueOpenJobId(null)}>Cancel</button>
+                              <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => { setIssueOpenJobId(null); setIssueErrors({}); }}>Cancel</button>
                             </div>
                           </form>
                         )}
@@ -823,21 +867,31 @@ export default function EmployeePortal({
           <div className="row g-4">
             <div className="col-md-6">
               <form
+                ref={profileFormRef}
                 noValidate
                 className="kpc-card p-4 h-100"
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  const nameErr = validateMinLength(ownProfile.full_name, 2, 'Full Name');
-                  const phoneErr = validateIndianPhone(ownProfile.phone, false, 'Mobile Phone');
-                  if (nameErr || phoneErr) {
-                    setFeedback(`Profile Error: ${nameErr || phoneErr}`);
+                  const firstErr = findFirstFieldError(
+                    [
+                      { field: 'full_name', error: validateMinLength(ownProfile.full_name, 2, 'Full Name') },
+                      { field: 'phone', error: validateIndianPhone(ownProfile.phone, false, 'Mobile Phone') },
+                    ],
+                    profileFormRef
+                  );
+                  if (firstErr) {
+                    setProfileErrors({ [firstErr.field]: firstErr.message });
                     return;
                   }
+                  setProfileErrors({});
                   setSavingOwnProfile(true);
                   try {
                     const updated = await apiFetch('/api/auth/profile', {
                       method: 'PUT',
-                      body: JSON.stringify(ownProfile),
+                      body: JSON.stringify({
+                        ...ownProfile,
+                        phone: sanitizeMobileDigits(ownProfile.phone) || '',
+                      }),
                     });
                     onUserUpdated?.(updated);
                     setFeedback('Your craftsman profile details updated.');
@@ -855,25 +909,36 @@ export default function EmployeePortal({
                   <span className="badge bg-kpc-cobalt font-mono">{user.role_name}</span>
                 </div>
                 <div className="d-grid gap-2 mb-3">
-                  <div>
+                  <div className="kpc-field-wrap">
                     <label className="form-label small fw-semibold mb-1">Full Name *</label>
                     <input
+                      data-field="full_name"
                       type="text"
-                      className="form-control form-control-sm"
+                      className={`form-control form-control-sm ${profileErrors.full_name ? 'is-invalid' : ''}`}
                       value={ownProfile.full_name}
-                      onChange={(e) => setOwnProfile({ ...ownProfile, full_name: e.target.value })}
+                      onChange={(e) => {
+                        setOwnProfile({ ...ownProfile, full_name: e.target.value });
+                        if (profileErrors.full_name) setProfileErrors({});
+                      }}
                       required
                     />
+                    <FieldErrorBubble message={profileErrors.full_name} />
                   </div>
-                  <div>
+                  <div className="kpc-field-wrap">
                     <label className="form-label small fw-semibold mb-1">Mobile Phone</label>
                     <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="+91 98..."
+                      data-field="phone"
+                      type="tel"
+                      inputMode="numeric"
+                      className={`form-control form-control-sm font-mono ${profileErrors.phone ? 'is-invalid' : ''}`}
+                      placeholder="e.g. 8128884549"
                       value={ownProfile.phone}
-                      onChange={(e) => setOwnProfile({ ...ownProfile, phone: e.target.value })}
+                      onChange={(e) => {
+                        setOwnProfile({ ...ownProfile, phone: sanitizeMobileDigits(e.target.value) });
+                        if (profileErrors.phone) setProfileErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={profileErrors.phone} />
                   </div>
                   <div>
                     <label className="form-label small fw-semibold mb-1">Shop Bay / Department</label>

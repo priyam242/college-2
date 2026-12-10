@@ -12,6 +12,8 @@ import { apiBootstrapOnce, apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { validateCadFiles } from '../utils/imageCompressor';
 import {
+  findFirstFieldError,
+  sanitizeMobileDigits,
   validateGSTINFormat,
   validateHttpUrl,
   validateIndianPhone,
@@ -24,6 +26,7 @@ import InvoiceModal from './InvoiceModal';
 import ChallanModal from './ChallanModal';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
+import FieldErrorBubble from './FieldErrorBubble';
 import Sidebar from './Sidebar';
 import SubTabBar from './SubTabBar';
 
@@ -210,6 +213,20 @@ export default function CustomerPortal({
   });
   const [feedback, setFeedback] = useState('');
   const [connError, setConnError] = useState(false);
+  const [rfqErrors, setRfqErrors] = useState({});
+  const [profileErrors, setProfileErrors] = useState({});
+  const [compErrors, setCompErrors] = useState({});
+  const [reviewErrors, setReviewErrors] = useState({});
+  const [acceptErrors, setAcceptErrors] = useState({});
+  const [negErrors, setNegErrors] = useState({});
+  const [cancelOrderErrors, setCancelOrderErrors] = useState({});
+  const rfqFormRef = useRef(null);
+  const profileFormRef = useRef(null);
+  const compFormRef = useRef(null);
+  const reviewFormRef = useRef(null);
+  const acceptFormRef = useRef(null);
+  const negFormRef = useRef(null);
+  const cancelOrderFormRef = useRef(null);
   const hasLoadedRef = useRef(false);
   const lastBootstrapRef = useRef(null);
   const lastRefreshRef = useRef(refreshTrigger);
@@ -241,7 +258,7 @@ export default function CustomerPortal({
 
   const [profileForm, setProfileForm] = useState({
     full_name: user.full_name || '',
-    phone: user.phone || '',
+    phone: sanitizeMobileDigits(user.phone || ''),
     company_name: user.business_profile?.company_name || '',
     gstin: user.business_profile?.gstin || '',
     pan: user.business_profile?.pan || '',
@@ -346,20 +363,23 @@ export default function CustomerPortal({
   const handleSubmitRFQ = async (e) => {
     e.preventDefault();
     setFeedback('');
-    const err =
-      validateMinLength(rfqForm.title, 3, 'Pattern / Component Title') ||
-      validateNumberRange(rfqForm.length_mm, 'Length (mm)', { min: 10, max: 10000 }) ||
-      validateNumberRange(rfqForm.width_mm, 'Width (mm)', { min: 10, max: 10000 }) ||
-      validateNumberRange(rfqForm.height_mm, 'Height (mm)', { min: 10, max: 10000 }) ||
-      validateNumberRange(rfqForm.quantity, 'Quantity', { min: 1, max: 5000 }) ||
-      validateHttpUrl(rfqForm.external_cad_url, false, 'External Cloud CAD URL') ||
-      (rfqForm.shrinkage_allowance === 'Custom'
-        ? validateMinLength(rfqForm.custom_shrinkage, 2, 'Custom Shrinkage %')
-        : null);
-    if (err) {
-      setFeedback(`RFQ Error: ${err}`);
+    const checks = [
+      { field: 'title', error: validateMinLength(rfqForm.title, 3, 'Pattern / Component Title') },
+      ...(rfqForm.shrinkage_allowance === 'Custom'
+        ? [{ field: 'custom_shrinkage', error: validateMinLength(rfqForm.custom_shrinkage, 2, 'Custom Shrinkage %') }]
+        : []),
+      { field: 'length_mm', error: validateNumberRange(rfqForm.length_mm, 'Length (mm)', { min: 10, max: 10000 }) },
+      { field: 'width_mm', error: validateNumberRange(rfqForm.width_mm, 'Width (mm)', { min: 10, max: 10000 }) },
+      { field: 'height_mm', error: validateNumberRange(rfqForm.height_mm, 'Height (mm)', { min: 10, max: 10000 }) },
+      { field: 'quantity', error: validateNumberRange(rfqForm.quantity, 'Quantity', { min: 1, max: 5000 }) },
+      { field: 'external_cad_url', error: validateHttpUrl(rfqForm.external_cad_url, false, 'External Cloud CAD URL') },
+    ];
+    const firstErr = findFirstFieldError(checks, rfqFormRef);
+    if (firstErr) {
+      setRfqErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    setRfqErrors({});
     const fd = new FormData();
     const effShrinkage =
       rfqForm.shrinkage_allowance === 'Custom'
@@ -512,25 +532,39 @@ export default function CustomerPortal({
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
-    const err =
-      validateMinLength(profileForm.full_name, 2, 'Full Name') ||
-      validateIndianPhone(profileForm.phone, false, 'Mobile Phone') ||
-      validateMinLength(profileForm.company_name, 2, 'Company Name') ||
-      validateGSTINFormat(profileForm.gstin, false) ||
-      validatePANFormat(profileForm.pan, false) ||
-      validateIndianPincode(profileForm.pincode, false);
-    if (err) {
-      setFeedback(`Error: ${err}`);
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'full_name', error: validateMinLength(profileForm.full_name, 2, 'Full Name') },
+        { field: 'phone', error: validateIndianPhone(profileForm.phone, false, 'Mobile Phone') },
+        { field: 'company_name', error: validateMinLength(profileForm.company_name, 2, 'Company Name') },
+        { field: 'gstin', error: validateGSTINFormat(profileForm.gstin, false) },
+      ],
+      profileFormRef
+    );
+    if (firstErr) {
+      setProfileErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    const extraErr =
+      validatePANFormat(profileForm.pan, false) ||
+      validateIndianPincode(profileForm.pincode, false);
+    if (extraErr) {
+      setFeedback(`Error: ${extraErr}`);
+      return;
+    }
+    setProfileErrors({});
     try {
+      const cleanProfile = {
+        ...profileForm,
+        phone: sanitizeMobileDigits(profileForm.phone) || '',
+      };
       const updatedUser = await apiFetch('/api/auth/profile', {
         method: 'PUT',
-        body: JSON.stringify(profileForm),
+        body: JSON.stringify(cleanProfile),
       });
       await apiFetch('/api/auth/business-profile', {
         method: 'PUT',
-        body: JSON.stringify(profileForm),
+        body: JSON.stringify(cleanProfile),
       });
       onUserUpdated?.(updatedUser);
       setFeedback('Personal & Business GSTIN Profile saved.');
@@ -541,15 +575,20 @@ export default function CustomerPortal({
 
   const handleReviewSubmit = async (e) => {
     e.preventDefault();
-    const err =
-      (!reviewForm.product_id ? 'Please select a product to review.' : null) ||
-      validateNumberRange(reviewForm.rating, 'Rating', { min: 1, max: 5 }) ||
-      validateMinLength(reviewForm.title, 2, 'Review Headline') ||
-      validateMinLength(reviewForm.comment, 3, 'Review Comment');
-    if (err) {
-      setFeedback(`Review Error: ${err}`);
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'product_id', error: !reviewForm.product_id ? 'Please select a product to review.' : null },
+        { field: 'rating', error: validateNumberRange(reviewForm.rating, 'Rating', { min: 1, max: 5 }) },
+        { field: 'title', error: validateMinLength(reviewForm.title, 2, 'Review Headline') },
+        { field: 'comment', error: validateMinLength(reviewForm.comment, 3, 'Review Comment') },
+      ],
+      reviewFormRef
+    );
+    if (firstErr) {
+      setReviewErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    setReviewErrors({});
     try {
       await apiFetch('/api/catalogue/reviews', {
         method: 'POST',
@@ -570,13 +609,18 @@ export default function CustomerPortal({
 
   const handleComplaintSubmit = async (e) => {
     e.preventDefault();
-    const err =
-      validateMinLength(compForm.subject, 2, 'Ticket Subject') ||
-      validateMinLength(compForm.description, 5, 'Issue Description');
-    if (err) {
-      setFeedback(`Ticket Error: ${err}`);
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'subject', error: validateMinLength(compForm.subject, 2, 'Ticket Subject') },
+        { field: 'description', error: validateMinLength(compForm.description, 5, 'Issue Description') },
+      ],
+      compFormRef
+    );
+    if (firstErr) {
+      setCompErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    setCompErrors({});
     try {
       await apiFetch('/api/billing/complaints', {
         method: 'POST',
@@ -995,20 +1039,25 @@ export default function CustomerPortal({
       {tab === 'rfq' && (
         <div className="d-grid gap-4">
           <div>
-            <form noValidate onSubmit={handleSubmitRFQ} className="kpc-card p-3 p-md-4">
+            <form ref={rfqFormRef} noValidate onSubmit={handleSubmitRFQ} className="kpc-card p-3 p-md-4">
               <h5 className="fw-bold text-kpc-slate mb-3">
                 <i className="bi bi-file-earmark-plus text-kpc-cobalt me-2"></i>Engineering-Grade Pattern RFQ
               </h5>
-              <div className="mb-2">
+              <div className="mb-2 kpc-field-wrap">
                 <label className="form-label small fw-semibold">Pattern / Component Title</label>
                 <input
+                  data-field="title"
                   type="text"
-                  className="form-control form-control-sm"
+                  className={`form-control form-control-sm ${rfqErrors.title ? 'is-invalid' : ''}`}
                   placeholder="e.g. Heavy Duty Submersible Pump Bowl Pattern"
                   value={rfqForm.title}
-                  onChange={(e) => setRfqForm({ ...rfqForm, title: e.target.value })}
+                  onChange={(e) => {
+                    setRfqForm({ ...rfqForm, title: e.target.value });
+                    if (rfqErrors.title) setRfqErrors({});
+                  }}
                   required
                 />
+                <FieldErrorBubble message={rfqErrors.title} />
               </div>
 
               <div className="row g-2 mb-2">
@@ -1091,15 +1140,20 @@ export default function CustomerPortal({
               </div>
 
               {rfqForm.shrinkage_allowance === 'Custom' && (
-                <div className="mb-2">
+                <div className="mb-2 kpc-field-wrap">
                   <input
+                    data-field="custom_shrinkage"
                     type="text"
-                    className="form-control form-control-sm font-mono"
+                    className={`form-control form-control-sm font-mono ${rfqErrors.custom_shrinkage ? 'is-invalid' : ''}`}
                     placeholder="Specify custom shrinkage % (e.g. 1.25%)"
                     value={rfqForm.custom_shrinkage}
-                    onChange={(e) => setRfqForm({ ...rfqForm, custom_shrinkage: e.target.value })}
+                    onChange={(e) => {
+                      setRfqForm({ ...rfqForm, custom_shrinkage: e.target.value });
+                      if (rfqErrors.custom_shrinkage) setRfqErrors({});
+                    }}
                     required
                   />
+                  <FieldErrorBubble message={rfqErrors.custom_shrinkage} />
                 </div>
               )}
 
@@ -1149,35 +1203,50 @@ export default function CustomerPortal({
               </div>
 
               <div className="row g-2 mb-2">
-                <div className="col-4">
+                <div className="col-4 kpc-field-wrap">
                   <label className="form-label small">Length (mm)</label>
                   <input
+                    data-field="length_mm"
                     type="number"
-                    className="form-control form-control-sm font-mono"
+                    className={`form-control form-control-sm font-mono ${rfqErrors.length_mm ? 'is-invalid' : ''}`}
                     value={rfqForm.length_mm}
-                    onChange={(e) => setRfqForm({ ...rfqForm, length_mm: e.target.value })}
+                    onChange={(e) => {
+                      setRfqForm({ ...rfqForm, length_mm: e.target.value });
+                      if (rfqErrors.length_mm) setRfqErrors({});
+                    }}
                     required
                   />
+                  <FieldErrorBubble message={rfqErrors.length_mm} />
                 </div>
-                <div className="col-4">
+                <div className="col-4 kpc-field-wrap">
                   <label className="form-label small">Width (mm)</label>
                   <input
+                    data-field="width_mm"
                     type="number"
-                    className="form-control form-control-sm font-mono"
+                    className={`form-control form-control-sm font-mono ${rfqErrors.width_mm ? 'is-invalid' : ''}`}
                     value={rfqForm.width_mm}
-                    onChange={(e) => setRfqForm({ ...rfqForm, width_mm: e.target.value })}
+                    onChange={(e) => {
+                      setRfqForm({ ...rfqForm, width_mm: e.target.value });
+                      if (rfqErrors.width_mm) setRfqErrors({});
+                    }}
                     required
                   />
+                  <FieldErrorBubble message={rfqErrors.width_mm} />
                 </div>
-                <div className="col-4">
+                <div className="col-4 kpc-field-wrap">
                   <label className="form-label small">Height (mm)</label>
                   <input
+                    data-field="height_mm"
                     type="number"
-                    className="form-control form-control-sm font-mono"
+                    className={`form-control form-control-sm font-mono ${rfqErrors.height_mm ? 'is-invalid' : ''}`}
                     value={rfqForm.height_mm}
-                    onChange={(e) => setRfqForm({ ...rfqForm, height_mm: e.target.value })}
+                    onChange={(e) => {
+                      setRfqForm({ ...rfqForm, height_mm: e.target.value });
+                      if (rfqErrors.height_mm) setRfqErrors({});
+                    }}
                     required
                   />
+                  <FieldErrorBubble message={rfqErrors.height_mm} />
                 </div>
               </div>
 
@@ -1205,15 +1274,20 @@ export default function CustomerPortal({
                     onChange={(e) => setRfqForm({ ...rfqForm, core_boxes_count: e.target.value })}
                   />
                 </div>
-                <div className="col-4">
+                <div className="col-4 kpc-field-wrap">
                   <label className="form-label small">Quantity</label>
                   <input
+                    data-field="quantity"
                     type="number"
                     min="1"
-                    className="form-control form-control-sm font-mono"
+                    className={`form-control form-control-sm font-mono ${rfqErrors.quantity ? 'is-invalid' : ''}`}
                     value={rfqForm.quantity}
-                    onChange={(e) => setRfqForm({ ...rfqForm, quantity: e.target.value })}
+                    onChange={(e) => {
+                      setRfqForm({ ...rfqForm, quantity: e.target.value });
+                      if (rfqErrors.quantity) setRfqErrors({});
+                    }}
                   />
+                  <FieldErrorBubble message={rfqErrors.quantity} />
                 </div>
               </div>
 
@@ -1238,17 +1312,22 @@ export default function CustomerPortal({
                   }}
                 />
                 {cadError && <div className="alert alert-danger py-1 px-2 mt-1 mb-0 small">{cadError}</div>}
-                <div className="mt-2">
+                <div className="mt-2 kpc-field-wrap">
                   <label className="form-label small text-muted mb-1">
                     Large 3D Assembly (&gt;10 MB)? Paste Google Drive / OneDrive / WeTransfer CAD Link
                   </label>
                   <input
+                    data-field="external_cad_url"
                     type="url"
-                    className="form-control form-control-sm"
+                    className={`form-control form-control-sm ${rfqErrors.external_cad_url ? 'is-invalid' : ''}`}
                     value={rfqForm.external_cad_url}
-                    onChange={(e) => setRfqForm({ ...rfqForm, external_cad_url: e.target.value })}
+                    onChange={(e) => {
+                      setRfqForm({ ...rfqForm, external_cad_url: e.target.value });
+                      if (rfqErrors.external_cad_url) setRfqErrors({});
+                    }}
                     placeholder="https://drive.google.com/..."
                   />
+                  <FieldErrorBubble message={rfqErrors.external_cad_url} />
                 </div>
               </div>
 
@@ -1652,46 +1731,62 @@ export default function CustomerPortal({
       {tab === 'profile' && (
         <div className="row g-4">
           <div className="col-lg-7">
-            <form noValidate onSubmit={handleSaveProfile} className="kpc-card p-4 h-100">
+            <form ref={profileFormRef} noValidate onSubmit={handleSaveProfile} className="kpc-card p-4 h-100">
               <h5 className="fw-bold text-kpc-slate mb-3">Personal &amp; GSTIN Billing Profile</h5>
               <div className="row g-2">
-                <div className="col-md-6">
+                <div className="col-md-6 kpc-field-wrap">
                   <label className="form-label small fw-semibold">Full Name *</label>
                   <input
+                    data-field="full_name"
                     type="text"
-                    className="form-control form-control-sm"
+                    className={`form-control form-control-sm ${profileErrors.full_name ? 'is-invalid' : ''}`}
                     value={profileForm.full_name}
-                    onChange={(e) => setProfileForm({ ...profileForm, full_name: e.target.value })}
+                    onChange={(e) => {
+                      setProfileForm({ ...profileForm, full_name: e.target.value });
+                      if (profileErrors.full_name) setProfileErrors({});
+                    }}
                     required
                   />
+                  <FieldErrorBubble message={profileErrors.full_name} />
                 </div>
-                <div className="col-md-6">
+                <div className="col-md-6 kpc-field-wrap">
                   <label className="form-label small fw-semibold">Mobile Phone</label>
                   <input
-                    type="text"
-                    className="form-control form-control-sm font-mono"
-                    placeholder="+91 98..."
+                    data-field="phone"
+                    type="tel"
+                    inputMode="numeric"
+                    className={`form-control form-control-sm font-mono ${profileErrors.phone ? 'is-invalid' : ''}`}
+                    placeholder="e.g. 8128884549"
                     value={profileForm.phone}
-                    onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                    onChange={(e) => {
+                      setProfileForm({ ...profileForm, phone: sanitizeMobileDigits(e.target.value) });
+                      if (profileErrors.phone) setProfileErrors({});
+                    }}
                   />
+                  <FieldErrorBubble message={profileErrors.phone} />
                 </div>
-                <div className="col-md-6">
+                <div className="col-md-6 kpc-field-wrap">
                   <label className="form-label small fw-semibold">Company Name</label>
                   <input
+                    data-field="company_name"
                     type="text"
-                    className="form-control form-control-sm"
+                    className={`form-control form-control-sm ${profileErrors.company_name ? 'is-invalid' : ''}`}
                     value={profileForm.company_name}
-                    onChange={(e) => setProfileForm({ ...profileForm, company_name: e.target.value })}
+                    onChange={(e) => {
+                      setProfileForm({ ...profileForm, company_name: e.target.value });
+                      if (profileErrors.company_name) setProfileErrors({});
+                    }}
                     required
                   />
+                  <FieldErrorBubble message={profileErrors.company_name} />
                 </div>
-                <div className="col-md-6">
+                <div className="col-md-6 kpc-field-wrap">
                   <label className="form-label small fw-semibold">GSTIN (Optional for Unregistered B2B)</label>
                   <input
+                    data-field="gstin"
                     type="text"
-                    className={`form-control form-control-sm font-mono ${
-                      profileForm.gstin && !isValidGSTIN(profileForm.gstin) ? 'is-invalid' : ''
-                    }`}
+                    maxLength={15}
+                    className={`form-control form-control-sm font-mono ${profileErrors.gstin ? 'is-invalid' : ''}`}
                     placeholder="e.g. 24ABCDE1234F1Z5"
                     value={profileForm.gstin}
                     onChange={(e) => {
@@ -1708,11 +1803,10 @@ export default function CustomerPortal({
                         place_of_supply_state: pos.name,
                         state: pos.name,
                       });
+                      if (profileErrors.gstin) setProfileErrors({});
                     }}
                   />
-                  {profileForm.gstin && !isValidGSTIN(profileForm.gstin) && (
-                    <div className="invalid-feedback">Invalid 15-char Indian GSTIN format.</div>
-                  )}
+                  <FieldErrorBubble message={profileErrors.gstin} />
                 </div>
                 <div className="col-md-6">
                   <label className="form-label small fw-semibold">Place of Supply (State)</label>
@@ -1813,7 +1907,7 @@ export default function CustomerPortal({
           {supportSubTab === 'tickets' && (
           <div className="row g-4">
             <div className="col-lg-5">
-              <form noValidate onSubmit={handleComplaintSubmit} className="kpc-card p-3 h-100">
+              <form ref={compFormRef} noValidate onSubmit={handleComplaintSubmit} className="kpc-card p-3 h-100">
                 <h6 className="fw-bold text-kpc-slate">Raise Order Complaint / QA Ticket</h6>
                 <div className="mb-2">
                   <select
@@ -1829,25 +1923,35 @@ export default function CustomerPortal({
                     ))}
                   </select>
                 </div>
-                <div className="mb-2">
+                <div className="mb-2 kpc-field-wrap">
                   <input
+                    data-field="subject"
                     type="text"
-                    className="form-control form-control-sm"
+                    className={`form-control form-control-sm ${compErrors.subject ? 'is-invalid' : ''}`}
                     placeholder="Subject"
                     value={compForm.subject}
-                    onChange={(e) => setCompForm({ ...compForm, subject: e.target.value })}
+                    onChange={(e) => {
+                      setCompForm({ ...compForm, subject: e.target.value });
+                      if (compErrors.subject) setCompErrors({});
+                    }}
                     required
                   />
+                  <FieldErrorBubble message={compErrors.subject} />
                 </div>
-                <div className="mb-2">
+                <div className="mb-2 kpc-field-wrap">
                   <textarea
+                    data-field="description"
                     rows="3"
-                    className="form-control form-control-sm"
+                    className={`form-control form-control-sm ${compErrors.description ? 'is-invalid' : ''}`}
                     placeholder="Describe issue..."
                     value={compForm.description}
-                    onChange={(e) => setCompForm({ ...compForm, description: e.target.value })}
+                    onChange={(e) => {
+                      setCompForm({ ...compForm, description: e.target.value });
+                      if (compErrors.description) setCompErrors({});
+                    }}
                     required
                   ></textarea>
+                  <FieldErrorBubble message={compErrors.description} />
                 </div>
                 <button type="submit" className="btn btn-sm btn-kpc-slate">
                   Submit Ticket
@@ -1906,14 +2010,18 @@ export default function CustomerPortal({
           {supportSubTab === 'review' && (
           <div className="row g-4">
             <div className="col-lg-8">
-              <form noValidate onSubmit={handleReviewSubmit} className="kpc-card p-3 p-md-4">
+              <form ref={reviewFormRef} noValidate onSubmit={handleReviewSubmit} className="kpc-card p-3 p-md-4">
                 <h6 className="fw-bold text-kpc-slate mb-3">Publish Verified Pattern Review</h6>
-                <div className="mb-2">
+                <div className="mb-2 kpc-field-wrap">
                   <label className="form-label small">Product</label>
                   <select
-                    className="form-select form-select-sm"
+                    data-field="product_id"
+                    className={`form-select form-select-sm ${reviewErrors.product_id ? 'is-invalid' : ''}`}
                     value={reviewForm.product_id}
-                    onChange={(e) => setReviewForm({ ...reviewForm, product_id: e.target.value })}
+                    onChange={(e) => {
+                      setReviewForm({ ...reviewForm, product_id: e.target.value });
+                      if (reviewErrors.product_id) setReviewErrors({});
+                    }}
                   >
                     {products.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -1921,13 +2029,18 @@ export default function CustomerPortal({
                       </option>
                     ))}
                   </select>
+                  <FieldErrorBubble message={reviewErrors.product_id} />
                 </div>
-                <div className="mb-2">
+                <div className="mb-2 kpc-field-wrap">
                   <label className="form-label small">Rating (1-5)</label>
                   <select
-                    className="form-select form-select-sm"
+                    data-field="rating"
+                    className={`form-select form-select-sm ${reviewErrors.rating ? 'is-invalid' : ''}`}
                     value={reviewForm.rating}
-                    onChange={(e) => setReviewForm({ ...reviewForm, rating: e.target.value })}
+                    onChange={(e) => {
+                      setReviewForm({ ...reviewForm, rating: e.target.value });
+                      if (reviewErrors.rating) setReviewErrors({});
+                    }}
                   >
                     {[5, 4, 3, 2, 1].map((n) => (
                       <option key={n} value={n}>
@@ -1935,26 +2048,37 @@ export default function CustomerPortal({
                       </option>
                     ))}
                   </select>
+                  <FieldErrorBubble message={reviewErrors.rating} />
                 </div>
-                <div className="mb-2">
+                <div className="mb-2 kpc-field-wrap">
                   <input
+                    data-field="title"
                     type="text"
-                    className="form-control form-control-sm"
+                    className={`form-control form-control-sm ${reviewErrors.title ? 'is-invalid' : ''}`}
                     placeholder="Review Headline"
                     value={reviewForm.title}
-                    onChange={(e) => setReviewForm({ ...reviewForm, title: e.target.value })}
+                    onChange={(e) => {
+                      setReviewForm({ ...reviewForm, title: e.target.value });
+                      if (reviewErrors.title) setReviewErrors({});
+                    }}
                     required
                   />
+                  <FieldErrorBubble message={reviewErrors.title} />
                 </div>
-                <div className="mb-2">
+                <div className="mb-2 kpc-field-wrap">
                   <textarea
+                    data-field="comment"
                     rows="3"
-                    className="form-control form-control-sm"
+                    className={`form-control form-control-sm ${reviewErrors.comment ? 'is-invalid' : ''}`}
                     placeholder="Share casting dimensional performance & finish quality..."
                     value={reviewForm.comment}
-                    onChange={(e) => setReviewForm({ ...reviewForm, comment: e.target.value })}
+                    onChange={(e) => {
+                      setReviewForm({ ...reviewForm, comment: e.target.value });
+                      if (reviewErrors.comment) setReviewErrors({});
+                    }}
                     required
                   ></textarea>
+                  <FieldErrorBubble message={reviewErrors.comment} />
                 </div>
                 <button type="submit" className="btn btn-sm btn-kpc-cobalt">
                   Submit Verified Review
@@ -2005,27 +2129,28 @@ export default function CustomerPortal({
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
           <div className="modal-dialog modal-lg modal-dialog-centered">
             <form
+              ref={acceptFormRef}
               noValidate
               className="modal-content"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!gstinValid) {
-                  setFeedback('Error: Please enter a valid 15-character Indian GSTIN or leave it blank.');
-                  return;
-                }
                 const advVal = String(acceptForm.advance_amount_inr || '').trim();
-                if (advVal !== '') {
-                  const advErr = validateNumberRange(advVal, 'Advance Amount Paid', { min: 0, max: Number(liveGst.total_inr || 0) + 0.01 });
-                  if (advErr) {
-                    setFeedback(`Error: ${advErr}`);
-                    return;
-                  }
-                }
-                const addrErr = validateMinLength(acceptForm.shipping_address, 4, 'Delivery Factory / Dispatch Address');
-                if (addrErr) {
-                  setFeedback(`Error: ${addrErr}`);
+                const advErr = advVal !== ''
+                  ? validateNumberRange(advVal, 'Advance Amount Paid', { min: 0, max: Number(liveGst.total_inr || 0) + 0.01 })
+                  : null;
+                const firstErr = findFirstFieldError(
+                  [
+                    { field: 'advance_amount_inr', error: advErr },
+                    { field: 'billing_gstin', error: !gstinValid ? 'Please enter a valid 15-character Indian GSTIN or leave it blank.' : null },
+                    { field: 'shipping_address', error: validateMinLength(acceptForm.shipping_address, 4, 'Delivery Factory / Dispatch Address') },
+                  ],
+                  acceptFormRef
+                );
+                if (firstErr) {
+                  setAcceptErrors({ [firstErr.field]: firstErr.message });
                   return;
                 }
+                setAcceptErrors({});
                 handleQuoteDecision(acceptModalQuote.id, 'ACCEPT', 'Accepted & Advance Confirmed', null, {
                   advance_payment_mode: acceptForm.advance_payment_mode,
                   advance_utr_ref: acceptForm.advance_utr_ref,
@@ -2088,16 +2213,21 @@ export default function CustomerPortal({
                       <option>Proforma Confirmed (UTR Later)</option>
                     </select>
                   </div>
-                  <div className="col-md-4">
+                  <div className="col-md-4 kpc-field-wrap">
                     <label className="form-label small fw-semibold">Advance Amount Paid (INR)</label>
                     <input
+                      data-field="advance_amount_inr"
                       type="number"
                       min="0"
                       step="0.01"
-                      className="form-control form-control-sm font-mono"
+                      className={`form-control form-control-sm font-mono ${acceptErrors.advance_amount_inr ? 'is-invalid' : ''}`}
                       value={acceptForm.advance_amount_inr}
-                      onChange={(e) => setAcceptForm({ ...acceptForm, advance_amount_inr: e.target.value })}
+                      onChange={(e) => {
+                        setAcceptForm({ ...acceptForm, advance_amount_inr: e.target.value });
+                        if (acceptErrors.advance_amount_inr) setAcceptErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={acceptErrors.advance_amount_inr} />
                   </div>
                   <div className="col-md-4">
                     <label className="form-label small fw-semibold">UPI / NEFT UTR Reference</label>
@@ -2109,11 +2239,13 @@ export default function CustomerPortal({
                       onChange={(e) => setAcceptForm({ ...acceptForm, advance_utr_ref: e.target.value })}
                     />
                   </div>
-                  <div className="col-md-6">
+                  <div className="col-md-6 kpc-field-wrap">
                     <label className="form-label small fw-semibold">Billing GSTIN (Auto-detects State)</label>
                     <input
+                      data-field="billing_gstin"
                       type="text"
-                      className={`form-control form-control-sm font-mono ${!gstinValid ? 'is-invalid' : ''}`}
+                      maxLength={15}
+                      className={`form-control form-control-sm font-mono ${acceptErrors.billing_gstin ? 'is-invalid' : ''}`}
                       placeholder="e.g. 24AAEFK7650C1ZM"
                       value={acceptForm.billing_gstin}
                       onChange={(e) => {
@@ -2129,8 +2261,10 @@ export default function CustomerPortal({
                           place_of_supply_code: pos.code,
                           place_of_supply_state: pos.name,
                         });
+                        if (acceptErrors.billing_gstin) setAcceptErrors({});
                       }}
                     />
+                    <FieldErrorBubble message={acceptErrors.billing_gstin} />
                   </div>
                   <div className="col-md-6">
                     <label className="form-label small fw-semibold">Place of Supply State *</label>
@@ -2156,16 +2290,21 @@ export default function CustomerPortal({
                       ))}
                     </select>
                   </div>
-                  <div className="col-md-7">
+                  <div className="col-md-7 kpc-field-wrap">
                     <label className="form-label small fw-semibold">Delivery Factory / Dispatch Address *</label>
                     <input
+                      data-field="shipping_address"
                       type="text"
-                      className="form-control form-control-sm"
+                      className={`form-control form-control-sm ${acceptErrors.shipping_address ? 'is-invalid' : ''}`}
                       placeholder="Full foundry/factory gate address with pincode"
                       value={acceptForm.shipping_address}
-                      onChange={(e) => setAcceptForm({ ...acceptForm, shipping_address: e.target.value })}
+                      onChange={(e) => {
+                        setAcceptForm({ ...acceptForm, shipping_address: e.target.value });
+                        if (acceptErrors.shipping_address) setAcceptErrors({});
+                      }}
                       required
                     />
+                    <FieldErrorBubble message={acceptErrors.shipping_address} />
                   </div>
                   <div className="col-md-5">
                     <label className="form-label small fw-semibold">Dispatch / Transport Notes</label>
@@ -2205,17 +2344,25 @@ export default function CustomerPortal({
                 <button className="btn-close btn-close-white" onClick={() => setNegModal(null)}></button>
               </div>
               <form
+                ref={negFormRef}
                 noValidate
                 onSubmit={(e) => {
                   e.preventDefault();
                   const priceErr = negForm.target_price_inr
                     ? validateNumberRange(negForm.target_price_inr, 'Target Taxable Subtotal', { min: 1 })
                     : null;
-                  const noteErr = validateMinLength(negForm.feedback, 3, 'Engineering / Price Revision Notes');
-                  if (priceErr || noteErr) {
-                    setFeedback(`Modification Error: ${priceErr || noteErr}`);
+                  const firstErr = findFirstFieldError(
+                    [
+                      { field: 'target_price_inr', error: priceErr },
+                      { field: 'feedback', error: validateMinLength(negForm.feedback, 3, 'Engineering / Price Revision Notes') },
+                    ],
+                    negFormRef
+                  );
+                  if (firstErr) {
+                    setNegErrors({ [firstErr.field]: firstErr.message });
                     return;
                   }
+                  setNegErrors({});
                   handleQuoteDecision(
                     negModal.id,
                     'REQUEST_MODIFICATION',
@@ -2225,25 +2372,35 @@ export default function CustomerPortal({
                 }}
               >
                 <div className="modal-body">
-                  <div className="mb-2">
+                  <div className="mb-2 kpc-field-wrap">
                     <label className="form-label small fw-semibold">Target Taxable Subtotal (INR)</label>
                     <input
+                      data-field="target_price_inr"
                       type="number"
-                      className="form-control form-control-sm font-mono"
+                      className={`form-control form-control-sm font-mono ${negErrors.target_price_inr ? 'is-invalid' : ''}`}
                       value={negForm.target_price_inr}
-                      onChange={(e) => setNegForm({ ...negForm, target_price_inr: e.target.value })}
+                      onChange={(e) => {
+                        setNegForm({ ...negForm, target_price_inr: e.target.value });
+                        if (negErrors.target_price_inr) setNegErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={negErrors.target_price_inr} />
                   </div>
-                  <div>
+                  <div className="kpc-field-wrap">
                     <label className="form-label small fw-semibold">Engineering / Price Revision Notes</label>
                     <textarea
+                      data-field="feedback"
                       rows="3"
-                      className="form-control form-control-sm"
+                      className={`form-control form-control-sm ${negErrors.feedback ? 'is-invalid' : ''}`}
                       placeholder="e.g. Request faster 14-day lead time or revised tooling cost..."
                       value={negForm.feedback}
-                      onChange={(e) => setNegForm({ ...negForm, feedback: e.target.value })}
+                      onChange={(e) => {
+                        setNegForm({ ...negForm, feedback: e.target.value });
+                        if (negErrors.feedback) setNegErrors({});
+                      }}
                       required
                     ></textarea>
+                    <FieldErrorBubble message={negErrors.feedback} />
                   </div>
                 </div>
                 <div className="modal-footer">

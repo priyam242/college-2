@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { KPC_BRAND, formatINR } from '../constants';
 import { validateCadFiles } from '../utils/imageCompressor';
-import { validateHttpUrl, validateNumberRange } from '../utils/validators';
+import { findFirstFieldError, validateHttpUrl, validateNumberRange } from '../utils/validators';
+import FieldErrorBubble from './FieldErrorBubble';
 
 function parseDimensions(dimStr) {
   const nums = String(dimStr || '').match(/\d+(\.\d+)?/g);
@@ -89,8 +90,9 @@ export default function ProductDetailPage({
   const [cadFiles, setCadFiles] = useState([]);
   const [externalCadUrl, setExternalCadUrl] = useState('');
   const [cadError, setCadError] = useState('');
-  const [formError, setFormError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
   const [showAdvancedSpecs, setShowAdvancedSpecs] = useState(false);
+  const orderFormRef = useRef(null);
 
   useEffect(() => {
     setActivePhotoIdx(0);
@@ -104,7 +106,7 @@ export default function ProductDetailPage({
     setCadFiles([]);
     setExternalCadUrl('');
     setCadError('');
-    setFormError('');
+    setFieldErrors({});
     setNotes('');
   }, [product?.id]);
 
@@ -126,32 +128,35 @@ export default function ProductDetailPage({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setFormError('');
     const minQty = product.min_order_qty || 1;
-    const qtyErr = validateNumberRange(quantity, 'Quantity (Sets)', { min: minQty, max: 1000 });
-    if (qtyErr) {
-      setFormError(qtyErr);
-      return;
-    }
+    const checks = [
+      {
+        field: 'materialPref',
+        error: !materialPref || !materialPref.trim() ? 'Please select a pattern material.' : null,
+      },
+      {
+        field: 'quantity',
+        error: validateNumberRange(quantity, 'Quantity (Sets)', { min: minQty, max: 1000 }),
+      },
+    ];
     if (orderType === 'CUSTOM') {
-      const dimErr =
-        validateNumberRange(lengthMm, 'Length (mm)', { min: 10, max: 10000 }) ||
-        validateNumberRange(widthMm, 'Width (mm)', { min: 10, max: 10000 }) ||
-        validateNumberRange(heightMm, 'Height (mm)', { min: 10, max: 10000 });
-      if (dimErr) {
-        setFormError(dimErr);
-        return;
-      }
-      const urlErr = validateHttpUrl(externalCadUrl, false, 'External Cloud CAD URL');
-      if (urlErr) {
-        setFormError(urlErr);
-        return;
-      }
+      checks.push(
+        { field: 'lengthMm', error: validateNumberRange(lengthMm, 'Length (mm)', { min: 10, max: 10000 }) },
+        { field: 'widthMm', error: validateNumberRange(widthMm, 'Width (mm)', { min: 10, max: 10000 }) },
+        { field: 'heightMm', error: validateNumberRange(heightMm, 'Height (mm)', { min: 10, max: 10000 }) },
+        { field: 'externalCadUrl', error: validateHttpUrl(externalCadUrl, false, 'External Cloud CAD URL') }
+      );
     }
-    if (!materialPref || !materialPref.trim()) {
-      setFormError('Please select a pattern material.');
+    const firstErr = findFirstFieldError(checks, orderFormRef);
+    if (firstErr) {
+      if (firstErr.field === 'externalCadUrl' && !showAdvancedSpecs) {
+        setShowAdvancedSpecs(true);
+        setTimeout(() => orderFormRef.current?.querySelector?.('[data-field="externalCadUrl"]')?.focus(), 50);
+      }
+      setFieldErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    setFieldErrors({});
 
     setSubmitting(true);
     try {
@@ -339,7 +344,7 @@ export default function ProductDetailPage({
 
         {/* Right: Clean Key Specs + Logical Standard vs Custom Order Configuration */}
         <div className="col-lg-7">
-          <form noValidate onSubmit={handleSubmit} className="kpc-card p-4">
+          <form ref={orderFormRef} noValidate onSubmit={handleSubmit} className="kpc-card p-4">
             <div className="border-bottom pb-3 mb-3">
               <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
                 {product.category_name && (
@@ -438,47 +443,63 @@ export default function ProductDetailPage({
 
             {/* 2. Material & Quantity Stepper */}
             <div className="row g-3 mb-3 align-items-end">
-              <div className="col-md-8">
+              <div className="col-md-8 kpc-field-wrap">
                 <label className="form-label small fw-bold text-kpc-slate mb-1">2. Pattern Material</label>
                 <select
-                  className="form-select form-select-sm"
+                  data-field="materialPref"
+                  className={`form-select form-select-sm ${fieldErrors.materialPref ? 'is-invalid' : ''}`}
                   value={materialPref}
-                  onChange={(e) => setMaterialPref(e.target.value)}
+                  onChange={(e) => {
+                    setMaterialPref(e.target.value);
+                    if (fieldErrors.materialPref) setFieldErrors({});
+                  }}
                 >
                   {materialOptions.map((mat) => (
                     <option key={mat} value={mat}>{mat}</option>
                   ))}
                 </select>
+                <FieldErrorBubble message={fieldErrors.materialPref} />
               </div>
-              <div className="col-md-4">
+              <div className="col-md-4 kpc-field-wrap">
                 <label className="form-label small fw-bold text-kpc-slate mb-1">Quantity (Sets)</label>
                 <div className="input-group input-group-sm">
                   <button
                     type="button"
                     className="btn btn-outline-secondary px-2"
                     aria-label="Decrease Quantity"
-                    onClick={() => setQuantity((q) => Math.max(1, Number(q || 1) - 1))}
+                    onClick={() => {
+                      setQuantity((q) => Math.max(1, Number(q || 1) - 1));
+                      if (fieldErrors.quantity) setFieldErrors({});
+                    }}
                   >
                     &minus;
                   </button>
                   <input
+                    data-field="quantity"
                     type="number"
                     min={1}
                     max={500}
-                    className="form-control text-center font-mono"
+                    className={`form-control text-center font-mono ${fieldErrors.quantity ? 'is-invalid' : ''}`}
                     value={quantity}
-                    onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
+                    onChange={(e) => {
+                      setQuantity(e.target.value);
+                      if (fieldErrors.quantity) setFieldErrors({});
+                    }}
                     required
                   />
                   <button
                     type="button"
                     className="btn btn-outline-secondary px-2"
                     aria-label="Increase Quantity"
-                    onClick={() => setQuantity((q) => Math.min(500, Number(q || 1) + 1))}
+                    onClick={() => {
+                      setQuantity((q) => Math.min(500, Number(q || 1) + 1));
+                      if (fieldErrors.quantity) setFieldErrors({});
+                    }}
                   >
                     +
                   </button>
                 </div>
+                <FieldErrorBubble message={fieldErrors.quantity} />
               </div>
             </div>
 
@@ -495,47 +516,62 @@ export default function ProductDetailPage({
                     </span>
                   </div>
                   <div className="row g-2">
-                    <div className="col-4">
+                    <div className="col-4 kpc-field-wrap">
                       <div className="input-group input-group-sm">
                         <span className="input-group-text">L</span>
                         <input
+                          data-field="lengthMm"
                           type="number"
                           min="10"
                           aria-label="Length in mm"
-                          className="form-control font-mono bg-white"
+                          className={`form-control font-mono bg-white ${fieldErrors.lengthMm ? 'is-invalid' : ''}`}
                           value={lengthMm}
-                          onChange={(e) => setLengthMm(e.target.value)}
+                          onChange={(e) => {
+                            setLengthMm(e.target.value);
+                            if (fieldErrors.lengthMm) setFieldErrors({});
+                          }}
                           required
                         />
                       </div>
+                      <FieldErrorBubble message={fieldErrors.lengthMm} />
                     </div>
-                    <div className="col-4">
+                    <div className="col-4 kpc-field-wrap">
                       <div className="input-group input-group-sm">
                         <span className="input-group-text">W</span>
                         <input
+                          data-field="widthMm"
                           type="number"
                           min="10"
                           aria-label="Width in mm"
-                          className="form-control font-mono bg-white"
+                          className={`form-control font-mono bg-white ${fieldErrors.widthMm ? 'is-invalid' : ''}`}
                           value={widthMm}
-                          onChange={(e) => setWidthMm(e.target.value)}
+                          onChange={(e) => {
+                            setWidthMm(e.target.value);
+                            if (fieldErrors.widthMm) setFieldErrors({});
+                          }}
                           required
                         />
                       </div>
+                      <FieldErrorBubble message={fieldErrors.widthMm} />
                     </div>
-                    <div className="col-4">
+                    <div className="col-4 kpc-field-wrap">
                       <div className="input-group input-group-sm">
                         <span className="input-group-text">H</span>
                         <input
+                          data-field="heightMm"
                           type="number"
                           min="10"
                           aria-label="Height in mm"
-                          className="form-control font-mono bg-white"
+                          className={`form-control font-mono bg-white ${fieldErrors.heightMm ? 'is-invalid' : ''}`}
                           value={heightMm}
-                          onChange={(e) => setHeightMm(e.target.value)}
+                          onChange={(e) => {
+                            setHeightMm(e.target.value);
+                            if (fieldErrors.heightMm) setFieldErrors({});
+                          }}
                           required
                         />
                       </div>
+                      <FieldErrorBubble message={fieldErrors.heightMm} />
                     </div>
                   </div>
                 </div>
@@ -653,17 +689,22 @@ export default function ProductDetailPage({
                           </select>
                         </div>
                       </div>
-                      <div>
+                      <div className="kpc-field-wrap">
                         <label className="form-label small text-muted mb-1">
                           Large 3D Assembly (&gt;10 MB)? Paste Google Drive / OneDrive / WeTransfer CAD Link (Optional)
                         </label>
                         <input
+                          data-field="externalCadUrl"
                           type="url"
-                          className="form-control form-control-sm"
+                          className={`form-control form-control-sm ${fieldErrors.externalCadUrl ? 'is-invalid' : ''}`}
                           value={externalCadUrl}
-                          onChange={(e) => setExternalCadUrl(e.target.value)}
+                          onChange={(e) => {
+                            setExternalCadUrl(e.target.value);
+                            if (fieldErrors.externalCadUrl) setFieldErrors({});
+                          }}
                           placeholder="https://drive.google.com/..."
                         />
+                        <FieldErrorBubble message={fieldErrors.externalCadUrl} />
                       </div>
                     </div>
                   )}
@@ -672,7 +713,6 @@ export default function ProductDetailPage({
             )}
 
             {/* Action CTAs */}
-            {formError && <div className="alert alert-danger py-2 small mb-2">{formError}</div>}
             <div className="d-grid gap-2">
               <button
                 type="submit"

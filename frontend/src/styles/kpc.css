@@ -867,3 +867,81 @@ body {
     padding: 0 !important;
   }
 }
+
+/* Floating Speech-Bubble Field Validation Popup (▲ ⚠) & Password Eye Overlap Fix */
+.kpc-field-wrap {
+  position: relative;
+}
+
+.kpc-error-bubble {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 0;
+  z-index: 1080;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: #7F1D1D;
+  background-color: #FEF2F2;
+  border: 1px solid #FCA5A5;
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+  max-width: min(360px, calc(100vw - 2rem));
+  width: max-content;
+  white-space: normal;
+  pointer-events: auto;
+  animation: kpcErrorPop 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.kpc-error-bubble::before,
+.kpc-error-bubble::after {
+  content: '';
+  position: absolute;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  pointer-events: none;
+}
+
+.kpc-error-bubble::before {
+  top: -7px;
+  left: 16px;
+  border-width: 0 7px 7px 7px;
+  border-color: transparent transparent #FCA5A5 transparent;
+}
+
+.kpc-error-bubble::after {
+  top: -6px;
+  left: 17px;
+  border-width: 0 6px 6px 6px;
+  border-color: transparent transparent #FEF2F2 transparent;
+}
+
+.kpc-error-bubble-icon {
+  color: #D97706;
+  font-size: 0.85rem;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+@keyframes kpcErrorPop {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.kpc-password-input,
+.kpc-password-input.is-invalid,
+.was-validated .kpc-password-input:invalid {
+  background-image: none !important;
+  padding-right: 2.5rem !important;
+}

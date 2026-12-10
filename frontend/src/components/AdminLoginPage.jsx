@@ -1,31 +1,38 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { KPC_BRAND } from '../constants';
 import { apiFetch, setTabAuth } from '../services/api';
-import { validateEmailFormat, validatePasswordRule } from '../utils/validators';
+import { findFirstFieldError, validateEmailFormat, validatePasswordRule } from '../utils/validators';
 import KPCLogo from './KPCLogo';
 import PasswordInput from './PasswordInput';
+import FieldErrorBubble from './FieldErrorBubble';
 
 export default function AdminLoginPage({ currentUser, companyInfo = null, customLogoUrl = null, onLoginSuccess, onBackHome, onLogout }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
   const [loading, setLoading] = useState(false);
+  const formRef = useRef(null);
+
+  const focusField = (field) => {
+    const el = formRef.current?.querySelector?.(`[data-field="${field}"]`);
+    if (el && typeof el.focus === 'function') el.focus();
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError('');
-    const nextErrors = {};
     const cleanEmail = email.trim().toLowerCase();
-    const emailErr = validateEmailFormat(cleanEmail, true, 'Executive Email');
-    const pwdErr = validatePasswordRule(password, 1, 'Password', true);
-    if (emailErr) nextErrors.email = emailErr;
-    if (pwdErr) nextErrors.password = pwdErr;
-    setFieldErrors(nextErrors);
-    if (emailErr || pwdErr) {
-      setError(emailErr || pwdErr);
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'email', error: validateEmailFormat(cleanEmail, true, 'Executive Email') },
+        { field: 'password', error: validatePasswordRule(password, 1, 'Password', true) },
+      ],
+      formRef
+    );
+    if (firstErr) {
+      setFieldErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    setFieldErrors({});
 
     setLoading(true);
     try {
@@ -38,14 +45,18 @@ export default function AdminLoginPage({ currentUser, companyInfo = null, custom
         }),
       });
       if (data.user?.role_name !== 'ADMIN') {
-        setError('This executive route is restricted to KPC Administrator accounts.');
+        setFieldErrors({ email: 'This executive route is restricted to KPC Administrator accounts.' });
+        focusField('email');
         setLoading(false);
         return;
       }
       setTabAuth(data.access_token, data.user);
       onLoginSuccess(data.user, data.initial_bootstrap || null);
     } catch (err) {
-      setError(err.message || 'Authentication failed');
+      const msg = String(err?.message || 'Authentication failed');
+      const target = msg.toLowerCase().includes('customer') || msg.toLowerCase().includes('inactive') ? 'email' : 'password';
+      setFieldErrors({ [target]: msg });
+      focusField(target);
     } finally {
       setLoading(false);
     }
@@ -56,8 +67,8 @@ export default function AdminLoginPage({ currentUser, companyInfo = null, custom
       className="min-vh-100 d-flex align-items-center justify-content-center py-5 px-3"
       style={{ backgroundColor: '#F1F5F9' }}
     >
-      <div className="card border-0 shadow-lg rounded-4 overflow-hidden" style={{ maxWidth: '460px', width: '100%' }}>
-        <div className="p-4 text-white" style={{ backgroundColor: '#0B132B' }}>
+      <div className="card border-0 shadow-lg rounded-4" style={{ maxWidth: '460px', width: '100%' }}>
+        <div className="p-4 text-white rounded-top-4" style={{ backgroundColor: '#0B132B' }}>
           <div className="d-flex align-items-center gap-3">
             <div
               className="d-flex align-items-center justify-content-center rounded-3 flex-shrink-0"
@@ -90,40 +101,40 @@ export default function AdminLoginPage({ currentUser, companyInfo = null, custom
             </div>
           )}
 
-          {error && <div className="alert alert-danger py-2 small">{error}</div>}
-
-          <form noValidate onSubmit={handleSubmit}>
-            <div className="mb-3">
+          <form ref={formRef} noValidate onSubmit={handleSubmit}>
+            <div className="mb-3 kpc-field-wrap">
               <label className="form-label small fw-semibold">Executive Email</label>
               <input
+                data-field="email"
                 type="email"
                 className={`form-control ${fieldErrors.email ? 'is-invalid' : ''}`}
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value);
-                  if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: '' }));
+                  if (fieldErrors.email) setFieldErrors({});
                 }}
                 placeholder="Enter administrator email"
                 autoComplete="username"
                 required
               />
-              {fieldErrors.email && <div className="invalid-feedback">{fieldErrors.email}</div>}
+              <FieldErrorBubble message={fieldErrors.email} />
             </div>
 
             <div className="mb-4">
               <label className="form-label small fw-semibold">Password</label>
               <PasswordInput
+                dataField="password"
                 className={`form-control ${fieldErrors.password ? 'is-invalid' : ''}`}
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value);
-                  if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: '' }));
+                  if (fieldErrors.password) setFieldErrors({});
                 }}
                 placeholder="Enter executive password"
                 autoComplete="current-password"
+                error={fieldErrors.password || ''}
                 required
               />
-              {fieldErrors.password && <div className="text-danger small mt-1">{fieldErrors.password}</div>}
             </div>
 
             <button

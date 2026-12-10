@@ -1,5 +1,17 @@
 import { isValidGSTIN } from '../constants';
 
+export function sanitizeMobileDigits(raw) {
+  const str = String(raw || '');
+  if (str.trim().startsWith('+91')) {
+    return str.trim().slice(3).replace(/\D/g, '').slice(0, 10);
+  }
+  const digits = str.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2, 12);
+  }
+  return digits.slice(0, 10);
+}
+
 export function normalizeIndianPhone(raw) {
   const cleaned = String(raw || '').trim();
   if (!cleaned) return '';
@@ -17,11 +29,11 @@ export function normalizeIndianPhone(raw) {
 export function validateIndianPhone(raw, required = false, label = 'Mobile phone') {
   const cleaned = String(raw || '').trim();
   if (!cleaned) {
-    return required ? `Please enter a 10-digit Indian ${label.toLowerCase()}.` : null;
+    return required ? 'Enter valid 10-digit mobile number (e.g. 8128884549)' : null;
   }
   const digits = normalizeIndianPhone(cleaned);
   if (!/^[6-9]\d{9}$/.test(digits)) {
-    return `Enter a valid 10-digit Indian mobile number starting with 6-9 for ${label} (e.g. 9876543210 or +91 9876543210).`;
+    return 'Enter valid 10-digit mobile number (e.g. 8128884549)';
   }
   return null;
 }
@@ -148,6 +160,30 @@ export function validateNumberRange(raw, label, { min = 0.01, max = Infinity, re
   }
   if (num > max) {
     return `${label} cannot exceed ${max}.`;
+  }
+  return null;
+}
+
+/**
+ * Evaluate top-to-bottom checks sequentially, stop at the VERY FIRST invalid field,
+ * focus its DOM control, and return { field, message } or null when valid.
+ */
+export function findFirstFieldError(checks, formRefOrRefs = null) {
+  for (const item of checks) {
+    if (item && item.error) {
+      let el = null;
+      if (item.ref?.current) {
+        el = item.ref.current;
+      } else if (formRefOrRefs?.current && typeof formRefOrRefs.current.querySelector === 'function') {
+        el = formRefOrRefs.current.querySelector(`[data-field="${item.field}"]`);
+      } else if (formRefOrRefs && item.field && formRefOrRefs[item.field]?.current) {
+        el = formRefOrRefs[item.field].current;
+      }
+      if (el && typeof el.focus === 'function') {
+        el.focus({ preventScroll: false });
+      }
+      return { field: item.field, message: item.error };
+    }
   }
   return null;
 }

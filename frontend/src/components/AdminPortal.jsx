@@ -10,6 +10,8 @@ import { apiBootstrapOnce, apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { compressImageFile, compressImageFiles } from '../utils/imageCompressor';
 import {
+  findFirstFieldError,
+  sanitizeMobileDigits,
   validateBankAccountNo,
   validateEmailFormat,
   validateGSTINFormat,
@@ -26,6 +28,7 @@ import InvoiceModal from './InvoiceModal';
 import ChallanModal from './ChallanModal';
 import CADPreviewModal from './CADPreviewModal';
 import PasswordInput from './PasswordInput';
+import FieldErrorBubble from './FieldErrorBubble';
 import ChangePasswordCard from './ChangePasswordCard';
 import AdminMediaHub from './AdminMediaHub';
 import JobCardModal from './JobCardModal';
@@ -482,11 +485,27 @@ export default function AdminPortal({
   const [adminProfileForm, setAdminProfileForm] = useState({
     full_name: user?.full_name || '',
     email: user?.email || '',
-    phone: user?.phone || '',
+    phone: sanitizeMobileDigits(user?.phone || ''),
     current_password: '',
   });
   const [savingAdminProfile, setSavingAdminProfile] = useState(false);
   const [adminProfileFeedback, setAdminProfileFeedback] = useState({ text: '', type: 'info' });
+  const [adminProfileErrors, setAdminProfileErrors] = useState({});
+  const [empErrors, setEmpErrors] = useState({});
+  const [resetPwdErrors, setResetPwdErrors] = useState({});
+  const [waErrors, setWaErrors] = useState({});
+  const [supplierErrors, setSupplierErrors] = useState({});
+  const [dispatchErrors, setDispatchErrors] = useState({});
+  const [directOrderErrors, setDirectOrderErrors] = useState({});
+  const [companyErrors, setCompanyErrors] = useState({});
+  const adminProfileFormRef = useRef(null);
+  const empFormRef = useRef(null);
+  const resetPwdFormRef = useRef(null);
+  const waFormRef = useRef(null);
+  const supplierFormRef = useRef(null);
+  const dispatchFormRef = useRef(null);
+  const directOrderFormRef = useRef(null);
+  const companyFormRef = useRef(null);
   const [connError, setConnError] = useState(false);
   const hasLoadedRef = useRef(false);
   const lastBootstrapRef = useRef(null);
@@ -650,7 +669,7 @@ export default function AdminPortal({
     setAdminProfileForm({
       full_name: user?.full_name || '',
       email: user?.email || '',
-      phone: user?.phone || '',
+      phone: sanitizeMobileDigits(user?.phone || ''),
       current_password: '',
     });
   }, [user?.id, user?.full_name, user?.email, user?.phone]);
@@ -715,7 +734,7 @@ export default function AdminPortal({
         tagline: boot.company.tagline || '',
         address: boot.company.address || '',
         phone_landline: boot.company.phone_landline || '',
-        phone_mobile: boot.company.phone_mobile || '',
+        phone_mobile: sanitizeMobileDigits(boot.company.phone_mobile || ''),
         email: boot.company.email || '',
         whatsapp_number: boot.company.whatsapp_number || '',
         maps_url: boot.company.maps_url || '',
@@ -1055,12 +1074,18 @@ export default function AdminPortal({
   const handleSubmitDispatch = async (e) => {
     e.preventDefault();
     if (!dispatchModalOrder) return;
-    const transErr = validateMinLength(dispatchForm.transporter_name, 2, 'Transporter / Courier Name');
-    const phoneErr = validateIndianPhone(dispatchForm.driver_phone, false, 'Driver Mobile');
-    if (transErr || phoneErr) {
-      setFeedback(`Dispatch Error: ${transErr || phoneErr}`);
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'transporter_name', error: validateMinLength(dispatchForm.transporter_name, 2, 'Transporter / Courier Name') },
+        { field: 'driver_phone', error: validateIndianPhone(dispatchForm.driver_phone, false, 'Driver Mobile') },
+      ],
+      dispatchFormRef
+    );
+    if (firstErr) {
+      setDispatchErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    setDispatchErrors({});
     try {
       const res = await apiFetch('/api/orders/deliveries', {
         method: 'POST',
@@ -1069,7 +1094,7 @@ export default function AdminPortal({
           transporter_name: dispatchForm.transporter_name,
           vehicle_number: dispatchForm.vehicle_number || null,
           lr_number: dispatchForm.lr_number || null,
-          driver_phone: dispatchForm.driver_phone || null,
+          driver_phone: sanitizeMobileDigits(dispatchForm.driver_phone) || null,
           dispatch_date: dispatchForm.dispatch_date || null,
           receiver_name: dispatchForm.receiver_name || null,
           dispatch_notes: dispatchForm.dispatch_notes || null,
@@ -1131,32 +1156,34 @@ export default function AdminPortal({
 
   const handleCreateDirectOrder = async (e) => {
     e.preventDefault();
-    const buyerErr = validateMinLength(directOrderForm.buyer_name, 2, 'Buyer / Foundry Name');
-    const phoneErr = validateIndianPhone(directOrderForm.buyer_phone, false, 'Buyer Mobile');
-    const emailErr = validateEmailFormat(directOrderForm.buyer_email, false, 'Buyer Email');
-    const gstErr = validateGSTINFormat(directOrderForm.buyer_gstin, false);
-    const patErr = validateMinLength(directOrderForm.pattern_title, 2, 'Pattern Title');
-    const matErr = validateMinLength(directOrderForm.material, 2, 'Material');
-    const qtyErr = validateNumberRange(directOrderForm.quantity, 'Quantity', { min: 1, max: 5000 });
-    const amtErr = validateNumberRange(directOrderForm.taxable_amount_inr, 'Agreed Taxable Amount (₹)', { min: 1 });
-    const firstErr = buyerErr || phoneErr || emailErr || gstErr || patErr || matErr || qtyErr || amtErr;
+    const estTotal = Number(directOrderForm.taxable_amount_inr || 0) * 1.18;
+    const advErr = String(directOrderForm.advance_amount_inr || '').trim()
+      ? validateNumberRange(directOrderForm.advance_amount_inr, 'Advance Paid (₹)', { min: 0, max: estTotal + 1 })
+      : null;
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'buyer_name', error: validateMinLength(directOrderForm.buyer_name, 2, 'Buyer / Foundry Name') },
+        { field: 'buyer_phone', error: validateIndianPhone(directOrderForm.buyer_phone, false, 'Buyer Mobile') },
+        { field: 'buyer_gstin', error: validateGSTINFormat(directOrderForm.buyer_gstin, false) },
+        { field: 'buyer_email', error: validateEmailFormat(directOrderForm.buyer_email, false, 'Buyer Email') },
+        { field: 'pattern_title', error: validateMinLength(directOrderForm.pattern_title, 2, 'Pattern Title') },
+        { field: 'material', error: validateMinLength(directOrderForm.material, 2, 'Material') },
+        { field: 'quantity', error: validateNumberRange(directOrderForm.quantity, 'Quantity', { min: 1, max: 5000 }) },
+        { field: 'taxable_amount_inr', error: validateNumberRange(directOrderForm.taxable_amount_inr, 'Agreed Taxable Amount (₹)', { min: 1 }) },
+        { field: 'advance_amount_inr', error: advErr },
+      ],
+      directOrderFormRef
+    );
     if (firstErr) {
-      setFeedback(`Direct Order Error: ${firstErr}`);
+      setDirectOrderErrors({ [firstErr.field]: firstErr.message });
       return;
     }
-    if (String(directOrderForm.advance_amount_inr || '').trim()) {
-      const estTotal = Number(directOrderForm.taxable_amount_inr) * 1.18;
-      const advErr = validateNumberRange(directOrderForm.advance_amount_inr, 'Advance Paid (₹)', { min: 0, max: estTotal + 1 });
-      if (advErr) {
-        setFeedback(`Direct Order Error: ${advErr}`);
-        return;
-      }
-    }
+    setDirectOrderErrors({});
     setSavingDirectOrder(true);
     try {
       const payload = {
         buyer_name: directOrderForm.buyer_name.trim(),
-        buyer_phone: directOrderForm.buyer_phone.trim() || null,
+        buyer_phone: sanitizeMobileDigits(directOrderForm.buyer_phone) || null,
         buyer_email: directOrderForm.buyer_email.trim() || null,
         company_name: directOrderForm.company_name.trim() || null,
         buyer_gstin: directOrderForm.buyer_gstin.trim() || null,
@@ -1260,25 +1287,38 @@ export default function AdminPortal({
         .map((w) => w[0].toUpperCase())
         .join('') ||
       'KPC';
-    const err =
-      validateMinLength(companyForm.name, 2, 'Company Name') ||
-      validateMinLength(companyForm.tagline, 2, 'Brand Tagline') ||
-      validateMinLength(companyForm.address, 4, 'Plant Address') ||
-      validateIndianPhone(companyForm.phone_mobile, false, 'Primary Mobile') ||
-      validateEmailFormat(companyForm.email, true, 'Official Email') ||
-      waErr ||
-      validateHttpUrl(companyForm.maps_url, false, 'Google Maps URL') ||
-      validateGSTINFormat(companyForm.gstin, false) ||
-      validateHSNCode(companyForm.hsn_code, false) ||
-      validateNumberRange(companyForm.gst_rate_percent ?? 18, 'GST Rate (%)', { min: 0, max: 28 }) ||
-      validateNumberRange(companyForm.default_quote_validity_days ?? 15, 'Quote Validity (Days)', { min: 1, max: 180 }) ||
-      validateIFSC(companyForm.ifsc_code, false) ||
-      validateBankAccountNo(companyForm.account_number, false) ||
-      validateUPIId(companyForm.bank_upi_id, false);
-    if (err) {
-      setFeedback(`Company Settings Error: ${err}`);
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'name', error: validateMinLength(companyForm.name, 2, 'Company Name') },
+        { field: 'tagline', error: validateMinLength(companyForm.tagline, 2, 'Brand Tagline') },
+        { field: 'address', error: validateMinLength(companyForm.address, 4, 'Plant Address') },
+        { field: 'phone_mobile', error: validateIndianPhone(companyForm.phone_mobile, false, 'Primary Mobile') },
+        { field: 'email', error: validateEmailFormat(companyForm.email, true, 'Official Email') },
+        { field: 'whatsapp_number', error: waErr },
+        { field: 'maps_url', error: validateHttpUrl(companyForm.maps_url, false, 'Google Maps URL') },
+        { field: 'gstin', error: validateGSTINFormat(companyForm.gstin, false) },
+        { field: 'hsn_code', error: validateHSNCode(companyForm.hsn_code, false) },
+        { field: 'gst_rate_percent', error: validateNumberRange(companyForm.gst_rate_percent ?? 18, 'GST Rate (%)', { min: 0, max: 28 }) },
+        { field: 'default_quote_validity_days', error: validateNumberRange(companyForm.default_quote_validity_days ?? 15, 'Quote Validity (Days)', { min: 1, max: 180 }) },
+        { field: 'account_number', error: validateBankAccountNo(companyForm.account_number, false) },
+        { field: 'ifsc_code', error: validateIFSC(companyForm.ifsc_code, false) },
+        { field: 'bank_upi_id', error: validateUPIId(companyForm.bank_upi_id, false) },
+      ],
+      companyFormRef
+    );
+    if (firstErr) {
+      const gstBankFields = ['gstin', 'hsn_code', 'gst_rate_percent', 'default_quote_validity_days', 'account_number', 'ifsc_code', 'bank_upi_id'];
+      const neededSubTab = gstBankFields.includes(firstErr.field) ? 'gst_bank' : 'company';
+      if (auditSubTab !== neededSubTab) {
+        setAuditSubTab(neededSubTab);
+        setTimeout(() => {
+          companyFormRef.current?.querySelector?.(`[data-field="${firstErr.field}"]`)?.focus();
+        }, 40);
+      }
+      setCompanyErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    setCompanyErrors({});
     setSavingCompany(true);
     try {
       const updated = await apiFetch('/api/admin/company', {
@@ -1869,27 +1909,36 @@ export default function AdminPortal({
 
   const handleSaveSupplier = async (e) => {
     e.preventDefault();
-    const err =
-      validateMinLength(supplierForm.name, 2, 'Supplier Name') ||
-      validateGSTINFormat(supplierForm.gstin, false) ||
-      validateIndianPhone(supplierForm.phone, true, 'Supplier Phone') ||
-      validateEmailFormat(supplierForm.email, false, 'Supplier Email') ||
-      validateMinLength(supplierForm.city, 2, 'City');
-    if (err) {
-      setFeedback(`Supplier Error: ${err}`);
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'name', error: validateMinLength(supplierForm.name, 2, 'Supplier Name') },
+        { field: 'phone', error: validateIndianPhone(supplierForm.phone, true, 'Supplier Phone') },
+        { field: 'gstin', error: validateGSTINFormat(supplierForm.gstin, false) },
+        { field: 'city', error: validateMinLength(supplierForm.city, 2, 'City') },
+        { field: 'email', error: validateEmailFormat(supplierForm.email, false, 'Supplier Email') },
+      ],
+      supplierFormRef
+    );
+    if (firstErr) {
+      setSupplierErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    setSupplierErrors({});
+    const cleanSupplier = {
+      ...supplierForm,
+      phone: sanitizeMobileDigits(supplierForm.phone),
+    };
     try {
       if (editingSupplier) {
         await apiFetch(`/api/inventory/suppliers/${editingSupplier.id}`, {
           method: 'PUT',
-          body: JSON.stringify(supplierForm),
+          body: JSON.stringify(cleanSupplier),
         });
         setFeedback(`Supplier ${supplierForm.name} updated.`);
       } else {
         await apiFetch('/api/inventory/suppliers', {
           method: 'POST',
-          body: JSON.stringify(supplierForm),
+          body: JSON.stringify(cleanSupplier),
         });
         setFeedback(`Supplier ${supplierForm.name} added.`);
       }
@@ -2062,17 +2111,23 @@ export default function AdminPortal({
 
   const handleSendDirectWhatsapp = async (e) => {
     if (e?.preventDefault) e.preventDefault();
-    const phoneErr = validateIndianPhone(waMobileInput, true, 'Customer Mobile Number');
-    if (phoneErr) {
-      setFeedback(`WhatsApp Error: ${phoneErr}`);
-      return;
-    }
     const msgClean = (waMessageDraft || '').trim();
-    if (msgClean.length < 5) {
-      setFeedback('WhatsApp Error: Please enter at least 5 characters in the message box.');
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'waMobileInput', error: validateIndianPhone(waMobileInput, true, 'Customer Mobile Number') },
+        {
+          field: 'waMessageDraft',
+          error: msgClean.length < 5 ? 'Please enter at least 5 characters in the message box.' : null,
+        },
+      ],
+      waFormRef
+    );
+    if (firstErr) {
+      setWaErrors({ [firstErr.field]: firstErr.message });
       return;
     }
-    const digits = (waMobileInput || '').replace(/\D/g, '');
+    setWaErrors({});
+    const digits = sanitizeMobileDigits(waMobileInput);
     setSendingWaDirect(true);
     try {
       const res = await apiFetch('/api/admin/whatsapp/send', {
@@ -2184,20 +2239,28 @@ export default function AdminPortal({
 
   const handleCreateEmployee = async (e) => {
     e.preventDefault();
-    const err =
-      validateMinLength(newEmployee.full_name, 2, 'Full Name') ||
-      validateEmailFormat(newEmployee.email, true, 'Staff Email') ||
-      validateIndianPhone(newEmployee.phone, true, 'Staff Mobile') ||
-      validateMinLength(newEmployee.department, 2, 'Department / Shop') ||
-      validatePasswordRule(newEmployee.password, 6, 'Temporary Password', false);
-    if (err) {
-      setFeedback(`Error creating employee: ${err}`);
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'full_name', error: validateMinLength(newEmployee.full_name, 2, 'Full Name') },
+        { field: 'email', error: validateEmailFormat(newEmployee.email, true, 'Staff Email') },
+        { field: 'phone', error: validateIndianPhone(newEmployee.phone, true, 'Staff Mobile') },
+        { field: 'department', error: validateMinLength(newEmployee.department, 2, 'Department / Shop') },
+        { field: 'password', error: validatePasswordRule(newEmployee.password, 6, 'Temporary Password', false) },
+      ],
+      empFormRef
+    );
+    if (firstErr) {
+      setEmpErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    setEmpErrors({});
     try {
       const res = await apiFetch('/api/admin/employees', {
         method: 'POST',
-        body: JSON.stringify(newEmployee),
+        body: JSON.stringify({
+          ...newEmployee,
+          phone: sanitizeMobileDigits(newEmployee.phone),
+        }),
       });
       realtimeBus.publishLocal('USER_CREATED', res);
       setFeedback(`Employee ${res.full_name} (${res.department}) created and enabled.`);
@@ -2240,11 +2303,15 @@ export default function AdminPortal({
   const handleResetUserPassword = async (e) => {
     e.preventDefault();
     if (!resetPwdModalUser) return;
-    const pwdErr = validatePasswordRule(resetPwdValue, 6, 'New Password', false);
-    if (pwdErr) {
-      setFeedback(`Password Reset Error: ${pwdErr}`);
+    const firstErr = findFirstFieldError(
+      [{ field: 'resetPwdValue', error: validatePasswordRule(resetPwdValue, 6, 'New Password', false) }],
+      resetPwdFormRef
+    );
+    if (firstErr) {
+      setResetPwdErrors({ [firstErr.field]: firstErr.message });
       return;
     }
+    setResetPwdErrors({});
     try {
       const res = await apiFetch(`/api/admin/users/${resetPwdModalUser.id}/password`, {
         method: 'PATCH',
@@ -3356,35 +3423,47 @@ export default function AdminPortal({
           {invSubTab === 'suppliers' && (
             <div className="d-grid gap-3">
               {(supplierFormOpen || editingSupplier) && (
-                <form noValidate onSubmit={handleSaveSupplier} className="kpc-card p-3 border-kpc-cobalt">
+                <form ref={supplierFormRef} noValidate onSubmit={handleSaveSupplier} className="kpc-card p-3 border-kpc-cobalt">
                   <div className="d-flex justify-content-between align-items-center mb-2">
                     <h6 className="fw-bold text-kpc-slate mb-0">
                       {editingSupplier ? `Edit Supplier (${editingSupplier.name})` : 'Add Raw Material Supplier'}
                     </h6>
-                    <button type="button" className="btn btn-sm btn-outline-secondary py-0" onClick={resetSupplierForm}>
+                    <button type="button" className="btn btn-sm btn-outline-secondary py-0" onClick={() => { resetSupplierForm(); setSupplierErrors({}); }}>
                       Close
                     </button>
                   </div>
                   <div className="row g-2">
-                    <div className="col-md-3">
+                    <div className="col-md-3 kpc-field-wrap">
                       <label className="form-label small mb-0">Supplier Company Name *</label>
                       <input
+                        data-field="name"
                         type="text"
-                        className="form-control form-control-sm"
+                        className={`form-control form-control-sm ${supplierErrors.name ? 'is-invalid' : ''}`}
                         value={supplierForm.name}
-                        onChange={(e) => setSupplierForm({ ...supplierForm, name: e.target.value })}
+                        onChange={(e) => {
+                          setSupplierForm({ ...supplierForm, name: e.target.value });
+                          if (supplierErrors.name) setSupplierErrors({});
+                        }}
                         required
                       />
+                      <FieldErrorBubble message={supplierErrors.name} />
                     </div>
-                    <div className="col-md-2">
+                    <div className="col-md-2 kpc-field-wrap">
                       <label className="form-label small mb-0">Phone *</label>
                       <input
-                        type="text"
-                        className="form-control form-control-sm font-mono"
+                        data-field="phone"
+                        type="tel"
+                        inputMode="numeric"
+                        className={`form-control form-control-sm font-mono ${supplierErrors.phone ? 'is-invalid' : ''}`}
+                        placeholder="e.g. 8128884549"
                         value={supplierForm.phone}
-                        onChange={(e) => setSupplierForm({ ...supplierForm, phone: e.target.value })}
+                        onChange={(e) => {
+                          setSupplierForm({ ...supplierForm, phone: sanitizeMobileDigits(e.target.value) });
+                          if (supplierErrors.phone) setSupplierErrors({});
+                        }}
                         required
                       />
+                      <FieldErrorBubble message={supplierErrors.phone} />
                     </div>
                     <div className="col-md-2">
                       <label className="form-label small mb-0">Contact Person</label>
@@ -3395,33 +3474,49 @@ export default function AdminPortal({
                         onChange={(e) => setSupplierForm({ ...supplierForm, contact_person: e.target.value })}
                       />
                     </div>
-                    <div className="col-md-3">
+                    <div className="col-md-3 kpc-field-wrap">
                       <label className="form-label small mb-0">GSTIN</label>
                       <input
+                        data-field="gstin"
                         type="text"
-                        className="form-control form-control-sm font-mono"
+                        maxLength={15}
+                        className={`form-control form-control-sm font-mono ${supplierErrors.gstin ? 'is-invalid' : ''}`}
                         value={supplierForm.gstin}
-                        onChange={(e) => setSupplierForm({ ...supplierForm, gstin: e.target.value.toUpperCase() })}
+                        onChange={(e) => {
+                          setSupplierForm({ ...supplierForm, gstin: e.target.value.toUpperCase() });
+                          if (supplierErrors.gstin) setSupplierErrors({});
+                        }}
                       />
+                      <FieldErrorBubble message={supplierErrors.gstin} />
                     </div>
-                    <div className="col-md-2">
+                    <div className="col-md-2 kpc-field-wrap">
                       <label className="form-label small mb-0">City *</label>
                       <input
+                        data-field="city"
                         type="text"
-                        className="form-control form-control-sm"
+                        className={`form-control form-control-sm ${supplierErrors.city ? 'is-invalid' : ''}`}
                         placeholder="e.g. Ahmedabad"
                         value={supplierForm.city}
-                        onChange={(e) => setSupplierForm({ ...supplierForm, city: e.target.value })}
+                        onChange={(e) => {
+                          setSupplierForm({ ...supplierForm, city: e.target.value });
+                          if (supplierErrors.city) setSupplierErrors({});
+                        }}
                       />
+                      <FieldErrorBubble message={supplierErrors.city} />
                     </div>
-                    <div className="col-md-4">
+                    <div className="col-md-4 kpc-field-wrap">
                       <label className="form-label small mb-0">Email</label>
                       <input
+                        data-field="email"
                         type="email"
-                        className="form-control form-control-sm"
+                        className={`form-control form-control-sm ${supplierErrors.email ? 'is-invalid' : ''}`}
                         value={supplierForm.email}
-                        onChange={(e) => setSupplierForm({ ...supplierForm, email: e.target.value })}
+                        onChange={(e) => {
+                          setSupplierForm({ ...supplierForm, email: e.target.value });
+                          if (supplierErrors.email) setSupplierErrors({});
+                        }}
                       />
+                      <FieldErrorBubble message={supplierErrors.email} />
                     </div>
                     <div className="col-md-6">
                       <label className="form-label small mb-0">Address</label>
@@ -3499,7 +3594,7 @@ export default function AdminPortal({
                                       name: s.name || '',
                                       gstin: s.gstin || '',
                                       contact_person: s.contact_person || '',
-                                      phone: s.phone || '',
+                                      phone: sanitizeMobileDigits(s.phone || ''),
                                       email: s.email || '',
                                       address: s.address || '',
                                       city: s.city || 'Ahmedabad',
@@ -3851,17 +3946,29 @@ export default function AdminPortal({
         const handleSaveAdminProfile = async (e) => {
           e.preventDefault();
           setAdminProfileFeedback({ text: '', type: 'info' });
-          const valErr =
-            validateMinLength(adminProfileForm.full_name, 2, 'Full Name / Title') ||
-            validateEmailFormat(adminProfileForm.email, 'Admin Login Email') ||
-            validateIndianPhone(adminProfileForm.phone, false, 'Personal Mobile Number') ||
-            (isEmailChanged && !adminProfileForm.current_password.trim()
-              ? 'Enter current password to confirm changing your login email.'
-              : null);
-          if (valErr) {
-            setAdminProfileFeedback({ text: valErr, type: 'danger' });
+          const firstErr = findFirstFieldError(
+            [
+              { field: 'full_name', error: validateMinLength(adminProfileForm.full_name, 2, 'Full Name / Title') },
+              { field: 'email', error: validateEmailFormat(adminProfileForm.email, true, 'Admin Login Email') },
+              { field: 'phone', error: validateIndianPhone(adminProfileForm.phone, false, 'Personal Mobile Number') },
+              ...(isEmailChanged
+                ? [
+                    {
+                      field: 'current_password',
+                      error: !adminProfileForm.current_password.trim()
+                        ? 'Enter current password to confirm changing your login email.'
+                        : null,
+                    },
+                  ]
+                : []),
+            ],
+            adminProfileFormRef
+          );
+          if (firstErr) {
+            setAdminProfileErrors({ [firstErr.field]: firstErr.message });
             return;
           }
+          setAdminProfileErrors({});
           setSavingAdminProfile(true);
           try {
             const res = await apiFetch('/api/auth/profile', {
@@ -3869,7 +3976,7 @@ export default function AdminPortal({
               body: JSON.stringify({
                 full_name: adminProfileForm.full_name.trim(),
                 email: normalizedDraftEmail,
-                phone: adminProfileForm.phone.trim() || null,
+                phone: sanitizeMobileDigits(adminProfileForm.phone) || null,
                 ...(isEmailChanged ? { current_password: adminProfileForm.current_password } : {}),
               }),
             });
@@ -3947,49 +4054,68 @@ export default function AdminPortal({
                         {adminProfileFeedback.text}
                       </div>
                     )}
-                    <form noValidate onSubmit={handleSaveAdminProfile} className="d-grid gap-2">
-                      <div>
+                    <form ref={adminProfileFormRef} noValidate onSubmit={handleSaveAdminProfile} className="d-grid gap-2">
+                      <div className="kpc-field-wrap">
                         <label className="form-label small fw-semibold mb-1">Full Name / Title *</label>
                         <input
+                          data-field="full_name"
                           type="text"
-                          className="form-control form-control-sm"
+                          className={`form-control form-control-sm ${adminProfileErrors.full_name ? 'is-invalid' : ''}`}
                           placeholder="Kaushik Mistry (Proprietor)"
                           value={adminProfileForm.full_name}
-                          onChange={(e) => setAdminProfileForm((prev) => ({ ...prev, full_name: e.target.value }))}
+                          onChange={(e) => {
+                            setAdminProfileForm((prev) => ({ ...prev, full_name: e.target.value }));
+                            if (adminProfileErrors.full_name) setAdminProfileErrors({});
+                          }}
                           required
                         />
+                        <FieldErrorBubble message={adminProfileErrors.full_name} />
                       </div>
-                      <div>
+                      <div className="kpc-field-wrap">
                         <label className="form-label small fw-semibold mb-1">Admin Login Email *</label>
                         <input
+                          data-field="email"
                           type="email"
-                          className="form-control form-control-sm font-mono"
+                          className={`form-control form-control-sm font-mono ${adminProfileErrors.email ? 'is-invalid' : ''}`}
                           placeholder="owner@company.com"
                           value={adminProfileForm.email}
-                          onChange={(e) => setAdminProfileForm((prev) => ({ ...prev, email: e.target.value }))}
+                          onChange={(e) => {
+                            setAdminProfileForm((prev) => ({ ...prev, email: e.target.value }));
+                            if (adminProfileErrors.email) setAdminProfileErrors({});
+                          }}
                           required
                         />
+                        <FieldErrorBubble message={adminProfileErrors.email} />
                       </div>
-                      <div>
+                      <div className="kpc-field-wrap">
                         <label className="form-label small fw-semibold mb-1">Personal Mobile Number</label>
                         <input
+                          data-field="phone"
                           type="tel"
-                          className="form-control form-control-sm font-mono"
-                          placeholder="9979231737"
+                          inputMode="numeric"
+                          className={`form-control form-control-sm font-mono ${adminProfileErrors.phone ? 'is-invalid' : ''}`}
+                          placeholder="e.g. 8128884549"
                           value={adminProfileForm.phone}
-                          onChange={(e) => setAdminProfileForm((prev) => ({ ...prev, phone: e.target.value }))}
+                          onChange={(e) => {
+                            setAdminProfileForm((prev) => ({ ...prev, phone: sanitizeMobileDigits(e.target.value) }));
+                            if (adminProfileErrors.phone) setAdminProfileErrors({});
+                          }}
                         />
+                        <FieldErrorBubble message={adminProfileErrors.phone} />
                       </div>
                       {isEmailChanged && (
                         <div className="p-2 rounded bg-light border border-warning-subtle">
                           <PasswordInput
+                            dataField="current_password"
                             label="Current Password *"
-                            className="form-control form-control-sm"
+                            className={`form-control form-control-sm ${adminProfileErrors.current_password ? 'is-invalid' : ''}`}
                             placeholder="Confirm password to change login email"
                             value={adminProfileForm.current_password}
-                            onChange={(e) =>
-                              setAdminProfileForm((prev) => ({ ...prev, current_password: e.target.value }))
-                            }
+                            onChange={(e) => {
+                              setAdminProfileForm((prev) => ({ ...prev, current_password: e.target.value }));
+                              if (adminProfileErrors.current_password) setAdminProfileErrors({});
+                            }}
+                            error={adminProfileErrors.current_password || ''}
                             required
                           />
                           <small className="text-muted d-block mt-1" style={{ fontSize: '0.72rem' }}>
@@ -4015,7 +4141,7 @@ export default function AdminPortal({
 
             {/* Sub-tab 2: Company & Website Branding */}
             {auditSubTab === 'company' && companyForm && (
-              <form noValidate onSubmit={handleSaveCompanySettings} className="kpc-card p-3 p-md-4">
+              <form ref={companyFormRef} noValidate onSubmit={handleSaveCompanySettings} className="kpc-card p-3 p-md-4">
                 <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
                   <div>
                     <h5 className="fw-bold text-kpc-slate mb-0">
@@ -4033,36 +4159,51 @@ export default function AdminPortal({
                 </div>
 
                 <div className="row g-3 small">
-                  <div className="col-md-6">
+                  <div className="col-md-6 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">Company Name</label>
                     <input
+                      data-field="name"
                       type="text"
-                      className="form-control form-control-sm"
+                      className={`form-control form-control-sm ${companyErrors.name ? 'is-invalid' : ''}`}
                       value={companyForm.name}
-                      onChange={(e) => setCompanyForm({ ...companyForm, name: e.target.value })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, name: e.target.value });
+                        if (companyErrors.name) setCompanyErrors({});
+                      }}
                       required
                     />
+                    <FieldErrorBubble message={companyErrors.name} />
                   </div>
-                  <div className="col-md-6">
+                  <div className="col-md-6 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">Brand Tagline</label>
                     <input
+                      data-field="tagline"
                       type="text"
-                      className="form-control form-control-sm"
+                      className={`form-control form-control-sm ${companyErrors.tagline ? 'is-invalid' : ''}`}
                       value={companyForm.tagline}
-                      onChange={(e) => setCompanyForm({ ...companyForm, tagline: e.target.value })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, tagline: e.target.value });
+                        if (companyErrors.tagline) setCompanyErrors({});
+                      }}
                       required
                     />
+                    <FieldErrorBubble message={companyErrors.tagline} />
                   </div>
 
-                  <div className="col-md-6">
+                  <div className="col-md-6 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">Plant Address</label>
                     <input
+                      data-field="address"
                       type="text"
-                      className="form-control form-control-sm"
+                      className={`form-control form-control-sm ${companyErrors.address ? 'is-invalid' : ''}`}
                       value={companyForm.address}
-                      onChange={(e) => setCompanyForm({ ...companyForm, address: e.target.value })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, address: e.target.value });
+                        if (companyErrors.address) setCompanyErrors({});
+                      }}
                       required
                     />
+                    <FieldErrorBubble message={companyErrors.address} />
                   </div>
                   <div className="col-md-3">
                     <label className="form-label fw-semibold mb-1">Landline / Desk Phone</label>
@@ -4073,44 +4214,68 @@ export default function AdminPortal({
                       onChange={(e) => setCompanyForm({ ...companyForm, phone_landline: e.target.value })}
                     />
                   </div>
-                  <div className="col-md-3">
+                  <div className="col-md-3 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">Primary Mobile Phone</label>
                     <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
+                      data-field="phone_mobile"
+                      type="tel"
+                      inputMode="numeric"
+                      className={`form-control form-control-sm font-mono ${companyErrors.phone_mobile ? 'is-invalid' : ''}`}
+                      placeholder="e.g. 8128884549"
                       value={companyForm.phone_mobile}
-                      onChange={(e) => setCompanyForm({ ...companyForm, phone_mobile: e.target.value })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, phone_mobile: sanitizeMobileDigits(e.target.value) });
+                        if (companyErrors.phone_mobile) setCompanyErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={companyErrors.phone_mobile} />
                   </div>
 
-                  <div className="col-md-4">
+                  <div className="col-md-4 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">Official Email</label>
                     <input
+                      data-field="email"
                       type="email"
-                      className="form-control form-control-sm"
+                      className={`form-control form-control-sm ${companyErrors.email ? 'is-invalid' : ''}`}
                       value={companyForm.email}
-                      onChange={(e) => setCompanyForm({ ...companyForm, email: e.target.value })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, email: e.target.value });
+                        if (companyErrors.email) setCompanyErrors({});
+                      }}
                       required
                     />
+                    <FieldErrorBubble message={companyErrors.email} />
                   </div>
-                  <div className="col-md-4">
+                  <div className="col-md-4 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">WhatsApp Business Number (Digits + Country Code)</label>
                     <input
+                      data-field="whatsapp_number"
                       type="text"
-                      className="form-control form-control-sm font-mono"
+                      inputMode="numeric"
+                      maxLength={15}
+                      className={`form-control form-control-sm font-mono ${companyErrors.whatsapp_number ? 'is-invalid' : ''}`}
                       placeholder="e.g. 919979231737 (leave blank to hide)"
                       value={companyForm.whatsapp_number}
-                      onChange={(e) => setCompanyForm({ ...companyForm, whatsapp_number: e.target.value })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, whatsapp_number: e.target.value.replace(/\D/g, '').slice(0, 15) });
+                        if (companyErrors.whatsapp_number) setCompanyErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={companyErrors.whatsapp_number} />
                   </div>
-                  <div className="col-md-4">
+                  <div className="col-md-4 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">Google Maps Plant URL</label>
                     <input
+                      data-field="maps_url"
                       type="url"
-                      className="form-control form-control-sm"
+                      className={`form-control form-control-sm ${companyErrors.maps_url ? 'is-invalid' : ''}`}
                       value={companyForm.maps_url}
-                      onChange={(e) => setCompanyForm({ ...companyForm, maps_url: e.target.value })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, maps_url: e.target.value });
+                        if (companyErrors.maps_url) setCompanyErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={companyErrors.maps_url} />
                   </div>
 
                   <div className="col-md-4">
@@ -4157,7 +4322,7 @@ export default function AdminPortal({
 
             {/* Sub-tab 3: GST, Taxation & Invoice Bank */}
             {auditSubTab === 'gst_bank' && companyForm && (
-              <form noValidate onSubmit={handleSaveCompanySettings} className="kpc-card p-3 p-md-4">
+              <form ref={companyFormRef} noValidate onSubmit={handleSaveCompanySettings} className="kpc-card p-3 p-md-4">
                 <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
                   <div>
                     <h5 className="fw-bold text-kpc-slate mb-0">
@@ -4175,11 +4340,13 @@ export default function AdminPortal({
                 </div>
 
                 <div className="row g-3 small">
-                  <div className="col-md-4">
+                  <div className="col-md-4 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">Plant GSTIN</label>
                     <input
+                      data-field="gstin"
                       type="text"
-                      className="form-control form-control-sm font-mono"
+                      maxLength={15}
+                      className={`form-control form-control-sm font-mono ${companyErrors.gstin ? 'is-invalid' : ''}`}
                       value={companyForm.gstin}
                       onChange={(e) => {
                         const nextGstin = e.target.value.toUpperCase();
@@ -4192,41 +4359,58 @@ export default function AdminPortal({
                           gstin: nextGstin,
                           state_code: matchedState ? matchedState.code : companyForm.state_code,
                         });
+                        if (companyErrors.gstin) setCompanyErrors({});
                       }}
                     />
+                    <FieldErrorBubble message={companyErrors.gstin} />
                     <div className="text-muted mt-1" style={{ fontSize: '0.73rem' }}>
                       Registered State:{' '}
                       {(INDIAN_STATES.find((st) => st.code === companyForm.state_code)?.name) || 'Gujarat'}
                     </div>
                   </div>
-                  <div className="col-md-3">
+                  <div className="col-md-3 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">Default HSN Code</label>
                     <input
+                      data-field="hsn_code"
                       type="text"
-                      className="form-control form-control-sm font-mono"
+                      className={`form-control form-control-sm font-mono ${companyErrors.hsn_code ? 'is-invalid' : ''}`}
                       value={companyForm.hsn_code}
-                      onChange={(e) => setCompanyForm({ ...companyForm, hsn_code: e.target.value })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, hsn_code: e.target.value });
+                        if (companyErrors.hsn_code) setCompanyErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={companyErrors.hsn_code} />
                   </div>
-                  <div className="col-md-2">
+                  <div className="col-md-2 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">GST Rate (%)</label>
                     <input
+                      data-field="gst_rate_percent"
                       type="number"
                       step="0.5"
-                      className="form-control form-control-sm font-mono"
+                      className={`form-control form-control-sm font-mono ${companyErrors.gst_rate_percent ? 'is-invalid' : ''}`}
                       value={companyForm.gst_rate_percent}
-                      onChange={(e) => setCompanyForm({ ...companyForm, gst_rate_percent: e.target.value })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, gst_rate_percent: e.target.value });
+                        if (companyErrors.gst_rate_percent) setCompanyErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={companyErrors.gst_rate_percent} />
                   </div>
-                  <div className="col-md-3">
+                  <div className="col-md-3 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">Quote Validity (Days)</label>
                     <input
+                      data-field="default_quote_validity_days"
                       type="number"
                       min="1"
-                      className="form-control form-control-sm font-mono"
+                      className={`form-control form-control-sm font-mono ${companyErrors.default_quote_validity_days ? 'is-invalid' : ''}`}
                       value={companyForm.default_quote_validity_days}
-                      onChange={(e) => setCompanyForm({ ...companyForm, default_quote_validity_days: e.target.value })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, default_quote_validity_days: e.target.value });
+                        if (companyErrors.default_quote_validity_days) setCompanyErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={companyErrors.default_quote_validity_days} />
                   </div>
 
                   <div className="col-md-6">
@@ -4266,33 +4450,48 @@ export default function AdminPortal({
                       onChange={(e) => setCompanyForm({ ...companyForm, bank_branch: e.target.value })}
                     />
                   </div>
-                  <div className="col-md-4">
+                  <div className="col-md-4 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">UPI ID</label>
                     <input
+                      data-field="bank_upi_id"
                       type="text"
-                      className="form-control form-control-sm font-mono"
+                      className={`form-control form-control-sm font-mono ${companyErrors.bank_upi_id ? 'is-invalid' : ''}`}
                       value={companyForm.bank_upi_id}
-                      onChange={(e) => setCompanyForm({ ...companyForm, bank_upi_id: e.target.value })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, bank_upi_id: e.target.value });
+                        if (companyErrors.bank_upi_id) setCompanyErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={companyErrors.bank_upi_id} />
                   </div>
 
-                  <div className="col-md-6">
+                  <div className="col-md-6 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">Account Number</label>
                     <input
+                      data-field="account_number"
                       type="text"
-                      className="form-control form-control-sm font-mono"
+                      className={`form-control form-control-sm font-mono ${companyErrors.account_number ? 'is-invalid' : ''}`}
                       value={companyForm.account_number}
-                      onChange={(e) => setCompanyForm({ ...companyForm, account_number: e.target.value })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, account_number: e.target.value });
+                        if (companyErrors.account_number) setCompanyErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={companyErrors.account_number} />
                   </div>
-                  <div className="col-md-6">
+                  <div className="col-md-6 kpc-field-wrap">
                     <label className="form-label fw-semibold mb-1">IFSC Code</label>
                     <input
+                      data-field="ifsc_code"
                       type="text"
-                      className="form-control form-control-sm font-mono"
+                      className={`form-control form-control-sm font-mono ${companyErrors.ifsc_code ? 'is-invalid' : ''}`}
                       value={companyForm.ifsc_code}
-                      onChange={(e) => setCompanyForm({ ...companyForm, ifsc_code: e.target.value.toUpperCase() })}
+                      onChange={(e) => {
+                        setCompanyForm({ ...companyForm, ifsc_code: e.target.value.toUpperCase() });
+                        if (companyErrors.ifsc_code) setCompanyErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={companyErrors.ifsc_code} />
                   </div>
                 </div>
               </form>
@@ -4313,27 +4512,27 @@ export default function AdminPortal({
                     </div>
                   </div>
 
-                  <form noValidate onSubmit={handleSendDirectWhatsapp} className="d-grid gap-3">
+                  <form ref={waFormRef} noValidate onSubmit={handleSendDirectWhatsapp} className="d-grid gap-3">
                     <div className="row g-3 align-items-end">
-                      <div className="col-md-6">
+                      <div className="col-md-6 kpc-field-wrap">
                         <label className="form-label fw-semibold small mb-1" htmlFor="kpcWaPhoneInput">
                           Customer Mobile Number <span className="text-danger">*</span>
                         </label>
-                        <div className="input-group">
-                          <span className="input-group-text font-mono bg-light fw-semibold">+91</span>
-                          <input
-                            id="kpcWaPhoneInput"
-                            type="tel"
-                            maxLength={15}
-                            className="form-control font-mono"
-                            placeholder="Enter 10-digit customer mobile number"
-                            value={waMobileInput}
-                            onChange={(e) => {
-                              setWaMobileInput(e.target.value);
-                              if (waSelectedCustomerId) setWaSelectedCustomerId('');
-                            }}
-                          />
-                        </div>
+                        <input
+                          id="kpcWaPhoneInput"
+                          data-field="waMobileInput"
+                          type="tel"
+                          inputMode="numeric"
+                          className={`form-control font-mono ${waErrors.waMobileInput ? 'is-invalid' : ''}`}
+                          placeholder="e.g. 8128884549"
+                          value={waMobileInput}
+                          onChange={(e) => {
+                            setWaMobileInput(sanitizeMobileDigits(e.target.value));
+                            if (waSelectedCustomerId) setWaSelectedCustomerId('');
+                            if (waErrors.waMobileInput) setWaErrors({});
+                          }}
+                        />
+                        <FieldErrorBubble message={waErrors.waMobileInput} />
                       </div>
                       <div className="col-md-6">
                         <label className="form-label fw-semibold small mb-1" htmlFor="kpcWaCustomerSelect">
@@ -4402,16 +4601,23 @@ export default function AdminPortal({
                           </button>
                         </div>
                       </div>
-                      <textarea
-                        id="kpcWaMessageBox"
-                        rows={4}
-                        readOnly={!waEditingMessage}
-                        className={`form-control small ${
-                          waEditingMessage ? 'bg-white border-primary' : 'bg-light text-dark'
-                        }`}
-                        value={waMessageDraft}
-                        onChange={(e) => setWaMessageDraft(e.target.value)}
-                      />
+                      <div className="kpc-field-wrap">
+                        <textarea
+                          id="kpcWaMessageBox"
+                          data-field="waMessageDraft"
+                          rows={4}
+                          readOnly={!waEditingMessage}
+                          className={`form-control small ${
+                            waEditingMessage ? 'bg-white border-primary' : 'bg-light text-dark'
+                          } ${waErrors.waMessageDraft ? 'is-invalid' : ''}`}
+                          value={waMessageDraft}
+                          onChange={(e) => {
+                            setWaMessageDraft(e.target.value);
+                            if (waErrors.waMessageDraft) setWaErrors({});
+                          }}
+                        />
+                        <FieldErrorBubble message={waErrors.waMessageDraft} />
+                      </div>
                       <div className="d-flex justify-content-between align-items-center mt-1">
                         <small className="text-muted">
                           {waEditingMessage
@@ -4761,60 +4967,86 @@ export default function AdminPortal({
               <h6 className="fw-bold text-kpc-slate mb-3">
                 <i className="bi bi-person-plus-fill text-kpc-cobalt me-2"></i>Create Workshop Employee
               </h6>
-              <form noValidate onSubmit={handleCreateEmployee} className="d-grid gap-2">
-                <div>
+              <form ref={empFormRef} noValidate onSubmit={handleCreateEmployee} className="d-grid gap-2">
+                <div className="kpc-field-wrap">
                   <label className="form-label small fw-semibold mb-1">Full Name</label>
                   <input
+                    data-field="full_name"
                     type="text"
-                    className="form-control form-control-sm"
+                    className={`form-control form-control-sm ${empErrors.full_name ? 'is-invalid' : ''}`}
                     value={newEmployee.full_name}
-                    onChange={(e) => setNewEmployee({ ...newEmployee, full_name: e.target.value })}
+                    onChange={(e) => {
+                      setNewEmployee({ ...newEmployee, full_name: e.target.value });
+                      if (empErrors.full_name) setEmpErrors({});
+                    }}
                     placeholder="e.g. Mahesh Panchal"
                     required
                   />
+                  <FieldErrorBubble message={empErrors.full_name} />
                 </div>
-                <div>
+                <div className="kpc-field-wrap">
                   <label className="form-label small fw-semibold mb-1">Work Email</label>
                   <input
+                    data-field="email"
                     type="email"
-                    className="form-control form-control-sm"
+                    className={`form-control form-control-sm ${empErrors.email ? 'is-invalid' : ''}`}
                     value={newEmployee.email}
-                    onChange={(e) => setNewEmployee({ ...newEmployee, email: e.target.value })}
+                    onChange={(e) => {
+                      setNewEmployee({ ...newEmployee, email: e.target.value });
+                      if (empErrors.email) setEmpErrors({});
+                    }}
                     placeholder="engineer@khodelpattern.com"
                     required
                   />
+                  <FieldErrorBubble message={empErrors.email} />
                 </div>
-                <div>
+                <div className="kpc-field-wrap">
                   <label className="form-label small fw-semibold mb-1">Phone</label>
                   <input
-                    type="text"
-                    className="form-control form-control-sm"
+                    data-field="phone"
+                    type="tel"
+                    inputMode="numeric"
+                    className={`form-control form-control-sm font-mono ${empErrors.phone ? 'is-invalid' : ''}`}
                     value={newEmployee.phone}
-                    onChange={(e) => setNewEmployee({ ...newEmployee, phone: e.target.value })}
-                    placeholder="+91 98..."
+                    onChange={(e) => {
+                      setNewEmployee({ ...newEmployee, phone: sanitizeMobileDigits(e.target.value) });
+                      if (empErrors.phone) setEmpErrors({});
+                    }}
+                    placeholder="e.g. 8128884549"
                   />
+                  <FieldErrorBubble message={empErrors.phone} />
                 </div>
-                <div>
+                <div className="kpc-field-wrap">
                   <label className="form-label small fw-semibold mb-1">Department / Shop Bay</label>
                   <select
-                    className="form-select form-select-sm"
+                    data-field="department"
+                    className={`form-select form-select-sm ${empErrors.department ? 'is-invalid' : ''}`}
                     value={newEmployee.department}
-                    onChange={(e) => setNewEmployee({ ...newEmployee, department: e.target.value })}
+                    onChange={(e) => {
+                      setNewEmployee({ ...newEmployee, department: e.target.value });
+                      if (empErrors.department) setEmpErrors({});
+                    }}
                   >
                     <option value="CNC Metallic Pattern Shop">CNC Metallic Pattern Shop</option>
                     <option value="Burma Teak & Wood Pattern Shop">Burma Teak &amp; Wood Pattern Shop</option>
                     <option value="CMM Metrology & QC">CMM Metrology &amp; QC</option>
                     <option value="Core Box & Assembly Bay">Core Box &amp; Assembly Bay</option>
                   </select>
+                  <FieldErrorBubble message={empErrors.department} />
                 </div>
                 <div>
                   <label className="form-label small fw-semibold mb-1">Temporary Password (min 6 chars)</label>
                   <PasswordInput
-                    className="form-control form-control-sm"
+                    dataField="password"
+                    className={`form-control form-control-sm ${empErrors.password ? 'is-invalid' : ''}`}
                     value={newEmployee.password}
-                    onChange={(e) => setNewEmployee({ ...newEmployee, password: e.target.value })}
+                    onChange={(e) => {
+                      setNewEmployee({ ...newEmployee, password: e.target.value });
+                      if (empErrors.password) setEmpErrors({});
+                    }}
                     placeholder="Min 6 chars"
                     autoComplete="new-password"
+                    error={empErrors.password || ''}
                     minLength={6}
                     required
                   />
@@ -4938,22 +5170,28 @@ export default function AdminPortal({
       {resetPwdModalUser && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
           <div className="modal-dialog modal-dialog-centered">
-            <form noValidate onSubmit={handleResetUserPassword} className="modal-content">
+            <form ref={resetPwdFormRef} noValidate onSubmit={handleResetUserPassword} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold">
                   <i className="bi bi-key me-2"></i>Reset Password — {resetPwdModalUser.full_name}
                 </h5>
-                <button type="button" className="btn-close btn-close-white" onClick={() => setResetPwdModalUser(null)}></button>
+                <button type="button" className="btn-close btn-close-white" onClick={() => { setResetPwdModalUser(null); setResetPwdErrors({}); }}></button>
               </div>
               <div className="modal-body">
                 <div className="small text-muted mb-2 font-mono">{resetPwdModalUser.email}</div>
                 <label className="form-label small fw-semibold">New Password (min 6 chars)</label>
                 <PasswordInput
+                  dataField="resetPwdValue"
+                  className={`form-control ${resetPwdErrors.resetPwdValue ? 'is-invalid' : ''}`}
                   value={resetPwdValue}
-                  onChange={(e) => setResetPwdValue(e.target.value)}
+                  onChange={(e) => {
+                    setResetPwdValue(e.target.value);
+                    if (resetPwdErrors.resetPwdValue) setResetPwdErrors({});
+                  }}
                   placeholder="Enter new password"
                   minLength={6}
                   autoComplete="new-password"
+                  error={resetPwdErrors.resetPwdValue || ''}
                   required
                 />
               </div>
@@ -6009,24 +6247,29 @@ export default function AdminPortal({
       {dispatchModalOrder && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1075 }}>
           <div className="modal-dialog modal-dialog-centered">
-            <form noValidate onSubmit={handleSubmitDispatch} className="modal-content">
+            <form ref={dispatchFormRef} noValidate onSubmit={handleSubmitDispatch} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h6 className="modal-title fw-bold mb-0">
                   <i className="bi bi-truck me-2 text-kpc-amber"></i>
                   Dispatch &amp; LR Bilty &mdash; <span className="font-mono">{dispatchModalOrder.order_number}</span>
                 </h6>
-                <button type="button" className="btn-close btn-close-white" onClick={() => setDispatchModalOrder(null)}></button>
+                <button type="button" className="btn-close btn-close-white" onClick={() => { setDispatchModalOrder(null); setDispatchErrors({}); }}></button>
               </div>
               <div className="modal-body d-grid gap-2">
-                <div>
+                <div className="kpc-field-wrap">
                   <label className="form-label small fw-semibold mb-1">Transporter / Tempo Name *</label>
                   <input
+                    data-field="transporter_name"
                     type="text"
-                    className="form-control form-control-sm"
+                    className={`form-control form-control-sm ${dispatchErrors.transporter_name ? 'is-invalid' : ''}`}
                     value={dispatchForm.transporter_name}
-                    onChange={(e) => setDispatchForm({ ...dispatchForm, transporter_name: e.target.value })}
+                    onChange={(e) => {
+                      setDispatchForm({ ...dispatchForm, transporter_name: e.target.value });
+                      if (dispatchErrors.transporter_name) setDispatchErrors({});
+                    }}
                     required
                   />
+                  <FieldErrorBubble message={dispatchErrors.transporter_name} />
                 </div>
                 <div className="row g-2">
                   <div className="col-6">
@@ -6050,15 +6293,21 @@ export default function AdminPortal({
                   </div>
                 </div>
                 <div className="row g-2">
-                  <div className="col-6">
+                  <div className="col-6 kpc-field-wrap">
                     <label className="form-label small fw-semibold mb-1">Driver Mobile (10-digit)</label>
                     <input
+                      data-field="driver_phone"
                       type="tel"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="9876543210"
+                      inputMode="numeric"
+                      className={`form-control form-control-sm font-mono ${dispatchErrors.driver_phone ? 'is-invalid' : ''}`}
+                      placeholder="e.g. 8128884549"
                       value={dispatchForm.driver_phone}
-                      onChange={(e) => setDispatchForm({ ...dispatchForm, driver_phone: e.target.value })}
+                      onChange={(e) => {
+                        setDispatchForm({ ...dispatchForm, driver_phone: sanitizeMobileDigits(e.target.value) });
+                        if (dispatchErrors.driver_phone) setDispatchErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={dispatchErrors.driver_phone} />
                   </div>
                   <div className="col-6">
                     <label className="form-label small fw-semibold mb-1">Dispatch Date</label>
@@ -6106,7 +6355,7 @@ export default function AdminPortal({
       {directOrderModalOpen && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.75)', zIndex: 1080 }}>
           <div className="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-            <form noValidate onSubmit={handleCreateDirectOrder} className="modal-content">
+            <form ref={directOrderFormRef} noValidate onSubmit={handleCreateDirectOrder} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold mb-0">
                   <i className="bi bi-plus-circle text-kpc-amber me-2"></i>
@@ -6115,31 +6364,42 @@ export default function AdminPortal({
                 <button
                   type="button"
                   className="btn-close btn-close-white"
-                  onClick={() => setDirectOrderModalOpen(false)}
+                  onClick={() => { setDirectOrderModalOpen(false); setDirectOrderErrors({}); }}
                 ></button>
               </div>
               <div className="modal-body d-grid gap-3">
                 <div className="row g-2">
-                  <div className="col-md-4">
+                  <div className="col-md-4 kpc-field-wrap">
                     <label className="form-label small fw-semibold mb-1">Buyer / Foundry Name *</label>
                     <input
+                      data-field="buyer_name"
                       type="text"
-                      className="form-control form-control-sm"
+                      className={`form-control form-control-sm ${directOrderErrors.buyer_name ? 'is-invalid' : ''}`}
                       placeholder="e.g. Patel Foundry Works"
                       value={directOrderForm.buyer_name}
-                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, buyer_name: e.target.value })}
+                      onChange={(e) => {
+                        setDirectOrderForm({ ...directOrderForm, buyer_name: e.target.value });
+                        if (directOrderErrors.buyer_name) setDirectOrderErrors({});
+                      }}
                       required
                     />
+                    <FieldErrorBubble message={directOrderErrors.buyer_name} />
                   </div>
-                  <div className="col-md-4">
+                  <div className="col-md-4 kpc-field-wrap">
                     <label className="form-label small fw-semibold mb-1">Contact Mobile (10 digits)</label>
                     <input
+                      data-field="buyer_phone"
                       type="tel"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="9876543210"
+                      inputMode="numeric"
+                      className={`form-control form-control-sm font-mono ${directOrderErrors.buyer_phone ? 'is-invalid' : ''}`}
+                      placeholder="e.g. 8128884549"
                       value={directOrderForm.buyer_phone}
-                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, buyer_phone: e.target.value })}
+                      onChange={(e) => {
+                        setDirectOrderForm({ ...directOrderForm, buyer_phone: sanitizeMobileDigits(e.target.value) });
+                        if (directOrderErrors.buyer_phone) setDirectOrderErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={directOrderErrors.buyer_phone} />
                   </div>
                   <div className="col-md-4">
                     <label className="form-label small fw-semibold mb-1">Company Name (Optional)</label>
@@ -6154,13 +6414,13 @@ export default function AdminPortal({
                 </div>
 
                 <div className="row g-2">
-                  <div className="col-md-4">
+                  <div className="col-md-4 kpc-field-wrap">
                     <label className="form-label small fw-semibold mb-1">Buyer GSTIN (Optional)</label>
                     <input
+                      data-field="buyer_gstin"
                       type="text"
-                      className={`form-control form-control-sm font-mono ${
-                        directOrderForm.buyer_gstin && !isValidGSTIN(directOrderForm.buyer_gstin) ? 'is-invalid' : ''
-                      }`}
+                      maxLength={15}
+                      className={`form-control form-control-sm font-mono ${directOrderErrors.buyer_gstin ? 'is-invalid' : ''}`}
                       placeholder="e.g. 24ABCDE1234F1Z5"
                       value={directOrderForm.buyer_gstin}
                       onChange={(e) => {
@@ -6176,8 +6436,10 @@ export default function AdminPortal({
                           place_of_supply_code: pos.code,
                           place_of_supply_state: pos.name,
                         });
+                        if (directOrderErrors.buyer_gstin) setDirectOrderErrors({});
                       }}
                     />
+                    <FieldErrorBubble message={directOrderErrors.buyer_gstin} />
                   </div>
                   <div className="col-md-4">
                     <label className="form-label small fw-semibold mb-1">Place of Supply (State)</label>
@@ -6200,15 +6462,20 @@ export default function AdminPortal({
                       ))}
                     </select>
                   </div>
-                  <div className="col-md-4">
+                  <div className="col-md-4 kpc-field-wrap">
                     <label className="form-label small fw-semibold mb-1">Buyer Email (Optional)</label>
                     <input
+                      data-field="buyer_email"
                       type="email"
-                      className="form-control form-control-sm"
+                      className={`form-control form-control-sm ${directOrderErrors.buyer_email ? 'is-invalid' : ''}`}
                       placeholder="Link existing buyer account"
                       value={directOrderForm.buyer_email}
-                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, buyer_email: e.target.value })}
+                      onChange={(e) => {
+                        setDirectOrderForm({ ...directOrderForm, buyer_email: e.target.value });
+                        if (directOrderErrors.buyer_email) setDirectOrderErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={directOrderErrors.buyer_email} />
                   </div>
                 </div>
 
@@ -6239,27 +6506,37 @@ export default function AdminPortal({
                       ))}
                     </select>
                   </div>
-                  <div className="col-md-5">
+                  <div className="col-md-5 kpc-field-wrap">
                     <label className="form-label small fw-semibold mb-1">Pattern Title *</label>
                     <input
+                      data-field="pattern_title"
                       type="text"
-                      className="form-control form-control-sm"
+                      className={`form-control form-control-sm ${directOrderErrors.pattern_title ? 'is-invalid' : ''}`}
                       placeholder="e.g. Cast Iron Pump Casing Split Pattern"
                       value={directOrderForm.pattern_title}
-                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, pattern_title: e.target.value })}
+                      onChange={(e) => {
+                        setDirectOrderForm({ ...directOrderForm, pattern_title: e.target.value });
+                        if (directOrderErrors.pattern_title) setDirectOrderErrors({});
+                      }}
                       required
                     />
+                    <FieldErrorBubble message={directOrderErrors.pattern_title} />
                   </div>
-                  <div className="col-md-3">
+                  <div className="col-md-3 kpc-field-wrap">
                     <label className="form-label small fw-semibold mb-1">Material *</label>
                     <input
+                      data-field="material"
                       type="text"
-                      className="form-control form-control-sm"
+                      className={`form-control form-control-sm ${directOrderErrors.material ? 'is-invalid' : ''}`}
                       placeholder="e.g. Seasoned Burma Teak / Al 6061"
                       value={directOrderForm.material}
-                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, material: e.target.value })}
+                      onChange={(e) => {
+                        setDirectOrderForm({ ...directOrderForm, material: e.target.value });
+                        if (directOrderErrors.material) setDirectOrderErrors({});
+                      }}
                       required
                     />
+                    <FieldErrorBubble message={directOrderErrors.material} />
                   </div>
                 </div>
 
@@ -6274,29 +6551,39 @@ export default function AdminPortal({
                       onChange={(e) => setDirectOrderForm({ ...directOrderForm, dimensions_mm: e.target.value })}
                     />
                   </div>
-                  <div className="col-md-2">
+                  <div className="col-md-2 kpc-field-wrap">
                     <label className="form-label small fw-semibold mb-1">Qty *</label>
                     <input
+                      data-field="quantity"
                       type="number"
                       min="1"
-                      className="form-control form-control-sm font-mono"
+                      className={`form-control form-control-sm font-mono ${directOrderErrors.quantity ? 'is-invalid' : ''}`}
                       value={directOrderForm.quantity}
-                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, quantity: e.target.value })}
+                      onChange={(e) => {
+                        setDirectOrderForm({ ...directOrderForm, quantity: e.target.value });
+                        if (directOrderErrors.quantity) setDirectOrderErrors({});
+                      }}
                       required
                     />
+                    <FieldErrorBubble message={directOrderErrors.quantity} />
                   </div>
-                  <div className="col-md-3">
+                  <div className="col-md-3 kpc-field-wrap">
                     <label className="form-label small fw-semibold mb-1">Agreed Taxable Amount (₹) *</label>
                     <input
+                      data-field="taxable_amount_inr"
                       type="number"
                       min="1"
                       step="1"
-                      className="form-control form-control-sm font-mono"
+                      className={`form-control form-control-sm font-mono ${directOrderErrors.taxable_amount_inr ? 'is-invalid' : ''}`}
                       placeholder="45000"
                       value={directOrderForm.taxable_amount_inr}
-                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, taxable_amount_inr: e.target.value })}
+                      onChange={(e) => {
+                        setDirectOrderForm({ ...directOrderForm, taxable_amount_inr: e.target.value });
+                        if (directOrderErrors.taxable_amount_inr) setDirectOrderErrors({});
+                      }}
                       required
                     />
+                    <FieldErrorBubble message={directOrderErrors.taxable_amount_inr} />
                   </div>
                   <div className="col-md-3">
                     <label className="form-label small fw-semibold mb-1">Target Delivery Date</label>
@@ -6330,16 +6617,21 @@ export default function AdminPortal({
                 })()}
 
                 <div className="row g-2 border-top pt-2">
-                  <div className="col-md-4">
+                  <div className="col-md-4 kpc-field-wrap">
                     <label className="form-label small fw-semibold mb-1">Advance Paid (₹ Optional)</label>
                     <input
+                      data-field="advance_amount_inr"
                       type="number"
                       min="0"
-                      className="form-control form-control-sm font-mono"
+                      className={`form-control form-control-sm font-mono ${directOrderErrors.advance_amount_inr ? 'is-invalid' : ''}`}
                       placeholder="0"
                       value={directOrderForm.advance_amount_inr}
-                      onChange={(e) => setDirectOrderForm({ ...directOrderForm, advance_amount_inr: e.target.value })}
+                      onChange={(e) => {
+                        setDirectOrderForm({ ...directOrderForm, advance_amount_inr: e.target.value });
+                        if (directOrderErrors.advance_amount_inr) setDirectOrderErrors({});
+                      }}
                     />
+                    <FieldErrorBubble message={directOrderErrors.advance_amount_inr} />
                   </div>
                   <div className="col-md-4">
                     <label className="form-label small fw-semibold mb-1">Advance Mode</label>

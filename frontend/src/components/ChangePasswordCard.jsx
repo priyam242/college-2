@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { apiFetch } from '../services/api';
-import { validatePasswordRule } from '../utils/validators';
+import { findFirstFieldError, validatePasswordRule } from '../utils/validators';
 import PasswordInput from './PasswordInput';
 
 /**
@@ -11,29 +11,36 @@ export default function ChangePasswordCard({ compact = false }) {
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState({ type: '', text: '' });
+  const [successMsg, setSuccessMsg] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+  const formRef = useRef(null);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setStatus({ type: '', text: '' });
-    const curErr = validatePasswordRule(currentPassword, 1, 'Current password', true);
-    if (curErr) {
-      setStatus({ type: 'danger', text: curErr });
+    setSuccessMsg('');
+    const diffErr =
+      newPassword && currentPassword && newPassword === currentPassword
+        ? 'New password must be different from your current password.'
+        : null;
+    const confirmErr = !confirmNewPassword
+      ? 'Please confirm your new password.'
+      : newPassword !== confirmNewPassword
+      ? 'New password and confirmation do not match.'
+      : null;
+
+    const firstErr = findFirstFieldError(
+      [
+        { field: 'currentPassword', error: validatePasswordRule(currentPassword, 1, 'Current password', true) },
+        { field: 'newPassword', error: validatePasswordRule(newPassword, 6, 'New password', false) || diffErr },
+        { field: 'confirmNewPassword', error: confirmErr },
+      ],
+      formRef
+    );
+    if (firstErr) {
+      setFieldErrors({ [firstErr.field]: firstErr.message });
       return;
     }
-    const newErr = validatePasswordRule(newPassword, 6, 'New password', false);
-    if (newErr) {
-      setStatus({ type: 'danger', text: newErr });
-      return;
-    }
-    if (newPassword === currentPassword) {
-      setStatus({ type: 'danger', text: 'New password must be different from your current password.' });
-      return;
-    }
-    if (newPassword !== confirmNewPassword) {
-      setStatus({ type: 'danger', text: 'New password and confirmation do not match.' });
-      return;
-    }
+    setFieldErrors({});
 
     setSaving(true);
     try {
@@ -47,9 +54,10 @@ export default function ChangePasswordCard({ compact = false }) {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmNewPassword('');
-      setStatus({ type: 'success', text: res.message || 'Password changed successfully.' });
+      setSuccessMsg(res.message || 'Password changed successfully.');
     } catch (err) {
-      setStatus({ type: 'danger', text: err.message });
+      setFieldErrors({ currentPassword: err.message });
+      formRef.current?.querySelector?.('[data-field="currentPassword"]')?.focus();
     } finally {
       setSaving(false);
     }
@@ -58,7 +66,7 @@ export default function ChangePasswordCard({ compact = false }) {
   const ctrlClass = compact ? 'form-control form-control-sm' : 'form-control';
 
   return (
-    <form noValidate onSubmit={handleSubmit} className="kpc-card p-3 p-md-4">
+    <form ref={formRef} noValidate onSubmit={handleSubmit} className="kpc-card p-3 p-md-4">
       <h6 className="fw-bold text-kpc-slate mb-1">
         <i className="bi bi-shield-lock text-kpc-cobalt me-2"></i>Change Account Password
       </h6>
@@ -66,43 +74,58 @@ export default function ChangePasswordCard({ compact = false }) {
         Update your login credentials securely. Use the eye icon to verify typed characters.
       </p>
 
-      {status.text && (
-        <div className={`alert alert-${status.type} py-2 small`}>{status.text}</div>
+      {successMsg && (
+        <div className="alert alert-success py-2 small">{successMsg}</div>
       )}
 
       <div className="d-grid gap-2">
         <div>
           <label className="form-label small fw-semibold mb-1">Current Password</label>
           <PasswordInput
-            className={ctrlClass}
+            dataField="currentPassword"
+            className={`${ctrlClass} ${fieldErrors.currentPassword ? 'is-invalid' : ''}`}
             value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
+            onChange={(e) => {
+              setCurrentPassword(e.target.value);
+              if (fieldErrors.currentPassword) setFieldErrors({});
+            }}
             placeholder="Enter current password"
             autoComplete="current-password"
+            error={fieldErrors.currentPassword || ''}
             required
           />
         </div>
         <div>
           <label className="form-label small fw-semibold mb-1">New Password (min 6 chars)</label>
           <PasswordInput
-            className={ctrlClass}
+            dataField="newPassword"
+            className={`${ctrlClass} ${fieldErrors.newPassword ? 'is-invalid' : ''}`}
             value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
+            onChange={(e) => {
+              setNewPassword(e.target.value);
+              if (fieldErrors.newPassword) setFieldErrors({});
+            }}
             placeholder="Enter new password"
             minLength={6}
             autoComplete="new-password"
+            error={fieldErrors.newPassword || ''}
             required
           />
         </div>
         <div>
           <label className="form-label small fw-semibold mb-1">Confirm New Password</label>
           <PasswordInput
-            className={ctrlClass}
+            dataField="confirmNewPassword"
+            className={`${ctrlClass} ${fieldErrors.confirmNewPassword ? 'is-invalid' : ''}`}
             value={confirmNewPassword}
-            onChange={(e) => setConfirmNewPassword(e.target.value)}
+            onChange={(e) => {
+              setConfirmNewPassword(e.target.value);
+              if (fieldErrors.confirmNewPassword) setFieldErrors({});
+            }}
             placeholder="Re-enter new password"
             minLength={6}
             autoComplete="new-password"
+            error={fieldErrors.confirmNewPassword || ''}
             required
           />
         </div>

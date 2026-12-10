@@ -20,7 +20,7 @@ def validate_indian_phone(v: Optional[str]) -> Optional[str]:
         digits = digits[1:]
     if not re.match(r"^[6-9]\d{9}$", digits):
         raise ValueError(
-            "Enter a valid 10-digit Indian mobile number starting with 6-9 (e.g. 9876543210 or +91 9876543210)."
+            "Enter valid 10-digit mobile number (e.g. 8128884549)."
         )
     return f"+91 {digits}"
 
