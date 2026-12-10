@@ -637,6 +637,23 @@ class Notification(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class WhatsAppOutboundLog(Base):
+    __tablename__ = "whatsapp_outbound_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    customer_name = Column(String(150), nullable=False)
+    customer_phone = Column(String(40), nullable=True)
+    event_type = Column(String(60), nullable=False)
+    entity_type = Column(String(50), nullable=True)
+    entity_id = Column(String(50), nullable=True)
+    message_text = Column(Text, nullable=False)
+    wa_url = Column(Text, nullable=False)
+    status = Column(String(40), default="READY_1_CLICK_FREE", nullable=False)
+    error_detail = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class AIInteraction(Base):
     __tablename__ = "ai_interactions"
 

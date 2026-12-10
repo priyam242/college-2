@@ -4,8 +4,18 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.auth import require_roles
 from app.database import ACTIVE_DB_BACKEND, get_db_session
-from app.messaging_service import get_messaging_config, serialize_notification
-from app.models import AuditLog, CustomerOrder, InventoryStock, Notification, ProductionUpdate, Quotation, RFQ, User
+from app.whatsapp_service import get_whatsapp_config, serialize_notification, serialize_whatsapp_log
+from app.models import (
+    AuditLog,
+    CustomerOrder,
+    InventoryStock,
+    Notification,
+    ProductionUpdate,
+    Quotation,
+    RFQ,
+    User,
+    WhatsAppOutboundLog,
+)
 from app.routes.admin_ai import (
     get_admin_kpis,
     get_system_settings,
@@ -70,7 +80,7 @@ def bootstrap_admin_portal(
 ):
     """Return the entire Admin ERP state in 1 single HTTP request and 1 DB connection."""
     settings_data = get_system_settings(current_user=current_user, db=db)
-    dispatch_rows = db.query(Notification).order_by(Notification.id.desc()).limit(40).all()
+    wa_rows = db.query(WhatsAppOutboundLog).order_by(WhatsAppOutboundLog.id.desc()).limit(50).all()
     return {
         "kpis": get_admin_kpis(current_user=current_user, db=db),
         "rfqs": list_rfqs(current_user=current_user, db=db),
@@ -94,8 +104,8 @@ def bootstrap_admin_portal(
         "backups": settings_data.get("backups", []),
         "company": get_company_info(db=db),
         "notifications": list_notifications(current_user=current_user, db=db),
-        "messaging_config": get_messaging_config(db=db, include_secrets=False),
-        "dispatch_logs": [serialize_notification(n) for n in dispatch_rows],
+        "whatsapp_config": get_whatsapp_config(db=db, include_secrets=False),
+        "whatsapp_logs": [serialize_whatsapp_log(w) for w in wa_rows],
         "database_backend": ACTIVE_DB_BACKEND,
         "sync_version": compute_sync_version(db),
     }

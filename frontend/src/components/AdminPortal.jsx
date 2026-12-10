@@ -384,22 +384,22 @@ export default function AdminPortal({
   const [resolveComplaintModal, setResolveComplaintModal] = useState(null);
   const [resolveComplaintText, setResolveComplaintText] = useState('Issue verified and corrected by KPC Quality Assurance.');
   const [resolveComplaintStatus, setResolveComplaintStatus] = useState('RESOLVED');
-  const [msgConfigForm, setMsgConfigForm] = useState({
-    smtp_host: '',
-    smtp_port: 587,
-    smtp_user: '',
-    smtp_pass: '',
-    smtp_from: '',
-    webhook_url: '',
-    email_enabled: true,
-    webhook_enabled: true,
-    has_smtp_pass: false,
-    smtp_configured: false,
-    webhook_configured: false,
+  const [waConfigForm, setWaConfigForm] = useState({
+    mode: 'FREE_1_CLICK_BRIDGE',
+    auto_send_enabled: false,
+    meta_phone_number_id: '',
+    meta_access_token: '',
+    custom_gateway_url: '',
+    has_meta_token: false,
+    meta_configured: false,
+    gateway_configured: false,
+    api_ready: false,
   });
-  const [dispatchLogs, setDispatchLogs] = useState([]);
-  const [savingMsgConfig, setSavingMsgConfig] = useState(false);
-  const [testingMsg, setTestingMsg] = useState(false);
+  const [whatsappLogs, setWhatsappLogs] = useState([]);
+  const [savingWaConfig, setSavingWaConfig] = useState(false);
+  const [testingWa, setTestingWa] = useState(false);
+  const [testWaMobile, setTestWaMobile] = useState('9979231737');
+  const [waActionBanner, setWaActionBanner] = useState(null);
   const [directOrderForm, setDirectOrderForm] = useState({
     buyer_name: '',
     buyer_phone: '',
@@ -539,15 +539,15 @@ export default function AdminPortal({
       });
     }
     setMediaAssets(Array.isArray(boot?.media_assets) ? boot.media_assets : []);
-    if (boot?.messaging_config) {
-      setMsgConfigForm((prev) => ({
+    if (boot?.whatsapp_config) {
+      setWaConfigForm((prev) => ({
         ...prev,
-        ...boot.messaging_config,
-        smtp_pass: '',
+        ...boot.whatsapp_config,
+        meta_access_token: '',
       }));
     }
-    if (Array.isArray(boot?.dispatch_logs)) {
-      setDispatchLogs(boot.dispatch_logs);
+    if (Array.isArray(boot?.whatsapp_logs)) {
+      setWhatsappLogs(boot.whatsapp_logs);
     }
     if (Array.isArray(boot?.notifications)) {
       onNotificationsSync?.(boot.notifications);
@@ -729,6 +729,7 @@ export default function AdminPortal({
         setFeedback(`Quotation ${res.quote_number} sent live to Customer!`);
       }
       realtimeBus.publishLocal('QUOTATION_SENT', res);
+      if (res?.whatsapp_dispatch) setWaActionBanner(res.whatsapp_dispatch);
       setQuoteModalRfq(null);
       setReviseQuote(null);
       await loadAll();
@@ -827,6 +828,7 @@ export default function AdminPortal({
         }),
       });
       realtimeBus.publishLocal('PRODUCTION_UPDATED', { orderId: dispatchModalOrder.id });
+      if (res?.whatsapp_dispatch) setWaActionBanner(res.whatsapp_dispatch);
       setDispatchModalOrder(null);
       setFeedback(`Delivery Challan ${res.challan_number} created — Order shipped & Customer notified!`);
       await loadAll();
@@ -922,6 +924,7 @@ export default function AdminPortal({
         body: JSON.stringify(payload),
       });
       realtimeBus.publishLocal('ORDER_DIRECT_CREATED', created);
+      if (created?.whatsapp_dispatch) setWaActionBanner(created.whatsapp_dispatch);
       setDirectOrderModalOpen(false);
       setFeedback(`Direct Factory Order ${created.order_number} & Job ${created.job_code} created cleanly!`);
       await loadAll(true);
@@ -1600,15 +1603,16 @@ export default function AdminPortal({
     e.preventDefault();
     if (!replyInquiryModal) return;
     try {
-      await apiFetch(`/api/billing/inquiries/${replyInquiryModal.id}/reply`, {
+      const res = await apiFetch(`/api/billing/inquiries/${replyInquiryModal.id}/reply`, {
         method: 'PUT',
         body: JSON.stringify({
           admin_reply: replyInquiryText.trim(),
           status: replyInquiryStatus,
         }),
       });
+      if (res?.whatsapp_dispatch) setWaActionBanner(res.whatsapp_dispatch);
       setReplyInquiryModal(null);
-      setFeedback('Automated support reply sent to customer.');
+      setFeedback('Support reply saved and WhatsApp message prepared for customer.');
       await loadAll(true);
     } catch (err) {
       setFeedback(`Reply Error: ${err.message}`);
@@ -1625,57 +1629,73 @@ export default function AdminPortal({
     e.preventDefault();
     if (!resolveComplaintModal) return;
     try {
-      await apiFetch(`/api/billing/complaints/${resolveComplaintModal.id}/resolve`, {
+      const res = await apiFetch(`/api/billing/complaints/${resolveComplaintModal.id}/resolve`, {
         method: 'PUT',
         body: JSON.stringify({
           status: resolveComplaintStatus,
           resolution: resolveComplaintText.trim(),
         }),
       });
+      if (res?.whatsapp_dispatch) setWaActionBanner(res.whatsapp_dispatch);
       setResolveComplaintModal(null);
-      setFeedback('QA ticket resolution saved and automated alert sent to customer.');
+      setFeedback('QA ticket resolution saved and WhatsApp update prepared for customer.');
       await loadAll(true);
     } catch (err) {
       setFeedback(`Ticket Error: ${err.message}`);
     }
   };
 
-  const handleSaveMessagingConfig = async (e) => {
+  const handleSaveWhatsappConfig = async (e) => {
     e.preventDefault();
-    setSavingMsgConfig(true);
+    setSavingWaConfig(true);
     try {
-      const updated = await apiFetch('/api/admin/messaging/config', {
+      const updated = await apiFetch('/api/admin/whatsapp/config', {
         method: 'PUT',
         body: JSON.stringify({
-          smtp_host: msgConfigForm.smtp_host,
-          smtp_port: Number(msgConfigForm.smtp_port || 587),
-          smtp_user: msgConfigForm.smtp_user,
-          smtp_pass: msgConfigForm.smtp_pass || undefined,
-          smtp_from: msgConfigForm.smtp_from,
-          webhook_url: msgConfigForm.webhook_url,
-          email_enabled: Boolean(msgConfigForm.email_enabled),
-          webhook_enabled: Boolean(msgConfigForm.webhook_enabled),
+          auto_send_enabled: Boolean(waConfigForm.auto_send_enabled),
+          meta_phone_number_id: waConfigForm.meta_phone_number_id,
+          meta_access_token: waConfigForm.meta_access_token || undefined,
+          custom_gateway_url: waConfigForm.custom_gateway_url,
         }),
       });
-      setMsgConfigForm((prev) => ({ ...prev, ...updated, smtp_pass: '' }));
-      setFeedback('Automated Messaging Gateway (SMTP / Webhook) settings saved.');
+      setWaConfigForm((prev) => ({ ...prev, ...updated, meta_access_token: '' }));
+      setFeedback(
+        updated.api_ready
+          ? 'WhatsApp Auto-Send API configuration saved & ACTIVE!'
+          : 'WhatsApp Automation settings saved (₹0 Free 1-Click WhatsApp Mode active).'
+      );
     } catch (err) {
-      setFeedback(`Messaging Config Error: ${err.message}`);
+      setFeedback(`WhatsApp Config Error: ${err.message}`);
     } finally {
-      setSavingMsgConfig(false);
+      setSavingWaConfig(false);
     }
   };
 
-  const handleSendTestAutomatedMessage = async () => {
-    setTestingMsg(true);
+  const handleTestWhatsappDispatch = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    const digits = (testWaMobile || '').replace(/\D/g, '');
+    if (digits.length < 10) {
+      setFeedback('Enter a valid 10-digit mobile number for WhatsApp dispatch test.');
+      return;
+    }
+    setTestingWa(true);
     try {
-      const res = await apiFetch('/api/admin/messaging/test', { method: 'POST' });
-      setFeedback(`Test Automated Message delivered (${res.channel_status})! Check the Navbar Bell.`);
+      const res = await apiFetch('/api/admin/whatsapp/test', {
+        method: 'POST',
+        body: JSON.stringify({ mobile_number: digits }),
+      });
+      setWaActionBanner(res);
+      setWhatsappLogs((prev) => [res, ...prev.filter((w) => w.id !== res.id)]);
+      setFeedback(
+        res.status === 'AUTO_SENT_API'
+          ? `WhatsApp Test Message auto-sent via API to +${res.customer_phone}!`
+          : `WhatsApp Test Message ready for +${res.customer_phone} (₹0 Free 1-Click Mode). Click "Send Official WhatsApp" above or in the log!`
+      );
       await loadAll(true);
     } catch (err) {
-      setFeedback(`Test Message Error: ${err.message}`);
+      setFeedback(`WhatsApp Test Error: ${err.message}`);
     } finally {
-      setTestingMsg(false);
+      setTestingWa(false);
     }
   };
 
@@ -1865,6 +1885,44 @@ export default function AdminPortal({
         <div className="alert alert-info py-2 small d-flex justify-content-between align-items-center">
           <span>{feedback}</span>
           <button className="btn-close btn-sm" onClick={() => setFeedback('')}></button>
+        </div>
+      )}
+
+      {waActionBanner && (
+        <div
+          className={`alert ${waActionBanner.status === 'AUTO_SENT_API' ? 'alert-success' : 'alert-warning'} py-2 px-3 small d-flex flex-wrap justify-content-between align-items-center gap-2 shadow-sm`}
+        >
+          <div>
+            <i className="bi bi-whatsapp me-2 fs-6 align-middle text-success"></i>
+            <strong>
+              {waActionBanner.status === 'AUTO_SENT_API'
+                ? 'Official WhatsApp Auto-Sent via API:'
+                : 'Official WhatsApp Ready for Customer:'}
+            </strong>{' '}
+            <span className="fw-semibold">{waActionBanner.customer_name}</span>
+            {waActionBanner.customer_phone && (
+              <span className="font-mono text-muted ms-1">(+{waActionBanner.customer_phone})</span>
+            )}
+            <span className="badge bg-white text-dark border font-mono ms-2">{waActionBanner.event_type}</span>
+          </div>
+          <div className="d-flex align-items-center gap-2">
+            {waActionBanner.wa_url && (
+              <a
+                href={waActionBanner.wa_url}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-sm btn-success fw-semibold text-nowrap"
+              >
+                <i className="bi bi-whatsapp me-1"></i>Send Official WhatsApp to Customer
+              </a>
+            )}
+            <button
+              type="button"
+              className="btn-close btn-sm"
+              aria-label="Dismiss WhatsApp prompt"
+              onClick={() => setWaActionBanner(null)}
+            ></button>
+          </div>
         </div>
       )}
 
@@ -3451,167 +3509,201 @@ export default function AdminPortal({
             </form>
           )}
 
-          {/* Automated Messaging Channels & Dispatch Log */}
+          {/* WhatsApp Customer Automation Settings & Outbound Delivery Log */}
           <div className="row g-4">
             <div className="col-lg-5">
-              <form onSubmit={handleSaveMessagingConfig} className="kpc-card p-3 h-100">
-                <div className="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
+              <div className="kpc-card p-3 h-100">
+                <div className="d-flex justify-content-between align-items-start border-bottom pb-2 mb-3">
                   <div>
                     <h6 className="fw-bold text-kpc-slate mb-0">
-                      <i className="bi bi-envelope-check text-kpc-cobalt me-2"></i>Automated Messaging Channels
+                      <i className="bi bi-whatsapp text-success me-2"></i>WhatsApp Customer Automation Settings
                     </h6>
-                    <small className="text-muted">In-App Bell is always ON. Configure optional Email &amp; Webhook alerts.</small>
+                    <small className="text-muted">Official KPC WhatsApp updates across RFQ, Quote, Order, Start, Ready &amp; Dispatch.</small>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-kpc-amber fw-semibold text-nowrap"
-                    disabled={testingMsg}
-                    onClick={handleSendTestAutomatedMessage}
+                  <span
+                    className={`badge font-mono ${waConfigForm.api_ready ? 'bg-success' : 'bg-warning text-dark'}`}
                   >
-                    <i className="bi bi-broadcast me-1"></i>
-                    {testingMsg ? 'Sending...' : 'Send Test Automated Message'}
-                  </button>
+                    {waConfigForm.api_ready ? 'Auto-API Active' : '₹0 Free 1-Click Mode'}
+                  </span>
                 </div>
 
-                <div className="row g-2 small">
-                  <div className="col-8">
-                    <label className="form-label fw-semibold mb-1">SMTP Host</label>
+                <div
+                  className={`p-2 rounded border small mb-3 ${
+                    waConfigForm.api_ready
+                      ? 'bg-success bg-opacity-10 border-success text-success'
+                      : 'bg-light border-secondary-subtle text-dark'
+                  }`}
+                >
+                  {waConfigForm.api_ready ? (
+                    <>
+                      <i className="bi bi-check-circle-fill me-1"></i>
+                      <strong>100% Click-Free WhatsApp Auto-Send Active:</strong> Customer milestones automatically dispatch via WhatsApp API (with 1-click fallback link saved in log).
+                    </>
+                  ) : (
+                    <>
+                      <i className="bi bi-info-circle-fill text-kpc-cobalt me-1"></i>
+                      Currently active in <strong>₹0 Free 1-Click WhatsApp Mode</strong>. Paste your Meta WhatsApp API keys anytime in the future to enable 100% click-free background auto-sending.
+                    </>
+                  )}
+                </div>
+
+                <form onSubmit={handleSaveWhatsappConfig} className="row g-2 small">
+                  <div className="col-12 d-flex align-items-center gap-2 mb-1">
+                    <input
+                      type="checkbox"
+                      id="kpcWaAutoSend"
+                      className="form-check-input"
+                      checked={Boolean(waConfigForm.auto_send_enabled)}
+                      onChange={(e) => setWaConfigForm({ ...waConfigForm, auto_send_enabled: e.target.checked })}
+                    />
+                    <label htmlFor="kpcWaAutoSend" className="form-check-label fw-semibold">
+                      Enable 100% Auto-Send via WhatsApp API
+                    </label>
+                  </div>
+
+                  <div className="col-12">
+                    <label className="form-label fw-semibold mb-1">Meta WhatsApp Phone Number ID</label>
                     <input
                       type="text"
                       className="form-control form-control-sm font-mono"
-                      placeholder="smtp.gmail.com"
-                      value={msgConfigForm.smtp_host}
-                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, smtp_host: e.target.value })}
+                      placeholder="e.g. 104928374651920 (Optional for ₹0 Mode)"
+                      value={waConfigForm.meta_phone_number_id}
+                      onChange={(e) => setWaConfigForm({ ...waConfigForm, meta_phone_number_id: e.target.value })}
                     />
                   </div>
-                  <div className="col-4">
-                    <label className="form-label fw-semibold mb-1">Port</label>
-                    <input
-                      type="number"
-                      className="form-control form-control-sm font-mono"
-                      value={msgConfigForm.smtp_port}
-                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, smtp_port: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-6">
-                    <label className="form-label fw-semibold mb-1">SMTP User / Email</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="alerts@khodelpattern.com"
-                      value={msgConfigForm.smtp_user}
-                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, smtp_user: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-6">
+                  <div className="col-12">
                     <label className="form-label fw-semibold mb-1">
-                      SMTP App Password {msgConfigForm.has_smtp_pass ? '(Configured)' : ''}
+                      Meta Cloud API Access Token {waConfigForm.has_meta_token ? '(Configured)' : ''}
                     </label>
                     <PasswordInput
-                      value={msgConfigForm.smtp_pass}
-                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, smtp_pass: e.target.value })}
-                      placeholder={msgConfigForm.has_smtp_pass ? 'Leave blank to keep' : 'Optional SMTP key'}
+                      value={waConfigForm.meta_access_token}
+                      onChange={(e) => setWaConfigForm({ ...waConfigForm, meta_access_token: e.target.value })}
+                      placeholder={waConfigForm.has_meta_token ? 'Leave blank to keep existing token' : 'Optional Meta Bearer token'}
                       autoComplete="new-password"
                     />
                   </div>
                   <div className="col-12">
-                    <label className="form-label fw-semibold mb-1">Sender From Email</label>
-                    <input
-                      type="email"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="noreply@khodelpattern.com"
-                      value={msgConfigForm.smtp_from}
-                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, smtp_from: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-12">
-                    <label className="form-label fw-semibold mb-1">WhatsApp / ERP Webhook URL (Optional)</label>
+                    <label className="form-label fw-semibold mb-1">Custom WhatsApp Gateway URL (Optional)</label>
                     <input
                       type="url"
                       className="form-control form-control-sm font-mono"
-                      placeholder="https://your-gateway.example/kpc-webhook"
-                      value={msgConfigForm.webhook_url}
-                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, webhook_url: e.target.value })}
+                      placeholder="https://your-gateway.example/send-whatsapp"
+                      value={waConfigForm.custom_gateway_url}
+                      onChange={(e) => setWaConfigForm({ ...waConfigForm, custom_gateway_url: e.target.value })}
                     />
                   </div>
-                  <div className="col-6 d-flex align-items-center gap-2 mt-2">
+                  <div className="col-12 mt-2">
+                    <button type="submit" className="btn btn-sm btn-kpc-cobalt fw-semibold" disabled={savingWaConfig}>
+                      <i className="bi bi-save me-1"></i>
+                      {savingWaConfig ? 'Saving WhatsApp Settings...' : 'Save WhatsApp Settings'}
+                    </button>
+                  </div>
+                </form>
+
+                <hr className="my-3" />
+
+                <form onSubmit={handleTestWhatsappDispatch} className="small">
+                  <label className="form-label fw-bold text-kpc-slate mb-1">
+                    <i className="bi bi-send-check text-success me-1"></i>Test WhatsApp Dispatch
+                  </label>
+                  <div className="input-group input-group-sm">
+                    <span className="input-group-text font-mono">+91</span>
                     <input
-                      type="checkbox"
-                      id="kpcEmailEnabled"
-                      className="form-check-input"
-                      checked={Boolean(msgConfigForm.email_enabled)}
-                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, email_enabled: e.target.checked })}
+                      type="tel"
+                      className="form-control font-mono"
+                      placeholder="10-digit mobile number"
+                      value={testWaMobile}
+                      onChange={(e) => setTestWaMobile(e.target.value)}
                     />
-                    <label htmlFor="kpcEmailEnabled" className="form-check-label fw-semibold">
-                      Enable Auto Email
-                    </label>
+                    <button
+                      type="submit"
+                      className="btn btn-success fw-semibold text-nowrap"
+                      disabled={testingWa}
+                    >
+                      <i className="bi bi-whatsapp me-1"></i>
+                      {testingWa ? 'Testing...' : 'Test WhatsApp Dispatch'}
+                    </button>
                   </div>
-                  <div className="col-6 d-flex align-items-center gap-2 mt-2">
-                    <input
-                      type="checkbox"
-                      id="kpcWebhookEnabled"
-                      className="form-check-input"
-                      checked={Boolean(msgConfigForm.webhook_enabled)}
-                      onChange={(e) => setMsgConfigForm({ ...msgConfigForm, webhook_enabled: e.target.checked })}
-                    />
-                    <label htmlFor="kpcWebhookEnabled" className="form-check-label fw-semibold">
-                      Enable Webhook
-                    </label>
-                  </div>
-                </div>
-                <button type="submit" className="btn btn-sm btn-kpc-cobalt mt-3 fw-semibold" disabled={savingMsgConfig}>
-                  <i className="bi bi-save me-1"></i>
-                  {savingMsgConfig ? 'Saving Config...' : 'Save Messaging Config'}
-                </button>
-              </form>
+                </form>
+              </div>
             </div>
 
             <div className="col-lg-7">
               <div className="kpc-card p-3 h-100">
                 <div className="d-flex justify-content-between align-items-center border-bottom pb-2 mb-2">
                   <h6 className="fw-bold text-kpc-slate mb-0">
-                    <i className="bi bi-send-check text-kpc-amber me-2"></i>
-                    Automated Message Dispatch Log ({dispatchLogs.length})
+                    <i className="bi bi-whatsapp text-success me-2"></i>
+                    WhatsApp Outbound Delivery Log ({whatsappLogs.length})
                   </h6>
-                  <span className="badge bg-light text-kpc-slate border font-mono">Live Delivery Trail</span>
+                  <span className="badge bg-light text-kpc-slate border font-mono">Customer Milestone Ledger</span>
                 </div>
-                <div style={{ maxHeight: '340px', overflowY: 'auto' }} className="table-responsive">
+                <div style={{ maxHeight: '390px', overflowY: 'auto' }} className="table-responsive">
                   <table className="table table-sm small mb-0">
                     <thead className="table-light">
                       <tr>
+                        <th>Customer</th>
                         <th>Event</th>
-                        <th>Target</th>
-                        <th>Message</th>
-                        <th>Channel</th>
+                        <th>Message Preview</th>
+                        <th>Status</th>
                         <th>Time</th>
+                        <th>Action</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {dispatchLogs.length === 0 ? (
+                      {whatsappLogs.length === 0 ? (
                         <tr>
-                          <td colSpan="5" className="text-center text-muted py-4">
-                            No automated alerts dispatched yet. Use &quot;Send Test Automated Message&quot; or submit an RFQ to see live logs.
+                          <td colSpan="6" className="text-center text-muted py-4">
+                            No customer WhatsApp dispatches logged yet. Use &quot;Test WhatsApp Dispatch&quot; or submit an RFQ / Quote to test!
                           </td>
                         </tr>
                       ) : (
-                        dispatchLogs.map((d) => (
-                          <tr key={d.id}>
-                            <td><span className="badge bg-kpc-slate font-mono">{d.event_type}</span></td>
-                            <td className="font-mono">
-                              <div>{d.role_target || 'USER'}</div>
-                              {d.recipient_email && <small className="text-muted">{d.recipient_email}</small>}
+                        whatsappLogs.map((w) => (
+                          <tr key={w.id}>
+                            <td>
+                              <div className="fw-semibold text-kpc-slate">{w.customer_name}</div>
+                              <small className="text-muted font-mono">{w.customer_phone ? `+${w.customer_phone}` : 'Contact Picker'}</small>
                             </td>
                             <td>
-                              <div className="fw-semibold text-kpc-slate">{d.title}</div>
-                              <div className="text-muted" style={{ fontSize: '0.75rem' }}>{d.message}</div>
+                              <span className="badge bg-kpc-slate font-mono">{w.event_type}</span>
+                            </td>
+                            <td style={{ maxWidth: '240px' }}>
+                              <div className="text-muted" style={{ fontSize: '0.75rem' }}>
+                                {w.message_preview}
+                              </div>
+                              {w.error_detail && (
+                                <small className="text-danger d-block" style={{ fontSize: '0.7rem' }}>
+                                  {w.error_detail}
+                                </small>
+                              )}
                             </td>
                             <td>
-                              <span className="badge bg-success bg-opacity-10 text-success border border-success font-mono" style={{ fontSize: '0.68rem' }}>
-                                {d.channel_status || 'IN_APP_DELIVERED'}
+                              <span
+                                className={`badge font-mono ${
+                                  w.status === 'AUTO_SENT_API'
+                                    ? 'bg-success bg-opacity-10 text-success border border-success'
+                                    : w.status === 'FAILED'
+                                    ? 'bg-danger bg-opacity-10 text-danger border border-danger'
+                                    : 'bg-warning bg-opacity-10 text-dark border border-warning'
+                                }`}
+                                style={{ fontSize: '0.68rem' }}
+                              >
+                                {w.status}
                               </span>
                             </td>
                             <td className="text-muted font-mono text-nowrap" style={{ fontSize: '0.72rem' }}>
-                              {d.created_at ? new Date(d.created_at).toLocaleString('en-IN') : ''}
+                              {w.created_at ? new Date(w.created_at).toLocaleString('en-IN') : ''}
+                            </td>
+                            <td className="text-nowrap">
+                              {w.wa_url && (
+                                <a
+                                  href={w.wa_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="btn btn-sm btn-success fw-semibold"
+                                >
+                                  <i className="bi bi-whatsapp me-1"></i>Send on WhatsApp
+                                </a>
+                              )}
                             </td>
                           </tr>
                         ))

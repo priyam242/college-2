@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from app.auth import require_roles
 from app.database import get_db_session
-from app.messaging_service import dispatch_automated_message
+from app.whatsapp_service import queue_inapp_notification
 from app.models import (
     InventoryStock,
     POItem,
@@ -180,7 +180,7 @@ async def adjust_stock(
 
     is_low = new_qty <= float(mat.reorder_level or 0)
     if is_low:
-        dispatch_automated_message(
+        queue_inapp_notification(
             db=db,
             event_type="LOW_STOCK_ALERT",
             title=f"Low Stock Alert: {mat.name}",

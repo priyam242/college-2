@@ -5,7 +5,12 @@ from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_roles
 from app.database import get_db_session
 from app.gst_utils import calculate_gst_breakdown, resolve_place_of_supply, validate_gstin
-from app.messaging_service import dispatch_automated_message
+from app.whatsapp_service import (
+    build_order_confirmed_wa_message,
+    build_quotation_wa_message,
+    dispatch_customer_whatsapp,
+    queue_inapp_notification,
+)
 from app.models import (
     BusinessProfile,
     Company,
@@ -233,7 +238,38 @@ async def create_and_send_quotation(
         .filter(Quotation.id == quote.id)
         .first()
     )
+    cust_obj = refreshed.customer if refreshed else None
+    cust_name = (
+        cust_obj.business_profile.company_name
+        if cust_obj and cust_obj.business_profile
+        else (cust_obj.full_name if cust_obj else "Valued Customer")
+    )
+    wa_log = dispatch_customer_whatsapp(
+        db=db,
+        event_type="QUOTATION_SENT",
+        message_text=build_quotation_wa_message(
+            quote_number=q_num,
+            revision_number=quote.revision_number or 1,
+            pattern_title=rfq.title,
+            subtotal_inr=subtotal,
+            cgst_inr=gst["cgst_inr"],
+            sgst_inr=gst["sgst_inr"],
+            igst_inr=gst["igst_inr"],
+            tax_type=gst["tax_type"],
+            total_inr=total,
+            lead_time_days=payload.lead_time_days,
+            validity_days=valid_days,
+            customer_name=cust_name,
+        ),
+        customer_id=rfq.customer_id,
+        customer_name=cust_name,
+        customer_phone=cust_obj.phone if cust_obj else None,
+        entity_type="QUOTATION",
+        entity_id=str(quote.id),
+        commit=True,
+    )
     serialized = _serialize_quotation(refreshed, db.query(Company).first())
+    serialized["whatsapp_dispatch"] = wa_log
     await ws_manager.broadcast_event(
         "QUOTATION_SENT",
         {"quotation": serialized},
@@ -488,7 +524,7 @@ async def decide_quotation(
             link_tab="production",
             cta_hint="Open Active Orders & Jobs to assign a workshop craftsman.",
         )
-        dispatch_automated_message(
+        queue_inapp_notification(
             db=db,
             event_type="ORDER_CONFIRMED",
             title=f"Order {created_order['order_number']} & Invoice Generated",
@@ -498,14 +534,38 @@ async def decide_quotation(
             ),
             notify_role="CUSTOMER",
             notify_user_id=quote.customer_id,
-            recipient_email=current_user.email,
-            recipient_name=current_user.full_name,
             link_tab="orders",
             entity_type="ORDER",
             entity_id=str(created_order["id"]),
-            cta_hint="Track fabrication milestones and print your A4 GST Invoice inside Active Orders.",
+            commit=False,
+        )
+        cust_user = db.query(User).options(joinedload(User.business_profile)).filter(User.id == quote.customer_id).first()
+        cust_label = (
+            cust_user.business_profile.company_name
+            if cust_user and cust_user.business_profile
+            else (cust_user.full_name if cust_user else current_user.full_name)
+        )
+        adv_txt = f"₹{float(payload.advance_amount_inr):,.2f} ({adv_utr or adv_mode})" if payload.advance_amount_inr else (adv_utr or "Logged")
+        wa_log = dispatch_customer_whatsapp(
+            db=db,
+            event_type="ORDER_CONFIRMED",
+            message_text=build_order_confirmed_wa_message(
+                order_number=created_order["order_number"],
+                invoice_number=created_order["invoice_number"],
+                pattern_title=quote.rfq.title if quote.rfq else f"Order {created_order['order_number']}",
+                total_inr=float(quote.total_inr),
+                advance_info=adv_txt,
+                expected_date=expected_date,
+                customer_name=cust_label,
+            ),
+            customer_id=quote.customer_id,
+            customer_name=cust_label,
+            customer_phone=cust_user.phone if cust_user else current_user.phone,
+            entity_type="ORDER",
+            entity_id=str(created_order["id"]),
             commit=True,
         )
+        created_order["whatsapp_dispatch"] = wa_log
     else:
         record_audit_and_notification(
             db=db,
@@ -649,7 +709,38 @@ async def revise_and_resend_quotation(
         .filter(Quotation.id == quote.id)
         .first()
     )
+    cust_obj = refreshed.customer if refreshed else None
+    cust_name = (
+        cust_obj.business_profile.company_name
+        if cust_obj and cust_obj.business_profile
+        else (cust_obj.full_name if cust_obj else "Valued Customer")
+    )
+    wa_log = dispatch_customer_whatsapp(
+        db=db,
+        event_type="QUOTATION_REVISED",
+        message_text=build_quotation_wa_message(
+            quote_number=quote.quote_number,
+            revision_number=quote.revision_number or 2,
+            pattern_title=quote.rfq.title if quote.rfq else f"Quotation {quote.quote_number}",
+            subtotal_inr=subtotal,
+            cgst_inr=gst["cgst_inr"],
+            sgst_inr=gst["sgst_inr"],
+            igst_inr=gst["igst_inr"],
+            tax_type=gst["tax_type"],
+            total_inr=total,
+            lead_time_days=payload.lead_time_days,
+            validity_days=rev_valid_days,
+            customer_name=cust_name,
+        ),
+        customer_id=quote.customer_id,
+        customer_name=cust_name,
+        customer_phone=cust_obj.phone if cust_obj else None,
+        entity_type="QUOTATION",
+        entity_id=str(quote.id),
+        commit=True,
+    )
     serialized = _serialize_quotation(refreshed, db.query(Company).first())
+    serialized["whatsapp_dispatch"] = wa_log
     await ws_manager.broadcast_event(
         "QUOTATION_SENT",
         {"quotation": serialized},

@@ -96,21 +96,18 @@ def record_audit_and_notification(
 
     notification: Optional[Notification] = None
     if notify_title and notify_message:
-        from app.messaging_service import dispatch_automated_message
+        from app.whatsapp_service import queue_inapp_notification
 
-        notification = dispatch_automated_message(
+        notification = queue_inapp_notification(
             db=db,
             event_type=event_type_override or action,
             title=notify_title,
             message=notify_message,
             notify_role=notify_role,
             notify_user_id=notify_user_id,
-            recipient_email=recipient_email,
-            recipient_name=recipient_name,
             link_tab=link_tab,
             entity_type=entity_type,
             entity_id=str(entity_id),
-            cta_hint=cta_hint,
             commit=False,
         )
 

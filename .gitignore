@@ -25,6 +25,7 @@ frontend/.env
 # Local Uploads & Logs
 backend/uploads/
 recordings/
+output.txt
 *.log
 .DS_Store
 Thumbs.db

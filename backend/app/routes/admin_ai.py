@@ -34,21 +34,25 @@ from app.models import (
     Supplier,
     SystemSetting,
     User,
+    WhatsAppOutboundLog,
 )
-from app.messaging_service import (
-    dispatch_automated_message,
-    get_messaging_config,
+from app.whatsapp_service import (
+    build_wa_url,
+    dispatch_customer_whatsapp,
+    get_whatsapp_config,
     sanitize_whatsapp_number,
-    serialize_notification,
+    serialize_whatsapp_log,
+    upsert_wa_setting,
 )
 from app.schemas import (
     AIChatRequest,
     AdminResetPasswordRequest,
     CompanySettingsUpdate,
     EmployeeCreate,
-    MessagingConfigUpdate,
     SystemSettingUpdate,
     UserStatusUpdate,
+    WhatsAppConfigUpdate,
+    WhatsAppTestRequest,
 )
 from app.routes.auth import serialize_company
 from app.ws_manager import record_audit_and_notification, ws_manager
@@ -316,6 +320,7 @@ async def delete_user_account(
             {AIInteraction.user_id: None}, synchronize_session=False
         )
         db.query(Notification).filter(Notification.user_id == user.id).delete(synchronize_session=False)
+        db.query(WhatsAppOutboundLog).filter(WhatsAppOutboundLog.user_id == user.id).delete(synchronize_session=False)
         db.query(Complaint).filter(Complaint.user_id == user.id).delete(synchronize_session=False)
         db.query(Review).filter(Review.user_id == user.id).delete(synchronize_session=False)
 
@@ -425,7 +430,10 @@ def get_system_settings(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db_session),
 ):
-    rows = db.query(SystemSetting).filter(~SystemSetting.key.like("msg_%")).all()
+    rows = db.query(SystemSetting).filter(
+        ~SystemSetting.key.like("msg_%"),
+        ~SystemSetting.key.like("wa_%"),
+    ).all()
     backups = db.query(BackupLog).order_by(BackupLog.id.desc()).limit(10).all()
     return {
         "database_backend": ACTIVE_DB_BACKEND,
@@ -733,45 +741,49 @@ def download_backup_snapshot(
     )
 
 
-def _upsert_msg_setting(db: Session, key: str, value: str, description: str) -> None:
-    row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
-    if row:
-        row.value = value
-    else:
-        db.add(SystemSetting(key=key, value=value, description=description))
-
-
-@router.get("/messaging/config")
-def get_admin_messaging_config(
+@router.get("/whatsapp/config")
+def get_admin_whatsapp_config(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db_session),
 ):
-    return get_messaging_config(db, include_secrets=False)
+    return get_whatsapp_config(db, include_secrets=False)
 
 
-@router.put("/messaging/config")
-async def update_admin_messaging_config(
-    payload: MessagingConfigUpdate,
+@router.put("/whatsapp/config")
+async def update_admin_whatsapp_config(
+    payload: WhatsAppConfigUpdate,
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db_session),
 ):
     data = payload.model_dump(exclude_unset=True)
-    if "smtp_host" in data:
-        _upsert_msg_setting(db, "msg_smtp_host", (data["smtp_host"] or "").strip(), "SMTP server hostname")
-    if "smtp_port" in data and data["smtp_port"] is not None:
-        _upsert_msg_setting(db, "msg_smtp_port", str(int(data["smtp_port"])), "SMTP server port")
-    if "smtp_user" in data:
-        _upsert_msg_setting(db, "msg_smtp_user", (data["smtp_user"] or "").strip(), "SMTP username")
-    if "smtp_pass" in data and data["smtp_pass"] is not None and data["smtp_pass"].strip() != "":
-        _upsert_msg_setting(db, "msg_smtp_pass", data["smtp_pass"].strip(), "SMTP password secret")
-    if "smtp_from" in data:
-        _upsert_msg_setting(db, "msg_smtp_from", (data["smtp_from"] or "").strip(), "SMTP From address")
-    if "webhook_url" in data:
-        _upsert_msg_setting(db, "msg_webhook_url", (data["webhook_url"] or "").strip(), "WhatsApp / ERP webhook URL")
-    if "email_enabled" in data and data["email_enabled"] is not None:
-        _upsert_msg_setting(db, "msg_email_enabled", "true" if data["email_enabled"] else "false", "Enable automated SMTP email")
-    if "webhook_enabled" in data and data["webhook_enabled"] is not None:
-        _upsert_msg_setting(db, "msg_webhook_enabled", "true" if data["webhook_enabled"] else "false", "Enable webhook dispatch")
+    if "auto_send_enabled" in data and data["auto_send_enabled"] is not None:
+        upsert_wa_setting(
+            db,
+            "wa_auto_send_enabled",
+            "true" if data["auto_send_enabled"] else "false",
+            "Enable automatic Meta/Gateway WhatsApp API dispatch",
+        )
+    if "meta_phone_number_id" in data:
+        upsert_wa_setting(
+            db,
+            "wa_meta_phone_number_id",
+            (data["meta_phone_number_id"] or "").strip(),
+            "Meta WhatsApp Cloud API Phone Number ID",
+        )
+    if "meta_access_token" in data and data["meta_access_token"] is not None and data["meta_access_token"].strip() != "":
+        upsert_wa_setting(
+            db,
+            "wa_meta_access_token",
+            data["meta_access_token"].strip(),
+            "Meta WhatsApp Cloud API Access Token secret",
+        )
+    if "custom_gateway_url" in data:
+        upsert_wa_setting(
+            db,
+            "wa_custom_gateway_url",
+            (data["custom_gateway_url"] or "").strip(),
+            "Optional Custom WhatsApp API Gateway URL",
+        )
 
     db.commit()
     record_audit_and_notification(
@@ -779,48 +791,52 @@ async def update_admin_messaging_config(
         actor_id=current_user.id,
         actor_email=current_user.email,
         actor_role="ADMIN",
-        action="MESSAGING_CONFIG_UPDATED",
+        action="WHATSAPP_CONFIG_UPDATED",
         entity_type="SYSTEM_SETTING",
-        entity_id="messaging",
-        details={"updated_keys": [k for k in data.keys() if k != "smtp_pass"]},
+        entity_id="whatsapp",
+        details={"updated_keys": [k for k in data.keys() if k != "meta_access_token"]},
     )
-    return get_messaging_config(db, include_secrets=False)
+    return get_whatsapp_config(db, include_secrets=False)
 
 
-@router.get("/messaging/logs")
-def list_automated_dispatch_logs(
+@router.get("/whatsapp/logs")
+def list_whatsapp_outbound_logs(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db_session),
 ):
-    rows = db.query(Notification).order_by(Notification.id.desc()).limit(40).all()
-    return [serialize_notification(n) for n in rows]
+    rows = db.query(WhatsAppOutboundLog).order_by(WhatsAppOutboundLog.id.desc()).limit(50).all()
+    return [serialize_whatsapp_log(r) for r in rows]
 
 
-@router.post("/messaging/test")
-async def send_test_automated_message(
+@router.post("/whatsapp/test")
+async def test_whatsapp_dispatch(
+    payload: WhatsAppTestRequest,
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db_session),
 ):
-    notif = dispatch_automated_message(
+    digits = sanitize_whatsapp_number(payload.mobile_number)
+    if not digits or len(digits) < 10:
+        raise HTTPException(status_code=400, detail="Enter a valid 10-digit WhatsApp mobile number")
+    test_text = (
+        "*Khodel Pattern Craft (Odhav G.I.D.C., Ahmedabad)*\n"
+        "*Test WhatsApp Automation Dispatch*\n\n"
+        "This is a verified test alert from KPC Workshop ERP.\n"
+        "Customer milestone updates (RFQ, Quote, Order, Start, Ready, Dispatch) are active.\n"
+        "Portal: https://khodal-pattern.vercel.app"
+    )
+    wa_log = dispatch_customer_whatsapp(
         db=db,
         event_type="SYSTEM_TEST",
-        title="Automated Messaging System Verified",
-        message=(
-            f"Test automated dispatch triggered by {current_user.full_name} "
-            f"at Odhav G.I.D.C. Plant Command."
-        ),
-        notify_role="ADMIN",
-        notify_user_id=current_user.id,
-        recipient_email=current_user.email,
-        recipient_name=current_user.full_name,
-        link_tab="audit",
+        message_text=test_text,
+        customer_id=None,
+        customer_name="Test Recipient",
+        customer_phone=digits,
         entity_type="SYSTEM",
         entity_id="TEST",
-        cta_hint="In-App Bell + configured Email/Webhook pipelines are active.",
         commit=True,
     )
-    ws_manager.bump_sync("SYSTEM_TEST")
-    return serialize_notification(notif)
+    ws_manager.bump_sync("WHATSAPP_TEST")
+    return wa_log
 
 
 @router.post("/ai-chat")

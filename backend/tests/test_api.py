@@ -1409,7 +1409,7 @@ def test_ca_grade_gst_interstate_vs_intrastate_and_storage(client):
 
 
 def test_phase2_backup_export_employee_confidentiality_and_media_uniqueness(client: TestClient):
-    from app import notifications_service
+    from app import whatsapp_service
 
     admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
     emp_token = _login(client, "employee@khodelpattern.com", "Emp@123")
@@ -1512,9 +1512,10 @@ def test_phase2_backup_export_employee_confidentiality_and_media_uniqueness(clie
     for forbidden_key in ("total_inr", "subtotal_inr", "total_amount_inr", "unit_price_inr", "gst_inr", "cgst_inr", "igst_inr"):
         assert forbidden_key not in job
 
-    # 4. SMTP Optional Notification Service safe no-op when unconfigured
-    assert notifications_service.is_smtp_configured() is False
-    assert notifications_service.send_transactional_email("test@example.com", "Subject", "<p>Hi</p>") is False
+    # 4. Dual-Mode WhatsApp Automation defaults cleanly to Rs.0 1-Click Free Mode
+    cfg_default = whatsapp_service.get_whatsapp_config()
+    assert cfg_default["mode"] == "FREE_1_CLICK_BRIDGE"
+    assert cfg_default["api_ready"] is False
 
 
 def test_schema_version_short_circuit_and_fast_login_benchmark(client):
@@ -1782,7 +1783,7 @@ def test_login_rate_limit_hero_carousel_and_wood_deduplication_v6(client):
     from app import main as app_main
     from app.routes.auth import clear_login_rate_limits
 
-    assert app_main.DB_SCHEMA_VERSION == "2026.12.v12"
+    assert app_main.DB_SCHEMA_VERSION == "2026.12.v13"
     clear_login_rate_limits()
 
     # 1. Brute-force rate limiter: 8 failed attempts -> 401, 9th -> 429 Too Many Requests
@@ -2868,22 +2869,69 @@ def test_automated_messaging_all_7_triggers_and_bell_controls(client: TestClient
     assert client.delete("/api/billing/notifications/clear", headers=cust_hdr).status_code == 200
     assert client.get("/api/billing/notifications", headers=cust_hdr).json() == []
 
-    # Admin Messaging Config + Test + Logs remain intact even after customer clears bell!
+    # Admin Dual-Mode WhatsApp Automation (Mode 1: Rs.0 Free Bridge + Mode 2: Meta Auto-API)
+    wa_logs = client.get("/api/admin/whatsapp/logs", headers=admin_hdr).json()
+    logged_events = {w["event_type"] for w in wa_logs}
+    for expected_evt in ("RFQ_SUBMITTED", "QUOTATION_SENT", "ORDER_CONFIRMED", "WORK_STARTED", "WORK_COMPLETED", "ORDER_DISPATCHED", "SUPPORT_REPLY"):
+        assert expected_evt in logged_events, f"Missing WhatsApp log event: {expected_evt}"
+    for w in wa_logs:
+        assert w["wa_url"].startswith("https://wa.me/")
+        assert "*Khodel Pattern Craft (Odhav G.I.D.C., Ahmedabad)*" in w["message_text"]
+
+    # Verify Mode 1 default test dispatch -> READY_1_CLICK_FREE with pre-encoded wa.me link
+    r_wa_test1 = client.post("/api/admin/whatsapp/test", headers=admin_hdr, json={"mobile_number": "99792 31737"})
+    assert r_wa_test1.status_code == 200, r_wa_test1.text
+    wa1 = r_wa_test1.json()
+    assert wa1["status"] == "READY_1_CLICK_FREE"
+    assert wa1["customer_phone"] == "919979231737"
+    assert wa1["wa_url"].startswith("https://wa.me/919979231737?text=")
+
+    # Verify Mode 2 Auto-Send via mocked Meta Cloud API
     r_cfg_put = client.put(
-        "/api/admin/messaging/config",
+        "/api/admin/whatsapp/config",
         headers=admin_hdr,
-        json={"smtp_host": "smtp.example.org", "smtp_port": 587, "smtp_user": "erp@kpc.in", "email_enabled": True, "webhook_enabled": False},
+        json={
+            "auto_send_enabled": True,
+            "meta_phone_number_id": "104928374651920",
+            "meta_access_token": "EAA-TEST-META-SECRET",
+        },
     )
     assert r_cfg_put.status_code == 200, r_cfg_put.text
-    assert r_cfg_put.json()["smtp_host"] == "smtp.example.org"
+    cfg_json = r_cfg_put.json()
+    assert cfg_json["api_ready"] is True
+    assert cfg_json["mode"] == "AUTO_API"
+    assert cfg_json["has_meta_token"] is True
+    assert "meta_access_token" not in cfg_json
 
-    r_test_msg = client.post("/api/admin/messaging/test", headers=admin_hdr)
-    assert r_test_msg.status_code == 200, r_test_msg.text
-    assert r_test_msg.json()["event_type"] == "SYSTEM_TEST"
+    # Secret token must never leak in /api/admin/settings
+    sys_settings = client.get("/api/admin/settings", headers=admin_hdr).json()["settings"]
+    assert all(not s["key"].startswith("wa_") for s in sys_settings)
 
-    logs = client.get("/api/admin/messaging/logs", headers=admin_hdr).json()
-    assert len(logs) >= 6
-    assert any(l["event_type"] == "ORDER_DISPATCHED" for l in logs)
+    import httpx
+    captured_posts = []
+
+    class _FakeResp:
+        status_code = 200
+        text = '{"messages":[{"id":"wamid.test123"}]}'
+
+    orig_post = httpx.post
+    try:
+        def _fake_post(url, **kwargs):
+            captured_posts.append((url, kwargs))
+            return _FakeResp()
+
+        httpx.post = _fake_post
+        r_wa_test2 = client.post("/api/admin/whatsapp/test", headers=admin_hdr, json={"mobile_number": "+91 98250-11223"})
+        assert r_wa_test2.status_code == 200, r_wa_test2.text
+        wa2 = r_wa_test2.json()
+        assert wa2["status"] == "AUTO_SENT_API"
+        assert wa2["customer_phone"] == "919825011223"
+        assert len(captured_posts) == 1
+        assert captured_posts[0][0] == "https://graph.facebook.com/v20.0/104928374651920/messages"
+        assert captured_posts[0][1]["json"]["to"] == "919825011223"
+    finally:
+        httpx.post = orig_post
+        client.put("/api/admin/whatsapp/config", headers=admin_hdr, json={"auto_send_enabled": False})
 
 
 def test_inventory_edit_delete_po_receive_and_whatsapp_sanitizer(client: TestClient):

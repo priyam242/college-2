@@ -3,7 +3,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, get_optional_user, require_roles
 from app.database import get_db_session
-from app.messaging_service import dispatch_automated_message, serialize_notification
+from app.whatsapp_service import (
+    build_support_reply_wa_message,
+    dispatch_customer_whatsapp,
+    queue_inapp_notification,
+    serialize_notification,
+)
 from app.models import (
     Company,
     Complaint,
@@ -266,7 +271,7 @@ async def create_inquiry(
     db.add(inq)
     db.commit()
     db.refresh(inq)
-    dispatch_automated_message(
+    queue_inapp_notification(
         db=db,
         event_type="SUPPORT_TICKET",
         title=f"New Customer Inquiry: {inq.subject}",
@@ -317,8 +322,29 @@ async def reply_inquiry(
         notify_message=f"Khodel Pattern Craft replied ({inq.status}): {payload.admin_reply}",
         link_tab="support",
     )
+    target_phone = inq.phone
+    if not target_phone and target_user_id:
+        tu = db.query(User).filter(User.id == target_user_id).first()
+        if tu:
+            target_phone = tu.phone
+    wa_log = dispatch_customer_whatsapp(
+        db=db,
+        event_type="SUPPORT_REPLY",
+        message_text=build_support_reply_wa_message(
+            ticket_ref=f"Inquiry #{inq.id}: {inq.subject}",
+            reply_text=payload.admin_reply,
+            status_label=inq.status,
+            customer_name=inq.name,
+        ),
+        customer_id=target_user_id,
+        customer_name=inq.name,
+        customer_phone=target_phone,
+        entity_type="INQUIRY",
+        entity_id=str(inq.id),
+        commit=True,
+    )
     await ws_manager.broadcast_event("INQUIRY_UPDATED", {"id": inq.id}, target_roles=["ADMIN", "CUSTOMER"])
-    return {"id": inq.id, "status": inq.status, "admin_reply": inq.admin_reply}
+    return {"id": inq.id, "status": inq.status, "admin_reply": inq.admin_reply, "whatsapp_dispatch": wa_log}
 
 
 @router.get("/complaints")
@@ -365,7 +391,7 @@ async def create_complaint(
     db.add(comp)
     db.commit()
     db.refresh(comp)
-    dispatch_automated_message(
+    queue_inapp_notification(
         db=db,
         event_type="SUPPORT_TICKET",
         title=f"New QA Support Ticket: {comp.subject}",
@@ -410,8 +436,24 @@ async def resolve_complaint(
         notify_message=f"Khodel Pattern Craft updated your ticket '{comp.subject}' ({comp.status}): {payload.resolution}",
         link_tab="support",
     )
+    wa_log = dispatch_customer_whatsapp(
+        db=db,
+        event_type="SUPPORT_REPLY",
+        message_text=build_support_reply_wa_message(
+            ticket_ref=f"QA Ticket #{comp.id}: {comp.subject}",
+            reply_text=payload.resolution,
+            status_label=comp.status,
+            customer_name=comp.user.full_name if comp.user else None,
+        ),
+        customer_id=comp.user_id,
+        customer_name=comp.user.full_name if comp.user else "Valued Customer",
+        customer_phone=comp.user.phone if comp.user else None,
+        entity_type="COMPLAINT",
+        entity_id=str(comp.id),
+        commit=True,
+    )
     await ws_manager.broadcast_event("COMPLAINT_UPDATED", {"id": comp.id}, target_roles=["ADMIN", "CUSTOMER"])
-    return {"id": comp.id, "status": comp.status, "resolution": comp.resolution}
+    return {"id": comp.id, "status": comp.status, "resolution": comp.resolution, "whatsapp_dispatch": wa_log}
 
 
 @router.get("/notifications")

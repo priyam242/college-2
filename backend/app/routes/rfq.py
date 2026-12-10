@@ -8,7 +8,11 @@ from app.auth import get_current_user, require_roles
 from app.database import get_db_session
 from app.models import AIPriceEstimate, RFQ, RFQDocument, User
 from app.storage import upload_asset_to_supabase
-from app.messaging_service import dispatch_automated_message
+from app.whatsapp_service import (
+    build_rfq_received_wa_message,
+    dispatch_customer_whatsapp,
+    queue_inapp_notification,
+)
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/rfqs", tags=["Pattern Order Inquiries & RFQs"])
@@ -239,19 +243,38 @@ async def submit_rfq(
         link_tab="rfqs",
         cta_hint="Open Customer RFQs & Quotations to review engineering specs and send an official GST quote.",
     )
-    dispatch_automated_message(
+    queue_inapp_notification(
         db=db,
         event_type="RFQ_SUBMITTED",
         title=f"Inquiry {rfq.rfq_number} Received",
         message=f"Thank you! Your pattern inquiry '{rfq.title}' ({rfq.rfq_number}) has been received by our Odhav G.I.D.C. engineering desk.",
         notify_role="CUSTOMER",
         notify_user_id=current_user.id,
-        recipient_email=current_user.email,
-        recipient_name=current_user.full_name,
         link_tab="quotes",
         entity_type="RFQ",
         entity_id=str(rfq.id),
-        cta_hint="Check My Inquiries & Quotes in your Buyer Portal once our team issues your official GST quotation.",
+        commit=False,
+    )
+    dims_summary = (
+        f"{length_mm:g} × {width_mm:g} × {height_mm:g} mm"
+        if (length_mm and width_mm and height_mm)
+        else "As per drawing / reference"
+    )
+    wa_log = dispatch_customer_whatsapp(
+        db=db,
+        event_type="RFQ_SUBMITTED",
+        message_text=build_rfq_received_wa_message(
+            rfq_number=rfq.rfq_number,
+            title=rfq.title,
+            material=rfq.material_preference,
+            dimensions_mm=dims_summary,
+            customer_name=cust_company,
+        ),
+        customer_id=current_user.id,
+        customer_name=cust_company,
+        customer_phone=current_user.phone,
+        entity_type="RFQ",
+        entity_id=str(rfq.id),
         commit=True,
     )
 
@@ -519,16 +542,41 @@ async def repeat_rfq_inquiry(
         link_tab="rfqs",
         event_type_override="RFQ_SUBMITTED",
     )
-    dispatch_automated_message(
+    queue_inapp_notification(
         db=db,
         event_type="RFQ_SUBMITTED",
         title=f"Repeat Inquiry {cloned.rfq_number} Submitted",
         message=f"Your repeat pattern inquiry {cloned.rfq_number} (cloned from {src.rfq_number}) has been submitted to KPC Engineering.",
         notify_role="CUSTOMER",
         notify_user_id=current_user.id,
-        recipient_email=current_user.email,
-        recipient_name=current_user.full_name,
         link_tab="quotes",
+        entity_type="RFQ",
+        entity_id=str(cloned.id),
+        commit=False,
+    )
+    repeat_dims = (
+        f"{cloned.length_mm:g} × {cloned.width_mm:g} × {cloned.height_mm:g} mm"
+        if (cloned.length_mm and cloned.width_mm and cloned.height_mm)
+        else "As per repeat reference"
+    )
+    cust_label = (
+        current_user.business_profile.company_name
+        if current_user.business_profile
+        else current_user.full_name
+    )
+    dispatch_customer_whatsapp(
+        db=db,
+        event_type="RFQ_SUBMITTED",
+        message_text=build_rfq_received_wa_message(
+            rfq_number=cloned.rfq_number,
+            title=cloned.title,
+            material=cloned.material_preference,
+            dimensions_mm=repeat_dims,
+            customer_name=cust_label,
+        ),
+        customer_id=current_user.id,
+        customer_name=cust_label,
+        customer_phone=current_user.phone,
         entity_type="RFQ",
         entity_id=str(cloned.id),
         commit=True,

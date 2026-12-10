@@ -36,7 +36,14 @@ from app.schemas import (
     ProductionIssueCreate,
     ProductionIssueResolve,
 )
-from app.messaging_service import dispatch_automated_message
+from app.whatsapp_service import (
+    build_order_confirmed_wa_message,
+    build_order_dispatched_wa_message,
+    build_work_completed_wa_message,
+    build_work_started_wa_message,
+    dispatch_customer_whatsapp,
+    queue_inapp_notification,
+)
 from app.ws_manager import record_audit_and_notification, ws_manager
 
 router = APIRouter(prefix="/api/orders", tags=["Orders & Production Tracking"])
@@ -492,20 +499,39 @@ async def create_admin_direct_order(
         event_type_override="JOB_ASSIGNED" if emp else "ORDER_CONFIRMED",
     )
     if emp:
-        dispatch_automated_message(
+        queue_inapp_notification(
             db=db,
             event_type="ORDER_CONFIRMED",
             title=f"Order Confirmed: {ord_num}",
             message=f"Direct order {ord_num} (Invoice {inv_num}, Total ₹{gst['total_inr']:,.2f}) created for {payload.company_name or payload.buyer_name}.",
             notify_role="CUSTOMER",
             notify_user_id=customer.id,
-            recipient_email=customer.email,
-            recipient_name=customer.full_name,
             link_tab="orders",
             entity_type="ORDER",
             entity_id=str(order.id),
-            commit=True,
+            commit=False,
         )
+    adv_txt = f"₹{adv_amt:,.2f} ({payload.advance_utr_ref or payload.advance_mode or 'Cash/Direct'})" if adv_amt > 0 else "Logged as per terms"
+    cust_display = (payload.company_name or payload.buyer_name).strip()
+    wa_log = dispatch_customer_whatsapp(
+        db=db,
+        event_type="ORDER_CONFIRMED",
+        message_text=build_order_confirmed_wa_message(
+            order_number=ord_num,
+            invoice_number=inv_num,
+            pattern_title=clean_title,
+            total_inr=float(gst["total_inr"]),
+            advance_info=adv_txt,
+            expected_date=expected_date,
+            customer_name=cust_display,
+        ),
+        customer_id=customer.id,
+        customer_name=cust_display,
+        customer_phone=payload.buyer_phone or customer.phone,
+        entity_type="ORDER",
+        entity_id=str(order.id),
+        commit=True,
+    )
     await ws_manager.broadcast_event(
         "ORDER_DIRECT_CREATED",
         {"order_id": order.id, "order_number": ord_num, "job_code": job_num},
@@ -529,6 +555,7 @@ async def create_admin_direct_order(
     res = _serialize_order(fresh_order)
     res["invoice_number"] = inv_num
     res["job_code"] = job_num
+    res["whatsapp_dispatch"] = wa_log
     return res
 
 
@@ -561,6 +588,8 @@ async def assign_production_job(
     order = (
         db.query(CustomerOrder)
         .options(
+            joinedload(CustomerOrder.customer).joinedload(User.business_profile),
+            joinedload(CustomerOrder.payments),
             joinedload(CustomerOrder.items),
             joinedload(CustomerOrder.quotation).joinedload(Quotation.rfq),
         )
@@ -722,7 +751,7 @@ async def _apply_progress_update(
         remaining_stock = stock.quantity_on_hand
         is_low_stock = stock.quantity_on_hand <= float(mat.reorder_level)
         if is_low_stock:
-            dispatch_automated_message(
+            queue_inapp_notification(
                 db=db,
                 event_type="LOW_STOCK_ALERT",
                 title=f"Low Stock Alert: {mat.name}",
@@ -734,7 +763,6 @@ async def _apply_progress_update(
                 link_tab="inventory",
                 entity_type="INVENTORY",
                 entity_id=str(mat.id),
-                cta_hint="Open Materials & Suppliers to raise an Auto-PO for replenishment.",
                 commit=False,
             )
 
@@ -827,19 +855,38 @@ async def _apply_progress_update(
             cta_hint="Open Active Orders & Jobs to schedule Dispatch & LR/Challan.",
         )
         if job.order and job.order.customer_id:
-            dispatch_automated_message(
+            queue_inapp_notification(
                 db=db,
                 event_type="WORK_COMPLETED",
                 title=f"Pattern Fabrication & QC Completed: {ord_num}",
                 message=f"Your pattern {job.title} ({ord_num}) completed fabrication and dimensional QC inspection at our Odhav workshop.",
                 notify_role="CUSTOMER",
                 notify_user_id=job.order.customer_id,
-                recipient_email=job.order.customer.email if job.order.customer else None,
-                recipient_name=job.order.customer.full_name if job.order.customer else None,
                 link_tab="orders",
                 entity_type="ORDER",
                 entity_id=str(job.order.id),
-                cta_hint="Dispatch and Delivery Challan details will appear shortly in Active Orders.",
+                commit=False,
+            )
+            cust_u = job.order.customer
+            cust_label = (
+                cust_u.business_profile.company_name
+                if cust_u and getattr(cust_u, "business_profile", None)
+                else (cust_u.full_name if cust_u else "Valued Customer")
+            )
+            dispatch_customer_whatsapp(
+                db=db,
+                event_type="WORK_COMPLETED",
+                message_text=build_work_completed_wa_message(
+                    order_number=ord_num,
+                    job_code=job.job_code,
+                    pattern_title=job.title,
+                    customer_name=cust_label,
+                ),
+                customer_id=job.order.customer_id,
+                customer_name=cust_label,
+                customer_phone=cust_u.phone if cust_u else None,
+                entity_type="ORDER",
+                entity_id=str(job.order.id),
                 commit=True,
             )
     else:
@@ -950,16 +997,36 @@ async def start_production_job(
         link_tab="production",
     )
     if job.order and job.order.customer_id:
-        dispatch_automated_message(
+        queue_inapp_notification(
             db=db,
             event_type="WORK_STARTED",
             title=f"Fabrication Started: {job.order.order_number}",
             message=f"Pattern fabrication for '{job.title}' ({job.order.order_number}) has started at our Odhav G.I.D.C. workshop.",
             notify_role="CUSTOMER",
             notify_user_id=job.order.customer_id,
-            recipient_email=job.order.customer.email if job.order.customer else None,
-            recipient_name=job.order.customer.full_name if job.order.customer else None,
             link_tab="orders",
+            entity_type="ORDER",
+            entity_id=str(job.order.id),
+            commit=False,
+        )
+        cust_u = job.order.customer
+        cust_label = (
+            cust_u.business_profile.company_name
+            if cust_u and getattr(cust_u, "business_profile", None)
+            else (cust_u.full_name if cust_u else "Valued Customer")
+        )
+        dispatch_customer_whatsapp(
+            db=db,
+            event_type="WORK_STARTED",
+            message_text=build_work_started_wa_message(
+                order_number=job.order.order_number,
+                job_code=job.job_code,
+                pattern_title=job.title,
+                customer_name=cust_label,
+            ),
+            customer_id=job.order.customer_id,
+            customer_name=cust_label,
+            customer_phone=cust_u.phone if cust_u else None,
             entity_type="ORDER",
             entity_id=str(job.order.id),
             commit=True,
@@ -1239,6 +1306,8 @@ async def create_delivery(
     order = (
         db.query(CustomerOrder)
         .options(
+            joinedload(CustomerOrder.customer).joinedload(User.business_profile),
+            joinedload(CustomerOrder.payments),
             joinedload(CustomerOrder.items),
             joinedload(CustomerOrder.quotation).joinedload(Quotation.rfq),
         )
@@ -1297,8 +1366,6 @@ async def create_delivery(
         details={"order_number": order.order_number, "challan_number": challan_no, "lr_number": payload.lr_number},
         notify_role="CUSTOMER",
         notify_user_id=order.customer_id,
-        recipient_email=order.customer.email if order.customer else None,
-        recipient_name=order.customer.full_name if order.customer else None,
         notify_title=f"Order Dispatched: {order.order_number} (LR: {payload.lr_number or challan_no})",
         notify_message=(
             f"Dispatched via {payload.transporter_name} | Vehicle: {payload.vehicle_number or 'N/A'} | "
@@ -1306,7 +1373,32 @@ async def create_delivery(
             f"Challan: {challan_no}.{bal_msg}"
         ),
         link_tab="orders",
-        cta_hint="Open Active Orders to print your Delivery Challan / Gate Pass or settle any remaining invoice balance.",
+    )
+    cust_u = order.customer
+    cust_label = (
+        cust_u.business_profile.company_name
+        if cust_u and getattr(cust_u, "business_profile", None)
+        else (cust_u.full_name if cust_u else "Valued Customer")
+    )
+    wa_log = dispatch_customer_whatsapp(
+        db=db,
+        event_type="ORDER_DISPATCHED",
+        message_text=build_order_dispatched_wa_message(
+            order_number=order.order_number,
+            challan_number=challan_no,
+            transporter_name=payload.transporter_name,
+            vehicle_number=payload.vehicle_number,
+            lr_number=payload.lr_number,
+            driver_phone=payload.driver_phone,
+            balance_due=balance_due,
+            customer_name=cust_label,
+        ),
+        customer_id=order.customer_id,
+        customer_name=cust_label,
+        customer_phone=cust_u.phone if cust_u else None,
+        entity_type="DELIVERY",
+        entity_id=str(delivery.id),
+        commit=True,
     )
 
     await ws_manager.broadcast_event(
@@ -1322,6 +1414,7 @@ async def create_delivery(
         "vehicle_number": delivery.vehicle_number,
         "driver_phone": delivery.driver_phone,
         "status": delivery.status,
+        "whatsapp_dispatch": wa_log,
     }
 
 

@@ -13,7 +13,7 @@ from app.auth import (
 )
 from app.database import get_db_session
 from app.gst_utils import resolve_place_of_supply, validate_gstin
-from app.messaging_service import dispatch_automated_message
+from app.whatsapp_service import queue_inapp_notification
 from app.models import BusinessProfile, Company, Role, SiteMediaAsset, SystemSetting, User
 from app.schemas import (
     BusinessProfileBase,
@@ -262,7 +262,7 @@ def register_customer(payload: UserRegisterRequest, db: Session = Depends(get_db
         notify_message=f"{profile.company_name} ({user.email}) registered on KPC portal.",
         link_tab="users",
     )
-    dispatch_automated_message(
+    queue_inapp_notification(
         db=db,
         event_type="WELCOME_CUSTOMER",
         title="Welcome to Khodel Pattern Craft",
@@ -272,12 +272,9 @@ def register_customer(payload: UserRegisterRequest, db: Session = Depends(get_db
         ),
         notify_role="CUSTOMER",
         notify_user_id=user.id,
-        recipient_email=user.email,
-        recipient_name=user.full_name,
         link_tab="overview",
         entity_type="USER",
         entity_id=str(user.id),
-        cta_hint="Explore the Pattern Catalogue or submit a Custom CAD Inquiry from your Buyer Portal.",
         commit=True,
     )
 
