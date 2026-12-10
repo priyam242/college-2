@@ -233,6 +233,11 @@ export default function Sidebar({
                 {role} WORKSPACE
               </div>
               <div className="text-white fw-semibold small text-truncate">{shortName}</div>
+              {user?.email && (
+                <div className="text-white-50 font-mono text-truncate" style={{ fontSize: '0.68rem' }}>
+                  {user.email}
+                </div>
+              )}
             </div>
           )}
           {collapsed && (

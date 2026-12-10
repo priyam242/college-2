@@ -519,7 +519,11 @@ export default function App() {
   };
 
   const handleNavigatePortalTab = (tabKey) => {
-    setRequestedPortalTab({ tab: tabKey, ts: Date.now() });
+    setRequestedPortalTab({
+      tab: tabKey,
+      focusId: tabKey === 'audit' ? 'admin-personal-profile' : null,
+      ts: Date.now(),
+    });
     setViewMode('portal');
     pushRouteState('portal', null, tabKey, false);
   };
@@ -561,11 +565,17 @@ export default function App() {
     return logoAsset?.image_url || null;
   }, [companyInfo, siteMedia]);
 
-  const handleUserProfileUpdated = useCallback((updatedUser) => {
-    if (!updatedUser) return;
-    const { token } = getTabAuth();
-    if (token) setTabAuth(token, updatedUser);
-    setUser(updatedUser);
+  const handleUserProfileUpdated = useCallback((updatedPayload) => {
+    if (!updatedPayload) return;
+    const nextUser =
+      updatedPayload.user ||
+      (() => {
+        const { access_token, token_type, message, user: _nested, ...rest } = updatedPayload;
+        return rest;
+      })();
+    const nextToken = updatedPayload.access_token || getTabAuth().token;
+    if (nextToken && nextUser) setTabAuth(nextToken, nextUser);
+    if (nextUser) setUser(nextUser);
   }, []);
 
   const syncedSelectedProduct = useMemo(() => {
@@ -668,6 +678,7 @@ export default function App() {
               onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
               onNotificationsSync={setNotifications}
               onCompanyUpdated={(nextCo) => setCompanyInfo(nextCo)}
+              onUserUpdated={handleUserProfileUpdated}
               sidebarCollapsed={sidebarCollapsed}
               mobileSidebarOpen={mobileSidebarOpen}
               onCloseMobileSidebar={() => setMobileSidebarOpen(false)}

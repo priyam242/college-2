@@ -18,6 +18,7 @@ from app.models import BusinessProfile, Company, Role, SiteMediaAsset, SystemSet
 from app.schemas import (
     BusinessProfileBase,
     ChangePasswordRequest,
+    SelfProfileOut,
     SelfProfileUpdate,
     TokenResponse,
     UserLoginRequest,
@@ -414,13 +415,41 @@ def update_business_profile(
     return BusinessProfileBase.model_validate(profile)
 
 
-@router.put("/profile", response_model=UserOut)
+@router.put("/profile", response_model=SelfProfileOut)
 def update_own_profile(
     payload: SelfProfileUpdate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
-    """Allow any authenticated user (Customer or Employee) to edit ONLY their own personal details."""
+    """Allow any authenticated user (Admin, Customer, or Employee) to edit ONLY their own personal details."""
+    email_changed = False
+    if payload.email is not None:
+        new_email = str(payload.email).strip().lower()
+        old_email = (current_user.email or "").strip().lower()
+        if new_email != old_email:
+            if not (payload.current_password or "").strip():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Current password is required to confirm changing your login email.",
+                )
+            if not verify_password(payload.current_password, current_user.password_hash):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Current password is incorrect.",
+                )
+            existing_user = (
+                db.query(User)
+                .filter(func.lower(User.email) == new_email, User.id != current_user.id)
+                .first()
+            )
+            if existing_user:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="This email address is already registered to another account.",
+                )
+            current_user.email = new_email
+            email_changed = True
+
     if payload.full_name is not None:
         current_user.full_name = payload.full_name.strip()
     if payload.phone is not None:
@@ -475,17 +504,30 @@ def update_own_profile(
         .filter(User.id == current_user.id)
         .first()
     )
+    role_name = refreshed.role.name if refreshed.role else "CUSTOMER"
+    new_token = create_access_token({"sub": str(refreshed.id), "role": role_name, "email": refreshed.email})
     record_audit_and_notification(
         db=db,
-        actor_id=current_user.id,
-        actor_email=current_user.email,
-        actor_role=current_user.role.name if current_user.role else "CUSTOMER",
-        action="SELF_PROFILE_UPDATED",
+        actor_id=refreshed.id,
+        actor_email=refreshed.email,
+        actor_role=role_name,
+        action="ADMIN_PROFILE_UPDATED" if role_name == "ADMIN" else "SELF_PROFILE_UPDATED",
         entity_type="USER",
-        entity_id=str(current_user.id),
-        details={"full_name": refreshed.full_name},
+        entity_id=str(refreshed.id),
+        details={
+            "full_name": refreshed.full_name,
+            "email": refreshed.email,
+            "email_changed": email_changed,
+        },
     )
-    return _serialize_user(refreshed)
+    user_out = _serialize_user(refreshed)
+    return SelfProfileOut(
+        **user_out.model_dump(),
+        access_token=new_token,
+        token_type="bearer",
+        user=user_out,
+        message="Profile updated successfully.",
+    )
 
 
 @router.post("/change-password")

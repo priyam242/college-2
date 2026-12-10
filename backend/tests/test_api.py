@@ -3087,6 +3087,113 @@ def test_comprehensive_form_and_schema_validations(client: TestClient):
     ).status_code == 200
 
 
+def test_admin_own_profile_and_email_update_with_jwt_reissue(client: TestClient):
+    """Admin can update own Full Name, Mobile, and Login Email (with current_password) and receive fresh JWT."""
+    admin_hdr = {"Authorization": f"Bearer {_login(client, 'admin@khodelpattern.com', 'Admin@123')}"}
+
+    # 1. Updating name & phone alone succeeds without current_password and returns fresh access_token
+    r_name = client.put(
+        "/api/auth/profile",
+        headers=admin_hdr,
+        json={"full_name": "Kaushikbhai Mistry (Proprietor)", "phone": "9979231738"},
+    )
+    assert r_name.status_code == 200, r_name.text
+    d_name = r_name.json()
+    assert d_name["full_name"] == "Kaushikbhai Mistry (Proprietor)"
+    assert d_name["phone"] == "+91 9979231738"
+    assert d_name["access_token"]
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {d_name['access_token']}"}).status_code == 200
+
+    # 2. Email change without current_password -> 400
+    r_no_pwd = client.put(
+        "/api/auth/profile",
+        headers=admin_hdr,
+        json={"full_name": "Kaushikbhai Mistry (Proprietor)", "email": "newowner@khodelpattern.com"},
+    )
+    assert r_no_pwd.status_code == 400
+
+    # 3. Email change with wrong current_password -> 401
+    r_bad_pwd = client.put(
+        "/api/auth/profile",
+        headers=admin_hdr,
+        json={
+            "full_name": "Kaushikbhai Mistry (Proprietor)",
+            "email": "newowner@khodelpattern.com",
+            "current_password": "WrongPassword99",
+        },
+    )
+    assert r_bad_pwd.status_code == 401
+
+    # 4. Duplicate email guard -> 400
+    r_dup = client.put(
+        "/api/auth/profile",
+        headers=admin_hdr,
+        json={
+            "full_name": "Kaushikbhai Mistry (Proprietor)",
+            "email": "employee@khodelpattern.com",
+            "current_password": "Admin@123",
+        },
+    )
+    assert r_dup.status_code == 400
+    assert "already registered" in r_dup.json()["detail"].lower()
+
+    # 5. Valid email + name + phone change issues fresh JWT, blocks old email login, allows new email on Workshop Staff tab
+    r_ok = client.put(
+        "/api/auth/profile",
+        headers=admin_hdr,
+        json={
+            "full_name": "Kaushik Owner KPC",
+            "email": "kaushik.owner@khodelpattern.com",
+            "phone": "9979231739",
+            "current_password": "Admin@123",
+        },
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    d_ok = r_ok.json()
+    new_token = d_ok["access_token"]
+    new_hdr = {"Authorization": f"Bearer {new_token}"}
+    assert d_ok["email"] == "kaushik.owner@khodelpattern.com"
+    assert d_ok["user"]["full_name"] == "Kaushik Owner KPC"
+    assert client.get("/api/auth/me", headers=new_hdr).json()["email"] == "kaushik.owner@khodelpattern.com"
+    assert client.get("/api/bootstrap/admin", headers=new_hdr).status_code == 200
+
+    # Old email can no longer log in; new email logs in via Workshop Staff (EMPLOYEE) door cleanly
+    r_old_login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@khodelpattern.com", "password": "Admin@123", "login_portal": "EMPLOYEE"},
+    )
+    assert r_old_login.status_code == 401
+    r_new_login = client.post(
+        "/api/auth/login",
+        json={"email": "kaushik.owner@khodelpattern.com", "password": "Admin@123", "login_portal": "EMPLOYEE"},
+    )
+    assert r_new_login.status_code == 200, r_new_login.text
+    assert r_new_login.json()["user"]["role_name"] == "ADMIN"
+
+    # Audit log contains ADMIN_PROFILE_UPDATED
+    logs = client.get("/api/admin/audit-logs", headers=new_hdr).json()
+    assert any(row["action"] == "ADMIN_PROFILE_UPDATED" for row in logs)
+
+    # 6. Privacy lock preserved: Admin cannot edit customer personal profile
+    users = client.get("/api/admin/users", headers=new_hdr).json()
+    cust_rec = next(u for u in users if u["email"] == "customer@khodelpattern.com")
+    assert client.put(f"/api/admin/users/{cust_rec['id']}", headers=new_hdr, json={"full_name": "Hacked"}).status_code == 403
+
+    # 7. Restore clean default Proprietor identity
+    r_restore = client.put(
+        "/api/auth/profile",
+        headers=new_hdr,
+        json={
+            "full_name": "Kaushik Mistry (Proprietor)",
+            "email": "admin@khodelpattern.com",
+            "phone": "9979231737",
+            "current_password": "Admin@123",
+        },
+    )
+    assert r_restore.status_code == 200, r_restore.text
+
+
+
 
 
 

@@ -604,6 +604,8 @@ class CompanySettingsUpdate(BaseModel):
 
 class SelfProfileUpdate(BaseModel):
     full_name: Optional[str] = Field(None, min_length=2, max_length=150)
+    email: Optional[EmailStr] = None
+    current_password: Optional[str] = Field(None, max_length=128)
     phone: Optional[str] = Field(None, max_length=50)
     department: Optional[str] = Field(None, max_length=100)
     company_name: Optional[str] = Field(None, min_length=2, max_length=150)
@@ -614,6 +616,23 @@ class SelfProfileUpdate(BaseModel):
     place_of_supply_code: Optional[str] = Field(None, max_length=10)
     place_of_supply_state: Optional[str] = Field(None, max_length=100)
 
+    @field_validator("full_name")
+    @classmethod
+    def check_self_full_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Full name must be at least 2 characters.")
+        return cleaned
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_self_email(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return v.strip().lower()
+        return v
+
     @field_validator("phone")
     @classmethod
     def check_self_phone(cls, v: Optional[str]) -> Optional[str]:
@@ -623,6 +642,13 @@ class SelfProfileUpdate(BaseModel):
     @classmethod
     def check_self_gstin(cls, v: Optional[str]) -> Optional[str]:
         return validate_gstin(v)
+
+
+class SelfProfileOut(UserOut):
+    access_token: str
+    token_type: str = "bearer"
+    user: Optional[UserOut] = None
+    message: str = "Profile updated successfully."
 
 
 class OrderCancelRequest(BaseModel):

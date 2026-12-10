@@ -262,6 +262,7 @@ export default function AdminPortal({
   onTabChange,
   onNotificationsSync,
   onCompanyUpdated,
+  onUserUpdated,
   sidebarCollapsed = false,
   mobileSidebarOpen = false,
   onCloseMobileSidebar,
@@ -315,6 +316,14 @@ export default function AdminPortal({
   const [userRoleFilter, setUserRoleFilter] = useState('ALL');
   const [resetPwdModalUser, setResetPwdModalUser] = useState(null);
   const [resetPwdValue, setResetPwdValue] = useState('');
+  const [adminProfileForm, setAdminProfileForm] = useState({
+    full_name: user?.full_name || '',
+    email: user?.email || '',
+    phone: user?.phone || '',
+    current_password: '',
+  });
+  const [savingAdminProfile, setSavingAdminProfile] = useState(false);
+  const [adminProfileFeedback, setAdminProfileFeedback] = useState({ text: '', type: 'info' });
   const [connError, setConnError] = useState(false);
   const hasLoadedRef = useRef(false);
   const lastBootstrapRef = useRef(null);
@@ -482,6 +491,15 @@ export default function AdminPortal({
   });
 
   useEffect(() => {
+    setAdminProfileForm({
+      full_name: user?.full_name || '',
+      email: user?.email || '',
+      phone: user?.phone || '',
+      current_password: '',
+    });
+  }, [user?.id, user?.full_name, user?.email, user?.phone]);
+
+  useEffect(() => {
     if (requestedTab?.tab) {
       const mapped =
         requestedTab.tab === 'orders'
@@ -490,6 +508,12 @@ export default function AdminPortal({
           ? 'dashboard'
           : requestedTab.tab;
       setTab(mapped);
+      if (requestedTab.focusId) {
+        setTimeout(() => {
+          const target = document.getElementById(requestedTab.focusId);
+          target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 90);
+      }
     }
   }, [requestedTab]);
 
@@ -3950,6 +3974,128 @@ export default function AdminPortal({
             </div>
           </div>
           <div className="col-lg-5 d-grid gap-3 align-content-start">
+            {(() => {
+              const normalizedDraftEmail = (adminProfileForm.email || '').trim().toLowerCase();
+              const currentEmail = (user?.email || '').trim().toLowerCase();
+              const isEmailChanged = Boolean(normalizedDraftEmail && normalizedDraftEmail !== currentEmail);
+              const handleSaveAdminProfile = async (e) => {
+                e.preventDefault();
+                setAdminProfileFeedback({ text: '', type: 'info' });
+                const valErr =
+                  validateMinLength(adminProfileForm.full_name, 2, 'Full Name / Title') ||
+                  validateEmailFormat(adminProfileForm.email, 'Admin Login Email') ||
+                  validateIndianPhone(adminProfileForm.phone, false, 'Personal Mobile Number') ||
+                  (isEmailChanged && !adminProfileForm.current_password.trim()
+                    ? 'Enter current password to confirm changing your login email.'
+                    : null);
+                if (valErr) {
+                  setAdminProfileFeedback({ text: valErr, type: 'danger' });
+                  return;
+                }
+                setSavingAdminProfile(true);
+                try {
+                  const res = await apiFetch('/api/auth/profile', {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                      full_name: adminProfileForm.full_name.trim(),
+                      email: normalizedDraftEmail,
+                      phone: adminProfileForm.phone.trim() || null,
+                      ...(isEmailChanged ? { current_password: adminProfileForm.current_password } : {}),
+                    }),
+                  });
+                  onUserUpdated?.(res);
+                  setAdminProfileForm((prev) => ({ ...prev, current_password: '' }));
+                  setAdminProfileFeedback({
+                    text: 'Admin account profile updated. Session refreshed seamlessly.',
+                    type: 'success',
+                  });
+                  setFeedback('My Admin Account Profile updated successfully.');
+                  await loadAll(true);
+                } catch (err) {
+                  setAdminProfileFeedback({ text: err.message || 'Unable to update profile.', type: 'danger' });
+                } finally {
+                  setSavingAdminProfile(false);
+                }
+              };
+
+              return (
+                <div id="admin-personal-profile" className="kpc-card p-3 border-kpc-cobalt">
+                  <div className="d-flex justify-content-between align-items-center mb-2">
+                    <h6 className="fw-bold text-kpc-slate mb-0">
+                      <i className="bi bi-person-badge me-2 text-kpc-cobalt"></i>
+                      My Admin Account Profile (Proprietor Login Details)
+                    </h6>
+                    <span className="badge bg-kpc-slate font-mono" style={{ fontSize: '0.68rem' }}>SELF-ONLY</span>
+                  </div>
+                  <p className="text-muted mb-2" style={{ fontSize: '0.76rem' }}>
+                    Update your own Proprietor display name, login email, and personal mobile without affecting other staff or buyer records.
+                  </p>
+                  {adminProfileFeedback.text && (
+                    <div className={`alert alert-${adminProfileFeedback.type} py-2 small mb-2`}>
+                      {adminProfileFeedback.text}
+                    </div>
+                  )}
+                  <form noValidate onSubmit={handleSaveAdminProfile} className="d-grid gap-2">
+                    <div>
+                      <label className="form-label small fw-semibold mb-1">Full Name / Title *</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        placeholder="Kaushik Mistry (Proprietor)"
+                        value={adminProfileForm.full_name}
+                        onChange={(e) => setAdminProfileForm((prev) => ({ ...prev, full_name: e.target.value }))}
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="form-label small fw-semibold mb-1">Admin Login Email *</label>
+                      <input
+                        type="email"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="owner@company.com"
+                        value={adminProfileForm.email}
+                        onChange={(e) => setAdminProfileForm((prev) => ({ ...prev, email: e.target.value }))}
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="form-label small fw-semibold mb-1">Personal Mobile Number</label>
+                      <input
+                        type="tel"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="9979231737"
+                        value={adminProfileForm.phone}
+                        onChange={(e) => setAdminProfileForm((prev) => ({ ...prev, phone: e.target.value }))}
+                      />
+                    </div>
+                    {isEmailChanged && (
+                      <div className="p-2 rounded bg-light border border-warning-subtle">
+                        <PasswordInput
+                          label="Current Password *"
+                          className="form-control form-control-sm"
+                          placeholder="Confirm password to change login email"
+                          value={adminProfileForm.current_password}
+                          onChange={(e) =>
+                            setAdminProfileForm((prev) => ({ ...prev, current_password: e.target.value }))
+                          }
+                          required
+                        />
+                        <small className="text-muted d-block mt-1" style={{ fontSize: '0.72rem' }}>
+                          Enter current password to confirm changing your login email.
+                        </small>
+                      </div>
+                    )}
+                    <button
+                      type="submit"
+                      className="btn btn-sm btn-kpc-cobalt fw-semibold mt-1"
+                      disabled={savingAdminProfile}
+                    >
+                      {savingAdminProfile ? 'Saving Profile...' : 'Save My Profile'}
+                    </button>
+                  </form>
+                </div>
+              );
+            })()}
             <ChangePasswordCard compact />
             <div className="kpc-card p-3">
               <div className="d-flex justify-content-between align-items-center mb-2">
