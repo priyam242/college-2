@@ -666,6 +666,17 @@ class WhatsAppTestRequest(BaseModel):
     mobile_number: str = Field(..., min_length=10, max_length=25)
 
 
+class WhatsAppDirectSendRequest(BaseModel):
+    mobile_number: str = Field(..., min_length=10, max_length=25)
+    message_text: str = Field(..., min_length=5, max_length=2000)
+    customer_name: Optional[str] = Field(None, max_length=150)
+    customer_id: Optional[int] = None
+
+
+class WhatsAppTemplateUpdate(BaseModel):
+    message_text: Optional[str] = Field(None, max_length=2000)
+
+
 class SiteMediaAssetOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

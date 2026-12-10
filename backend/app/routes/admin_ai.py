@@ -40,7 +40,9 @@ from app.whatsapp_service import (
     build_wa_url,
     dispatch_customer_whatsapp,
     get_whatsapp_config,
+    get_whatsapp_template,
     sanitize_whatsapp_number,
+    save_whatsapp_template,
     serialize_whatsapp_log,
     upsert_wa_setting,
 )
@@ -52,6 +54,8 @@ from app.schemas import (
     SystemSettingUpdate,
     UserStatusUpdate,
     WhatsAppConfigUpdate,
+    WhatsAppDirectSendRequest,
+    WhatsAppTemplateUpdate,
     WhatsAppTestRequest,
 )
 from app.routes.auth import serialize_company
@@ -837,6 +841,134 @@ async def test_whatsapp_dispatch(
     )
     ws_manager.bump_sync("WHATSAPP_TEST")
     return wa_log
+
+
+@router.get("/whatsapp/template")
+def get_admin_whatsapp_template(
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    return get_whatsapp_template(db)
+
+
+@router.put("/whatsapp/template")
+def update_admin_whatsapp_template(
+    payload: WhatsAppTemplateUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    tpl = save_whatsapp_template(db, payload.message_text)
+    db.commit()
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="WHATSAPP_TEMPLATE_UPDATED",
+        entity_type="SYSTEM_SETTING",
+        entity_id="wa_default_message",
+        details={"is_customized": tpl["is_customized"]},
+    )
+    return tpl
+
+
+@router.post("/whatsapp/send")
+def send_direct_customer_whatsapp(
+    payload: WhatsAppDirectSendRequest,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    digits = sanitize_whatsapp_number(payload.mobile_number)
+    if not digits or len(digits) != 12 or not digits.startswith("91") or digits[2] not in "6789":
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a valid 10-digit Indian mobile number starting with 6-9.",
+        )
+    msg_clean = (payload.message_text or "").strip()
+    if len(msg_clean) < 5:
+        raise HTTPException(status_code=400, detail="Enter at least 5 characters in the WhatsApp message.")
+
+    cust_id = payload.customer_id
+    cust_name = (payload.customer_name or "").strip()
+    if cust_id:
+        u = db.query(User).filter(User.id == cust_id).first()
+        if u and not cust_name:
+            cust_name = u.full_name
+    if not cust_name:
+        matched_user = (
+            db.query(User)
+            .filter(User.phone.isnot(None))
+            .filter(User.phone.contains(digits[2:]))
+            .first()
+        )
+        cust_name = matched_user.full_name if matched_user else "Customer"
+        if matched_user and not cust_id:
+            cust_id = matched_user.id
+
+    wa_log = dispatch_customer_whatsapp(
+        db=db,
+        event_type="DIRECT_MESSAGE",
+        message_text=msg_clean,
+        customer_id=cust_id,
+        customer_name=cust_name,
+        customer_phone=digits,
+        entity_type="DIRECT",
+        entity_id=digits,
+        initial_status="OPENED_IN_WHATSAPP",
+        commit=True,
+    )
+    ws_manager.bump_sync("WHATSAPP_DIRECT_SEND")
+    return wa_log
+
+
+@router.patch("/whatsapp/logs/{log_id}/opened")
+def mark_whatsapp_log_opened(
+    log_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    row = db.query(WhatsAppOutboundLog).filter(WhatsAppOutboundLog.id == log_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="WhatsApp message log not found")
+    if row.status == "READY_1_CLICK_FREE":
+        row.status = "OPENED_IN_WHATSAPP"
+        db.commit()
+        db.refresh(row)
+        ws_manager.bump_sync("WHATSAPP_LOG_OPENED")
+    return serialize_whatsapp_log(row)
+
+
+@router.delete("/whatsapp/logs/clear-tests")
+def clear_test_whatsapp_logs(
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    deleted = (
+        db.query(WhatsAppOutboundLog)
+        .filter(
+            (WhatsAppOutboundLog.event_type == "SYSTEM_TEST")
+            | (WhatsAppOutboundLog.customer_name == "Test Recipient")
+        )
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    ws_manager.bump_sync("WHATSAPP_LOGS_CLEARED")
+    return {"deleted_count": int(deleted or 0)}
+
+
+@router.delete("/whatsapp/logs/{log_id}")
+def delete_whatsapp_log_row(
+    log_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    row = db.query(WhatsAppOutboundLog).filter(WhatsAppOutboundLog.id == log_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="WhatsApp message log not found")
+    db.delete(row)
+    db.commit()
+    ws_manager.bump_sync("WHATSAPP_LOG_DELETED")
+    return {"deleted": True, "id": log_id}
 
 
 @router.post("/ai-chat")

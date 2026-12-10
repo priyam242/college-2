@@ -4,7 +4,12 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.auth import require_roles
 from app.database import ACTIVE_DB_BACKEND, get_db_session
-from app.whatsapp_service import get_whatsapp_config, serialize_notification, serialize_whatsapp_log
+from app.whatsapp_service import (
+    get_whatsapp_config,
+    get_whatsapp_template,
+    serialize_notification,
+    serialize_whatsapp_log,
+)
 from app.models import (
     AuditLog,
     CustomerOrder,
@@ -105,6 +110,7 @@ def bootstrap_admin_portal(
         "company": get_company_info(db=db),
         "notifications": list_notifications(current_user=current_user, db=db),
         "whatsapp_config": get_whatsapp_config(db=db, include_secrets=False),
+        "whatsapp_template": get_whatsapp_template(db=db),
         "whatsapp_logs": [serialize_whatsapp_log(w) for w in wa_rows],
         "database_backend": ACTIVE_DB_BACKEND,
         "sync_version": compute_sync_version(db),

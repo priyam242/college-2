@@ -3193,6 +3193,78 @@ def test_admin_own_profile_and_email_update_with_jwt_reissue(client: TestClient)
     assert r_restore.status_code == 200, r_restore.text
 
 
+def test_owner_whatsapp_composer_template_direct_send_cleanup_and_env_api(client: TestClient, monkeypatch):
+    admin_token = _login(client, "admin@khodelpattern.com", "Admin@123")
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+    cust_token = _login(client, "customer@khodelpattern.com", "Cust@123")
+    cust_hdr = {"Authorization": f"Bearer {cust_token}"}
+
+    # 1. Bootstrap & template endpoints return official predefined message; customers blocked (403)
+    assert client.get("/api/admin/whatsapp/template", headers=cust_hdr).status_code == 403
+    r_tpl = client.get("/api/admin/whatsapp/template", headers=admin_hdr)
+    assert r_tpl.status_code == 200, r_tpl.text
+    tpl_data = r_tpl.json()
+    assert "Khodel Pattern Craft" in tpl_data["message_text"]
+
+    # 2. Customize default message -> persists -> reset back to factory default
+    custom_msg = "Namaste! Your pattern inspection is scheduled tomorrow morning at KPC Odhav."
+    r_put_tpl = client.put("/api/admin/whatsapp/template", headers=admin_hdr, json={"message_text": custom_msg})
+    assert r_put_tpl.status_code == 200, r_put_tpl.text
+    assert r_put_tpl.json()["message_text"] == custom_msg
+    assert r_put_tpl.json()["is_customized"] is True
+
+    boot = client.get("/api/bootstrap/admin", headers=admin_hdr).json()
+    assert boot["whatsapp_template"]["message_text"] == custom_msg
+
+    r_reset_tpl = client.put("/api/admin/whatsapp/template", headers=admin_hdr, json={"message_text": ""})
+    assert r_reset_tpl.status_code == 200
+    assert r_reset_tpl.json()["is_customized"] is False
+
+    # 3. Direct send validates Indian 10-digit phone & logs DIRECT_MESSAGE cleanly
+    r_bad_phone = client.post(
+        "/api/admin/whatsapp/send",
+        headers=admin_hdr,
+        json={"mobile_number": "1234567890", "message_text": custom_msg},
+    )
+    assert r_bad_phone.status_code == 400
+
+    r_send = client.post(
+        "/api/admin/whatsapp/send",
+        headers=admin_hdr,
+        json={"mobile_number": "+91 98250-55667", "message_text": custom_msg, "customer_name": "Patel Foundry"},
+    )
+    assert r_send.status_code == 200, r_send.text
+    sent_row = r_send.json()
+    assert sent_row["event_type"] == "DIRECT_MESSAGE"
+    assert sent_row["status"] == "OPENED_IN_WHATSAPP"
+    assert sent_row["customer_phone"] == "919825055667"
+    assert sent_row["wa_url"].startswith("https://wa.me/919825055667?text=")
+
+    # 4. Milestone READY_1_CLICK_FREE log can be marked opened, and old SYSTEM_TEST rows & individual rows deleted cleanly
+    r_test_row = client.post("/api/admin/whatsapp/test", headers=admin_hdr, json={"mobile_number": "9979231737"})
+    assert r_test_row.status_code == 200
+    test_id = r_test_row.json()["id"]
+    r_patch = client.patch(f"/api/admin/whatsapp/logs/{test_id}/opened", headers=admin_hdr)
+    assert r_patch.status_code == 200
+    assert r_patch.json()["status"] == "OPENED_IN_WHATSAPP"
+
+    r_clear_tests = client.delete("/api/admin/whatsapp/logs/clear-tests", headers=admin_hdr)
+    assert r_clear_tests.status_code == 200
+    assert r_clear_tests.json()["deleted_count"] >= 1
+
+    r_del_one = client.delete(f"/api/admin/whatsapp/logs/{sent_row['id']}", headers=admin_hdr)
+    assert r_del_one.status_code == 200
+    assert r_del_one.json()["deleted"] is True
+
+    # 5. Server-only env variables (WHATSAPP_CLOUD_TOKEN & WHATSAPP_PHONE_NUMBER_ID) silently enable AUTO_API
+    from app import whatsapp_service
+    monkeypatch.setenv("WHATSAPP_PHONE_NUMBER_ID", "998877665544")
+    monkeypatch.setenv("WHATSAPP_CLOUD_TOKEN", "EAA-SERVER-ENV-TOKEN")
+    cfg_env = whatsapp_service.get_whatsapp_config()
+    assert cfg_env["api_ready"] is True
+    assert cfg_env["mode"] == "AUTO_API"
+
+
 
 
 

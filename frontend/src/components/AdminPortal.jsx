@@ -38,6 +38,43 @@ const SETTING_DISPLAY_LABELS = {
   odhav_shift_hours: 'Odhav G.I.D.C. Workshop Operating Hours',
 };
 
+const DEFAULT_WHATSAPP_TEMPLATE =
+  'Namaste from *Khodel Pattern Craft* (Odhav G.I.D.C., Ahmedabad).\n' +
+  'Thank you for connecting with us regarding your industrial foundry pattern requirement. Please review your latest quotation / order update on our portal: https://khodal-pattern.vercel.app\n' +
+  'For quick assistance, feel free to reply here.';
+
+const WA_EVENT_LABELS = {
+  SYSTEM_TEST: 'Direct Message',
+  DIRECT_MESSAGE: 'Direct Message',
+  RFQ_SUBMITTED: 'Inquiry Received',
+  QUOTATION_SENT: 'Quotation Sent',
+  QUOTATION_REVISED: 'Quotation Revised',
+  ORDER_CONFIRMED: 'Order Confirmed',
+  WORK_STARTED: 'Fabrication Started',
+  WORK_COMPLETED: 'Pattern Ready',
+  ORDER_DISPATCHED: 'Dispatch & LR Update',
+  SUPPORT_REPLY: 'Support Reply',
+};
+
+const WA_STATUS_META = {
+  AUTO_SENT_API: {
+    label: 'Auto-Sent',
+    badgeClass: 'bg-success bg-opacity-10 text-success border border-success',
+  },
+  OPENED_IN_WHATSAPP: {
+    label: 'Opened in WhatsApp',
+    badgeClass: 'bg-success bg-opacity-10 text-success border border-success',
+  },
+  READY_1_CLICK_FREE: {
+    label: 'Ready to Send',
+    badgeClass: 'bg-light text-kpc-slate border border-secondary-subtle',
+  },
+  FAILED: {
+    label: 'Send Failed',
+    badgeClass: 'bg-danger bg-opacity-10 text-danger border border-danger',
+  },
+};
+
 function formatSettingDisplay(setting) {
   if (setting.key === 'gst_rate_percent') {
     return `${setting.value}% (Intra-State Gujarat 9%+9% CGST/SGST | Inter-State 18% IGST)`;
@@ -415,21 +452,16 @@ export default function AdminPortal({
   const [resolveComplaintModal, setResolveComplaintModal] = useState(null);
   const [resolveComplaintText, setResolveComplaintText] = useState('Issue verified and corrected by KPC Quality Assurance.');
   const [resolveComplaintStatus, setResolveComplaintStatus] = useState('RESOLVED');
-  const [waConfigForm, setWaConfigForm] = useState({
-    mode: 'FREE_1_CLICK_BRIDGE',
-    auto_send_enabled: false,
-    meta_phone_number_id: '',
-    meta_access_token: '',
-    custom_gateway_url: '',
-    has_meta_token: false,
-    meta_configured: false,
-    gateway_configured: false,
-    api_ready: false,
-  });
   const [whatsappLogs, setWhatsappLogs] = useState([]);
-  const [savingWaConfig, setSavingWaConfig] = useState(false);
-  const [testingWa, setTestingWa] = useState(false);
-  const [testWaMobile, setTestWaMobile] = useState('9979231737');
+  const [waSelectedCustomerId, setWaSelectedCustomerId] = useState('');
+  const [waMobileInput, setWaMobileInput] = useState('');
+  const [waComposerName, setWaComposerName] = useState('');
+  const [waDefaultTemplate, setWaDefaultTemplate] = useState(DEFAULT_WHATSAPP_TEMPLATE);
+  const [waMessageDraft, setWaMessageDraft] = useState(DEFAULT_WHATSAPP_TEMPLATE);
+  const [waEditingMessage, setWaEditingMessage] = useState(false);
+  const [savingWaTemplate, setSavingWaTemplate] = useState(false);
+  const [sendingWaDirect, setSendingWaDirect] = useState(false);
+  const [clearingWaTests, setClearingWaTests] = useState(false);
   const [waActionBanner, setWaActionBanner] = useState(null);
   const [directOrderForm, setDirectOrderForm] = useState({
     buyer_name: '',
@@ -592,12 +624,11 @@ export default function AdminPortal({
       });
     }
     setMediaAssets(Array.isArray(boot?.media_assets) ? boot.media_assets : []);
-    if (boot?.whatsapp_config) {
-      setWaConfigForm((prev) => ({
-        ...prev,
-        ...boot.whatsapp_config,
-        meta_access_token: '',
-      }));
+    if (boot?.whatsapp_template?.message_text) {
+      setWaDefaultTemplate(boot.whatsapp_template.message_text);
+      if (!waEditingMessage) {
+        setWaMessageDraft(boot.whatsapp_template.message_text);
+      }
     }
     if (Array.isArray(boot?.whatsapp_logs)) {
       setWhatsappLogs(boot.whatsapp_logs);
@@ -1859,73 +1890,131 @@ export default function AdminPortal({
     }
   };
 
-  const handleSaveWhatsappConfig = async (e) => {
-    e.preventDefault();
-    const gwErr = validateHttpUrl(waConfigForm.custom_gateway_url, false, 'Custom WhatsApp Gateway URL');
-    if (gwErr) {
-      setFeedback(`WhatsApp Config Error: ${gwErr}`);
+  const handleSelectWaCustomer = (custId) => {
+    setWaSelectedCustomerId(custId);
+    if (!custId) {
+      setWaComposerName('');
       return;
     }
-    if (waConfigForm.auto_send_enabled) {
-      const hasMeta =
-        Boolean((waConfigForm.meta_phone_number_id || '').trim()) &&
-        Boolean((waConfigForm.meta_access_token || '').trim() || waConfigForm.has_meta_token);
-      const hasGw = Boolean((waConfigForm.custom_gateway_url || '').trim());
-      if (!hasMeta && !hasGw) {
-        setFeedback('WhatsApp Config Error: Enter Meta Phone Number ID + Access Token OR a Custom Gateway URL before enabling 100% Auto-Send.');
-        return;
-      }
-    }
-    setSavingWaConfig(true);
-    try {
-      const updated = await apiFetch('/api/admin/whatsapp/config', {
-        method: 'PUT',
-        body: JSON.stringify({
-          auto_send_enabled: Boolean(waConfigForm.auto_send_enabled),
-          meta_phone_number_id: waConfigForm.meta_phone_number_id,
-          meta_access_token: waConfigForm.meta_access_token || undefined,
-          custom_gateway_url: waConfigForm.custom_gateway_url,
-        }),
-      });
-      setWaConfigForm((prev) => ({ ...prev, ...updated, meta_access_token: '' }));
-      setFeedback(
-        updated.api_ready
-          ? 'WhatsApp Auto-Send API configuration saved & ACTIVE!'
-          : 'WhatsApp Automation settings saved (₹0 Free 1-Click WhatsApp Mode active).'
-      );
-    } catch (err) {
-      setFeedback(`WhatsApp Config Error: ${err.message}`);
-    } finally {
-      setSavingWaConfig(false);
+    const cust = usersList.find((u) => String(u.id) === String(custId));
+    if (cust) {
+      const digits = String(cust.phone || '').replace(/\D/g, '');
+      const local10 = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+      setWaMobileInput(local10);
+      setWaComposerName(cust.full_name || '');
     }
   };
 
-  const handleTestWhatsappDispatch = async (e) => {
-    if (e?.preventDefault) e.preventDefault();
-    const phoneErr = validateIndianPhone(testWaMobile, true, 'Test WhatsApp Mobile');
-    if (phoneErr) {
-      setFeedback(`WhatsApp Test Error: ${phoneErr}`);
+  const handleSaveWaDefaultTemplate = async () => {
+    const trimmed = (waMessageDraft || '').trim();
+    if (trimmed.length < 5) {
+      setFeedback('WhatsApp Error: Message must be at least 5 characters.');
       return;
     }
-    const digits = (testWaMobile || '').replace(/\D/g, '');
-    setTestingWa(true);
+    setSavingWaTemplate(true);
     try {
-      const res = await apiFetch('/api/admin/whatsapp/test', {
+      const saved = await apiFetch('/api/admin/whatsapp/template', {
+        method: 'PUT',
+        body: JSON.stringify({ message_text: trimmed }),
+      });
+      const finalMsg = saved?.message_text || trimmed;
+      setWaDefaultTemplate(finalMsg);
+      setWaMessageDraft(finalMsg);
+      setWaEditingMessage(false);
+      setFeedback('Default WhatsApp message saved!');
+    } catch (err) {
+      setFeedback(`WhatsApp Save Error: ${err.message}`);
+    } finally {
+      setSavingWaTemplate(false);
+    }
+  };
+
+  const handleResetWaDefaultTemplate = () => {
+    setWaMessageDraft(DEFAULT_WHATSAPP_TEMPLATE);
+    setFeedback('Restored standard KPC WhatsApp message wording.');
+  };
+
+  const handleSendDirectWhatsapp = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    const phoneErr = validateIndianPhone(waMobileInput, true, 'Customer Mobile Number');
+    if (phoneErr) {
+      setFeedback(`WhatsApp Error: ${phoneErr}`);
+      return;
+    }
+    const msgClean = (waMessageDraft || '').trim();
+    if (msgClean.length < 5) {
+      setFeedback('WhatsApp Error: Please enter at least 5 characters in the message box.');
+      return;
+    }
+    const digits = (waMobileInput || '').replace(/\D/g, '');
+    setSendingWaDirect(true);
+    try {
+      const res = await apiFetch('/api/admin/whatsapp/send', {
         method: 'POST',
-        body: JSON.stringify({ mobile_number: digits }),
+        body: JSON.stringify({
+          mobile_number: digits,
+          message_text: msgClean,
+          customer_id: waSelectedCustomerId ? Number(waSelectedCustomerId) : undefined,
+          customer_name: waComposerName || undefined,
+        }),
       });
       setWaActionBanner(res);
       setWhatsappLogs((prev) => [res, ...prev.filter((w) => w.id !== res.id)]);
+      setWaEditingMessage(false);
+      if (res.status !== 'AUTO_SENT_API' && res.wa_url) {
+        try {
+          window.open(res.wa_url, '_blank', 'noopener,noreferrer');
+        } catch {
+          // Popup blocker fallback handled via waActionBanner & history link
+        }
+      }
       setFeedback(
         res.status === 'AUTO_SENT_API'
-          ? `WhatsApp Test Message auto-sent via API to +${res.customer_phone}!`
-          : `WhatsApp Test Message ready for +${res.customer_phone} (₹0 Free 1-Click Mode). Click "Send Official WhatsApp" above or in the log!`
+          ? `Official WhatsApp message sent to +${res.customer_phone}!`
+          : `WhatsApp message prepared for +${res.customer_phone}. Complete send in WhatsApp or use the green button below.`
       );
       await loadAll(true);
     } catch (err) {
-      setFeedback(`WhatsApp Test Error: ${err.message}`);
+      setFeedback(`WhatsApp Error: ${err.message}`);
     } finally {
-      setTestingWa(false);
+      setSendingWaDirect(false);
+    }
+  };
+
+  const handleOpenHistoryWhatsapp = async (logRow) => {
+    if (!logRow || logRow.status !== 'READY_1_CLICK_FREE') return;
+    setWhatsappLogs((prev) =>
+      prev.map((w) => (w.id === logRow.id ? { ...w, status: 'OPENED_IN_WHATSAPP' } : w))
+    );
+    try {
+      await apiFetch(`/api/admin/whatsapp/logs/${logRow.id}/opened`, { method: 'PATCH' });
+    } catch {
+      // Non-fatal UI status update
+    }
+  };
+
+  const handleDeleteWhatsappRow = async (logId) => {
+    try {
+      await apiFetch(`/api/admin/whatsapp/logs/${logId}`, { method: 'DELETE' });
+      setWhatsappLogs((prev) => prev.filter((w) => w.id !== logId));
+      setFeedback('Removed entry from WhatsApp message history.');
+    } catch (err) {
+      setFeedback(`Delete Error: ${err.message}`);
+    }
+  };
+
+  const handleClearTestWhatsappLogs = async () => {
+    setClearingWaTests(true);
+    try {
+      const res = await apiFetch('/api/admin/whatsapp/logs/clear-tests', { method: 'DELETE' });
+      setWhatsappLogs((prev) =>
+        prev.filter((w) => w.event_type !== 'SYSTEM_TEST' && w.customer_name !== 'Test Recipient')
+      );
+      setFeedback(`Cleared ${res?.deleted_count ?? 0} old test log entries.`);
+    } catch (err) {
+      setFeedback(`Clear Test Logs Error: ${err.message}`);
+    } finally {
+      setClearingWaTests(false);
     }
   };
 
@@ -2144,7 +2233,9 @@ export default function AdminPortal({
             {waActionBanner.customer_phone && (
               <span className="font-mono text-muted ms-1">(+{waActionBanner.customer_phone})</span>
             )}
-            <span className="badge bg-white text-dark border font-mono ms-2">{waActionBanner.event_type}</span>
+            <span className="badge bg-white text-dark border ms-2">
+              {WA_EVENT_LABELS[waActionBanner.event_type] || waActionBanner.event_type}
+            </span>
           </div>
           <div className="d-flex align-items-center gap-2">
             {waActionBanner.wa_url && (
@@ -3697,7 +3788,7 @@ export default function AdminPortal({
           { key: 'gst_bank', label: 'GST, Taxation & Invoice Bank', icon: 'bi-bank' },
           {
             key: 'whatsapp',
-            label: 'WhatsApp Automation & Delivery Log',
+            label: 'WhatsApp Messaging & History',
             icon: 'bi-whatsapp',
             badge: whatsappLogs.length,
           },
@@ -4088,206 +4179,261 @@ export default function AdminPortal({
               </form>
             )}
 
-            {/* Sub-tab 4: WhatsApp Automation & 100% Full-Width Delivery Log */}
+            {/* Sub-tab 4: Owner WhatsApp Composer & Clean Message History */}
             {auditSubTab === 'whatsapp' && (
               <div className="d-grid gap-4">
                 <div className="kpc-card p-3 p-md-4">
                   <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 border-bottom pb-2 mb-3">
                     <div>
                       <h5 className="fw-bold text-kpc-slate mb-0">
-                        <i className="bi bi-whatsapp text-success me-2"></i>WhatsApp Customer Automation Settings
+                        <i className="bi bi-whatsapp text-success me-2"></i>Send WhatsApp Message to Customer
                       </h5>
                       <small className="text-muted">
-                        Official KPC WhatsApp updates across RFQ, Quote, Order, Start, Ready &amp; Dispatch.
+                        Enter a customer mobile number or pick a registered customer, review the message, and send directly on WhatsApp.
                       </small>
                     </div>
-                    <span className={`badge font-mono ${waConfigForm.api_ready ? 'bg-success' : 'bg-warning text-dark'}`}>
-                      {waConfigForm.api_ready ? 'Auto-API Active' : '₹0 Free 1-Click Mode'}
-                    </span>
                   </div>
 
-                  <div className="row g-4 align-items-start">
-                    <div className="col-lg-7">
-                      <form noValidate onSubmit={handleSaveWhatsappConfig} className="row g-2 small">
-                        <div className="col-12 d-flex align-items-center gap-2 mb-1">
-                          <input
-                            type="checkbox"
-                            id="kpcWaAutoSend"
-                            className="form-check-input"
-                            checked={Boolean(waConfigForm.auto_send_enabled)}
-                            onChange={(e) => setWaConfigForm({ ...waConfigForm, auto_send_enabled: e.target.checked })}
-                          />
-                          <label htmlFor="kpcWaAutoSend" className="form-check-label fw-semibold">
-                            Enable 100% Auto-Send via WhatsApp API
-                          </label>
-                        </div>
-                        <div className="col-md-6">
-                          <label className="form-label fw-semibold mb-1">Meta WhatsApp Phone Number ID</label>
-                          <input
-                            type="text"
-                            className="form-control form-control-sm font-mono"
-                            placeholder="e.g. 104928374651920 (Optional for ₹0 Mode)"
-                            value={waConfigForm.meta_phone_number_id}
-                            onChange={(e) => setWaConfigForm({ ...waConfigForm, meta_phone_number_id: e.target.value })}
-                          />
-                        </div>
-                        <div className="col-md-6">
-                          <label className="form-label fw-semibold mb-1">
-                            Meta Cloud API Access Token {waConfigForm.has_meta_token ? '(Configured)' : ''}
-                          </label>
-                          <PasswordInput
-                            value={waConfigForm.meta_access_token}
-                            onChange={(e) => setWaConfigForm({ ...waConfigForm, meta_access_token: e.target.value })}
-                            placeholder={waConfigForm.has_meta_token ? 'Leave blank to keep existing token' : 'Optional Meta Bearer token'}
-                            autoComplete="new-password"
-                          />
-                        </div>
-                        <div className="col-md-8">
-                          <label className="form-label fw-semibold mb-1">Custom WhatsApp Gateway URL (Optional)</label>
-                          <input
-                            type="url"
-                            className="form-control form-control-sm font-mono"
-                            placeholder="https://your-gateway.example/send-whatsapp"
-                            value={waConfigForm.custom_gateway_url}
-                            onChange={(e) => setWaConfigForm({ ...waConfigForm, custom_gateway_url: e.target.value })}
-                          />
-                        </div>
-                        <div className="col-md-4 d-flex align-items-end">
-                          <button type="submit" className="btn btn-sm btn-kpc-cobalt fw-semibold w-100" disabled={savingWaConfig}>
-                            <i className="bi bi-save me-1"></i>
-                            {savingWaConfig ? 'Saving...' : 'Save WhatsApp Settings'}
-                          </button>
-                        </div>
-                      </form>
-                    </div>
-
-                    <div className="col-lg-5 d-grid gap-3">
-                      <div
-                        className={`p-3 rounded border small ${
-                          waConfigForm.api_ready
-                            ? 'bg-success bg-opacity-10 border-success text-success'
-                            : 'bg-light border-secondary-subtle text-dark'
-                        }`}
-                      >
-                        {waConfigForm.api_ready ? (
-                          <>
-                            <i className="bi bi-check-circle-fill me-1"></i>
-                            <strong>100% Click-Free WhatsApp Auto-Send Active:</strong> Customer milestones automatically dispatch via WhatsApp API (with 1-click fallback link saved below).
-                          </>
-                        ) : (
-                          <>
-                            <i className="bi bi-info-circle-fill text-kpc-cobalt me-1"></i>
-                            Currently active in <strong>₹0 Free 1-Click WhatsApp Mode</strong>. Paste your Meta WhatsApp API keys anytime to enable background auto-sending.
-                          </>
-                        )}
-                      </div>
-
-                      <form noValidate onSubmit={handleTestWhatsappDispatch} className="small">
-                        <label className="form-label fw-bold text-kpc-slate mb-1">
-                          <i className="bi bi-send-check text-success me-1"></i>Test WhatsApp Dispatch
+                  <form noValidate onSubmit={handleSendDirectWhatsapp} className="d-grid gap-3">
+                    <div className="row g-3 align-items-end">
+                      <div className="col-md-6">
+                        <label className="form-label fw-semibold small mb-1" htmlFor="kpcWaPhoneInput">
+                          Customer Mobile Number <span className="text-danger">*</span>
                         </label>
-                        <div className="input-group input-group-sm">
-                          <span className="input-group-text font-mono">+91</span>
+                        <div className="input-group">
+                          <span className="input-group-text font-mono bg-light fw-semibold">+91</span>
                           <input
+                            id="kpcWaPhoneInput"
                             type="tel"
+                            maxLength={15}
                             className="form-control font-mono"
-                            placeholder="10-digit mobile number"
-                            value={testWaMobile}
-                            onChange={(e) => setTestWaMobile(e.target.value)}
+                            placeholder="Enter 10-digit customer mobile number"
+                            value={waMobileInput}
+                            onChange={(e) => {
+                              setWaMobileInput(e.target.value);
+                              if (waSelectedCustomerId) setWaSelectedCustomerId('');
+                            }}
                           />
+                        </div>
+                      </div>
+                      <div className="col-md-6">
+                        <label className="form-label fw-semibold small mb-1" htmlFor="kpcWaCustomerSelect">
+                          Select Registered Customer (Optional)
+                        </label>
+                        <select
+                          id="kpcWaCustomerSelect"
+                          className="form-select"
+                          value={waSelectedCustomerId}
+                          onChange={(e) => handleSelectWaCustomer(e.target.value)}
+                        >
+                          <option value="">-- Choose Registered Customer --</option>
+                          {usersList
+                            .filter((u) => (u.role_name || u.role || '').toUpperCase() === 'CUSTOMER')
+                            .map((c) => {
+                              const rawDigits = String(c.phone || '').replace(/\D/g, '');
+                              const display10 =
+                                rawDigits.length === 12 && rawDigits.startsWith('91')
+                                  ? rawDigits.slice(2)
+                                  : rawDigits;
+                              return (
+                                <option key={c.id} value={c.id}>
+                                  {c.full_name} {display10 ? `(+91 ${display10})` : '(No Phone Saved)'}
+                                </option>
+                              );
+                            })}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                        <label className="form-label fw-semibold small mb-0" htmlFor="kpcWaMessageBox">
+                          Official Predefined Message
+                        </label>
+                        <div className="d-flex flex-wrap align-items-center gap-2">
+                          {waEditingMessage && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-primary py-0 px-2"
+                                disabled={savingWaTemplate}
+                                onClick={handleSaveWaDefaultTemplate}
+                              >
+                                <i className="bi bi-bookmark-check me-1"></i>
+                                {savingWaTemplate ? 'Saving...' : 'Save as Default Message'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary py-0 px-2"
+                                onClick={handleResetWaDefaultTemplate}
+                              >
+                                <i className="bi bi-arrow-counterclockwise me-1"></i>Reset
+                              </button>
+                            </>
+                          )}
                           <button
-                            type="submit"
-                            className="btn btn-success fw-semibold text-nowrap"
-                            disabled={testingWa}
+                            type="button"
+                            className={`btn btn-sm py-0 px-2 fw-semibold ${
+                              waEditingMessage ? 'btn-dark' : 'btn-outline-dark'
+                            }`}
+                            onClick={() => setWaEditingMessage((prev) => !prev)}
                           >
-                            <i className="bi bi-whatsapp me-1"></i>
-                            {testingWa ? 'Testing...' : 'Test Dispatch'}
+                            <i className={`bi ${waEditingMessage ? 'bi-lock-fill' : 'bi-pencil-square'} me-1`}></i>
+                            {waEditingMessage ? 'Done Editing' : 'Edit Message'}
                           </button>
                         </div>
-                      </form>
+                      </div>
+                      <textarea
+                        id="kpcWaMessageBox"
+                        rows={4}
+                        readOnly={!waEditingMessage}
+                        className={`form-control small ${
+                          waEditingMessage ? 'bg-white border-primary' : 'bg-light text-dark'
+                        }`}
+                        value={waMessageDraft}
+                        onChange={(e) => setWaMessageDraft(e.target.value)}
+                      />
+                      <div className="d-flex justify-content-between align-items-center mt-1">
+                        <small className="text-muted">
+                          {waEditingMessage
+                            ? 'Editing unlocked — customize wording for this message or click "Save as Default Message".'
+                            : 'Predefined message locked to avoid accidental edits. Click "Edit Message" to customize.'}
+                        </small>
+                        <small className="text-muted font-mono">{waMessageDraft.length} chars</small>
+                      </div>
                     </div>
-                  </div>
+
+                    <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-1">
+                      <button
+                        type="submit"
+                        className="btn btn-success fw-semibold px-4"
+                        disabled={sendingWaDirect}
+                      >
+                        <i className="bi bi-whatsapp me-2"></i>
+                        {sendingWaDirect ? 'Sending...' : 'Send'}
+                      </button>
+                      {waMessageDraft !== waDefaultTemplate && !waEditingMessage && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-link text-muted text-decoration-none p-0"
+                          onClick={() => setWaMessageDraft(waDefaultTemplate)}
+                        >
+                          Revert to saved default message
+                        </button>
+                      )}
+                    </div>
+                  </form>
                 </div>
 
-                {/* 100% Full-Width Delivery Log */}
+                {/* 100% Full-Width Clean WhatsApp Message History */}
                 <div className="kpc-card p-3 p-md-4">
                   <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
                     <h5 className="fw-bold text-kpc-slate mb-0">
                       <i className="bi bi-whatsapp text-success me-2"></i>
-                      WhatsApp Outbound Delivery Log ({whatsappLogs.length})
+                      WhatsApp Message History ({whatsappLogs.length})
                     </h5>
-                    <span className="badge bg-light text-kpc-slate border font-mono">Customer Milestone Ledger</span>
+                    <div className="d-flex align-items-center gap-2">
+                      {whatsappLogs.some(
+                        (w) => w.event_type === 'SYSTEM_TEST' || w.customer_name === 'Test Recipient'
+                      ) && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-danger py-1 px-2"
+                          disabled={clearingWaTests}
+                          onClick={handleClearTestWhatsappLogs}
+                        >
+                          <i className="bi bi-trash me-1"></i>
+                          {clearingWaTests ? 'Clearing...' : 'Clear Test Logs'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="table-responsive">
                     <table className="table table-sm table-hover align-middle small mb-0">
                       <thead className="table-light">
                         <tr>
-                          <th style={{ minWidth: '140px' }}>Customer</th>
-                          <th style={{ minWidth: '140px' }}>Event</th>
+                          <th style={{ minWidth: '150px' }}>Customer</th>
+                          <th style={{ minWidth: '140px' }}>Message Type</th>
                           <th style={{ minWidth: '280px' }}>Message Preview</th>
-                          <th style={{ minWidth: '125px' }}>Status</th>
+                          <th style={{ minWidth: '130px' }}>Status</th>
                           <th style={{ minWidth: '145px' }}>Time</th>
-                          <th style={{ minWidth: '150px' }}>Action</th>
+                          <th style={{ minWidth: '190px' }}>Action</th>
                         </tr>
                       </thead>
                       <tbody>
                         {whatsappLogs.length === 0 ? (
                           <tr>
                             <td colSpan="6" className="text-center text-muted py-4">
-                              No customer WhatsApp dispatches logged yet. Use &quot;Test Dispatch&quot; or submit an RFQ / Quote to test!
+                              No WhatsApp messages sent yet. Enter a customer mobile number above and click &quot;Send&quot;.
                             </td>
                           </tr>
                         ) : (
-                          whatsappLogs.map((w) => (
-                            <tr key={w.id}>
-                              <td>
-                                <div className="fw-semibold text-kpc-slate">{w.customer_name}</div>
-                                <small className="text-muted font-mono">{w.customer_phone ? `+${w.customer_phone}` : 'Contact Picker'}</small>
-                              </td>
-                              <td>
-                                <span className="badge bg-kpc-slate font-mono">{w.event_type}</span>
-                              </td>
-                              <td>
-                                <div className="text-muted" style={{ fontSize: '0.78rem' }}>
-                                  {w.message_preview}
-                                </div>
-                                {w.error_detail && (
-                                  <small className="text-danger d-block" style={{ fontSize: '0.72rem' }}>
-                                    {w.error_detail}
+                          whatsappLogs.map((w) => {
+                            const statusMeta = WA_STATUS_META[w.status] || {
+                              label: w.status || 'Ready to Send',
+                              badgeClass: 'bg-light text-dark border',
+                            };
+                            const eventLabel = WA_EVENT_LABELS[w.event_type] || 'Customer Update';
+                            return (
+                              <tr key={w.id}>
+                                <td>
+                                  <div className="fw-semibold text-kpc-slate">
+                                    {w.customer_name === 'Test Recipient' ? 'Customer Check' : w.customer_name}
+                                  </div>
+                                  <small className="text-muted font-mono">
+                                    {w.customer_phone ? `+${w.customer_phone}` : 'Contact Picker'}
                                   </small>
-                                )}
-                              </td>
-                              <td>
-                                <span
-                                  className={`badge font-mono ${
-                                    w.status === 'AUTO_SENT_API'
-                                      ? 'bg-success bg-opacity-10 text-success border border-success'
-                                      : w.status === 'FAILED'
-                                      ? 'bg-danger bg-opacity-10 text-danger border border-danger'
-                                      : 'bg-warning bg-opacity-10 text-dark border border-warning'
-                                  }`}
-                                  style={{ fontSize: '0.7rem' }}
-                                >
-                                  {w.status}
-                                </span>
-                              </td>
-                              <td className="text-muted font-mono text-nowrap" style={{ fontSize: '0.75rem' }}>
-                                {w.created_at ? new Date(w.created_at).toLocaleString('en-IN') : ''}
-                              </td>
-                              <td className="text-nowrap">
-                                {w.wa_url && (
-                                  <a
-                                    href={w.wa_url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="btn btn-sm btn-success fw-semibold text-nowrap px-3"
-                                  >
-                                    <i className="bi bi-whatsapp me-1"></i>Send WhatsApp
-                                  </a>
-                                )}
-                              </td>
-                            </tr>
-                          ))
+                                </td>
+                                <td>
+                                  <span className="badge bg-light text-kpc-slate border fw-semibold">
+                                    {eventLabel}
+                                  </span>
+                                </td>
+                                <td>
+                                  <div className="text-muted" style={{ fontSize: '0.78rem' }}>
+                                    {w.message_preview}
+                                  </div>
+                                  {w.error_detail && (
+                                    <small className="text-danger d-block" style={{ fontSize: '0.72rem' }}>
+                                      {w.error_detail}
+                                    </small>
+                                  )}
+                                </td>
+                                <td>
+                                  <span className={`badge ${statusMeta.badgeClass}`} style={{ fontSize: '0.72rem' }}>
+                                    {statusMeta.label}
+                                  </span>
+                                </td>
+                                <td className="text-muted font-mono text-nowrap" style={{ fontSize: '0.75rem' }}>
+                                  {w.created_at ? new Date(w.created_at).toLocaleString('en-IN') : ''}
+                                </td>
+                                <td className="text-nowrap">
+                                  <div className="d-flex align-items-center gap-2">
+                                    {w.wa_url && (
+                                      <a
+                                        href={w.wa_url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        onClick={() => handleOpenHistoryWhatsapp(w)}
+                                        className="btn btn-sm btn-success fw-semibold text-nowrap px-3"
+                                      >
+                                        <i className="bi bi-whatsapp me-1"></i>Send WhatsApp
+                                      </a>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-outline-danger"
+                                      title="Delete log row"
+                                      aria-label={`Delete WhatsApp log ${w.id}`}
+                                      onClick={() => handleDeleteWhatsappRow(w.id)}
+                                    >
+                                      <i className="bi bi-trash"></i>
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
                         )}
                       </tbody>
                     </table>
