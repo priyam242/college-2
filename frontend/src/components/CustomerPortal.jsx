@@ -11,7 +11,15 @@ import {
 import { apiBootstrapOnce, apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { validateCadFiles } from '../utils/imageCompressor';
-import { validateIndianPhone } from '../utils/validators';
+import {
+  validateGSTINFormat,
+  validateHttpUrl,
+  validateIndianPhone,
+  validateIndianPincode,
+  validateMinLength,
+  validateNumberRange,
+  validatePANFormat,
+} from '../utils/validators';
 import InvoiceModal from './InvoiceModal';
 import ChallanModal from './ChallanModal';
 import CADPreviewModal from './CADPreviewModal';
@@ -111,7 +119,7 @@ function SimpleCustomerOrderTracker({ order }) {
       {cancelOrderModalId && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)', zIndex: 1080 }}>
           <div className="modal-dialog modal-dialog-centered">
-            <form onSubmit={handleConfirmCancelOrder} className="modal-content">
+            <form noValidate onSubmit={handleConfirmCancelOrder} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold">
                   <i className="bi bi-x-circle me-2 text-kpc-amber"></i>Cancel Pre-Machining Order
@@ -331,6 +339,20 @@ export default function CustomerPortal({
   const handleSubmitRFQ = async (e) => {
     e.preventDefault();
     setFeedback('');
+    const err =
+      validateMinLength(rfqForm.title, 3, 'Pattern / Component Title') ||
+      validateNumberRange(rfqForm.length_mm, 'Length (mm)', { min: 10, max: 10000 }) ||
+      validateNumberRange(rfqForm.width_mm, 'Width (mm)', { min: 10, max: 10000 }) ||
+      validateNumberRange(rfqForm.height_mm, 'Height (mm)', { min: 10, max: 10000 }) ||
+      validateNumberRange(rfqForm.quantity, 'Quantity', { min: 1, max: 5000 }) ||
+      validateHttpUrl(rfqForm.external_cad_url, false, 'External Cloud CAD URL') ||
+      (rfqForm.shrinkage_allowance === 'Custom'
+        ? validateMinLength(rfqForm.custom_shrinkage, 2, 'Custom Shrinkage %')
+        : null);
+    if (err) {
+      setFeedback(`RFQ Error: ${err}`);
+      return;
+    }
     const fd = new FormData();
     const effShrinkage =
       rfqForm.shrinkage_allowance === 'Custom'
@@ -436,6 +458,11 @@ export default function CustomerPortal({
   const handleConfirmCancelOrder = async (e) => {
     e.preventDefault();
     if (!cancelOrderModalId) return;
+    const reasonErr = validateMinLength(cancelOrderReason, 3, 'Cancellation reason');
+    if (reasonErr) {
+      setFeedback(`Error: ${reasonErr}`);
+      return;
+    }
     try {
       const res = await apiFetch(`/api/orders/${cancelOrderModalId}/cancel`, {
         method: 'POST',
@@ -476,13 +503,15 @@ export default function CustomerPortal({
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
-    if (!isValidGSTIN(profileForm.gstin)) {
-      setFeedback('Error: Invalid GSTIN format. Expected 15-character Indian GSTIN (e.g. 24ABCDE1234F1Z5).');
-      return;
-    }
-    const phoneErr = validateIndianPhone(profileForm.phone, false);
-    if (phoneErr) {
-      setFeedback(`Error: ${phoneErr}`);
+    const err =
+      validateMinLength(profileForm.full_name, 2, 'Full Name') ||
+      validateIndianPhone(profileForm.phone, false, 'Mobile Phone') ||
+      validateMinLength(profileForm.company_name, 2, 'Company Name') ||
+      validateGSTINFormat(profileForm.gstin, false) ||
+      validatePANFormat(profileForm.pan, false) ||
+      validateIndianPincode(profileForm.pincode, false);
+    if (err) {
+      setFeedback(`Error: ${err}`);
       return;
     }
     try {
@@ -503,10 +532,25 @@ export default function CustomerPortal({
 
   const handleReviewSubmit = async (e) => {
     e.preventDefault();
+    const err =
+      (!reviewForm.product_id ? 'Please select a product to review.' : null) ||
+      validateNumberRange(reviewForm.rating, 'Rating', { min: 1, max: 5 }) ||
+      validateMinLength(reviewForm.title, 2, 'Review Headline') ||
+      validateMinLength(reviewForm.comment, 3, 'Review Comment');
+    if (err) {
+      setFeedback(`Review Error: ${err}`);
+      return;
+    }
     try {
       await apiFetch('/api/catalogue/reviews', {
         method: 'POST',
-        body: JSON.stringify({ ...reviewForm, product_id: Number(reviewForm.product_id), rating: Number(reviewForm.rating) }),
+        body: JSON.stringify({
+          ...reviewForm,
+          title: reviewForm.title.trim(),
+          comment: reviewForm.comment.trim(),
+          product_id: Number(reviewForm.product_id),
+          rating: Number(reviewForm.rating),
+        }),
       });
       setReviewForm((r) => ({ ...r, title: '', comment: '' }));
       setFeedback('Verified product review published.');
@@ -517,11 +561,20 @@ export default function CustomerPortal({
 
   const handleComplaintSubmit = async (e) => {
     e.preventDefault();
+    const err =
+      validateMinLength(compForm.subject, 2, 'Ticket Subject') ||
+      validateMinLength(compForm.description, 5, 'Issue Description');
+    if (err) {
+      setFeedback(`Ticket Error: ${err}`);
+      return;
+    }
     try {
       await apiFetch('/api/billing/complaints', {
         method: 'POST',
         body: JSON.stringify({
           ...compForm,
+          subject: compForm.subject.trim(),
+          description: compForm.description.trim(),
           order_id: compForm.order_id ? Number(compForm.order_id) : null,
         }),
       });
@@ -606,7 +659,13 @@ export default function CustomerPortal({
       )}
 
       {feedback && (
-        <div className="alert alert-info py-2 small d-flex justify-content-between align-items-center">
+        <div
+          className={`alert ${
+            /error|invalid|must be|enter a valid|required|cannot|blocked/i.test(feedback)
+              ? 'alert-danger'
+              : 'alert-info'
+          } py-2 small d-flex justify-content-between align-items-center`}
+        >
           <span>{feedback}</span>
           <button className="btn-close btn-sm" onClick={() => setFeedback('')}></button>
         </div>
@@ -909,7 +968,7 @@ export default function CustomerPortal({
       {tab === 'rfq' && (
         <div className="d-grid gap-4">
           <div>
-            <form onSubmit={handleSubmitRFQ} className="kpc-card p-3 p-md-4">
+            <form noValidate onSubmit={handleSubmitRFQ} className="kpc-card p-3 p-md-4">
               <h5 className="fw-bold text-kpc-slate mb-3">
                 <i className="bi bi-file-earmark-plus text-kpc-cobalt me-2"></i>Engineering-Grade Pattern RFQ
               </h5>
@@ -1551,7 +1610,7 @@ export default function CustomerPortal({
       {tab === 'profile' && (
         <div className="row g-4">
           <div className="col-lg-7">
-            <form onSubmit={handleSaveProfile} className="kpc-card p-4 h-100">
+            <form noValidate onSubmit={handleSaveProfile} className="kpc-card p-4 h-100">
               <h5 className="fw-bold text-kpc-slate mb-3">Personal &amp; GSTIN Billing Profile</h5>
               <div className="row g-2">
                 <div className="col-md-6">
@@ -1696,7 +1755,7 @@ export default function CustomerPortal({
       {tab === 'support' && (
         <div className="row g-4">
           <div className="col-md-6">
-            <form onSubmit={handleComplaintSubmit} className="kpc-card p-3 mb-3">
+            <form noValidate onSubmit={handleComplaintSubmit} className="kpc-card p-3 mb-3">
               <h6 className="fw-bold text-kpc-slate">Raise Order Complaint / QA Ticket</h6>
               <div className="mb-2">
                 <select
@@ -1784,7 +1843,7 @@ export default function CustomerPortal({
           </div>
 
           <div className="col-md-6">
-            <form onSubmit={handleReviewSubmit} className="kpc-card p-3">
+            <form noValidate onSubmit={handleReviewSubmit} className="kpc-card p-3">
               <h6 className="fw-bold text-kpc-slate">Publish Verified Pattern Review</h6>
               <div className="mb-2">
                 <label className="form-label small">Product</label>
@@ -1881,11 +1940,25 @@ export default function CustomerPortal({
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
           <div className="modal-dialog modal-lg modal-dialog-centered">
             <form
+              noValidate
               className="modal-content"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!gstinValid) {
                   setFeedback('Error: Please enter a valid 15-character Indian GSTIN or leave it blank.');
+                  return;
+                }
+                const advVal = String(acceptForm.advance_amount_inr || '').trim();
+                if (advVal !== '') {
+                  const advErr = validateNumberRange(advVal, 'Advance Amount Paid', { min: 0, max: Number(liveGst.total_inr || 0) + 0.01 });
+                  if (advErr) {
+                    setFeedback(`Error: ${advErr}`);
+                    return;
+                  }
+                }
+                const addrErr = validateMinLength(acceptForm.shipping_address, 4, 'Delivery Factory / Dispatch Address');
+                if (addrErr) {
+                  setFeedback(`Error: ${addrErr}`);
                   return;
                 }
                 handleQuoteDecision(acceptModalQuote.id, 'ACCEPT', 'Accepted & Advance Confirmed', null, {
@@ -2067,12 +2140,21 @@ export default function CustomerPortal({
                 <button className="btn-close btn-close-white" onClick={() => setNegModal(null)}></button>
               </div>
               <form
+                noValidate
                 onSubmit={(e) => {
                   e.preventDefault();
+                  const priceErr = negForm.target_price_inr
+                    ? validateNumberRange(negForm.target_price_inr, 'Target Taxable Subtotal', { min: 1 })
+                    : null;
+                  const noteErr = validateMinLength(negForm.feedback, 3, 'Engineering / Price Revision Notes');
+                  if (priceErr || noteErr) {
+                    setFeedback(`Modification Error: ${priceErr || noteErr}`);
+                    return;
+                  }
                   handleQuoteDecision(
                     negModal.id,
                     'REQUEST_MODIFICATION',
-                    negForm.feedback,
+                    negForm.feedback.trim(),
                     negForm.target_price_inr
                   );
                 }}
@@ -2115,7 +2197,7 @@ export default function CustomerPortal({
       {cancelOrderModalId && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)', zIndex: 1080 }}>
           <div className="modal-dialog modal-dialog-centered">
-            <form onSubmit={handleConfirmCancelOrder} className="modal-content">
+            <form noValidate onSubmit={handleConfirmCancelOrder} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold">
                   <i className="bi bi-x-circle me-2 text-kpc-amber"></i>Cancel Pre-Machining Order

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { apiBootstrapOnce, apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { compressImageFile } from '../utils/imageCompressor';
-import { validateIndianPhone } from '../utils/validators';
+import { validateIndianPhone, validateMinLength, validateNumberRange } from '../utils/validators';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
 import JobCardModal from './JobCardModal';
@@ -141,8 +141,20 @@ export default function EmployeePortal({
   const handleMarkCompleted = async (e, job) => {
     e.preventDefault();
     setFeedback('');
-    setBusyJobId(job.id);
     const draft = getDraft(job.id);
+    if (draft.consumedMaterialId) {
+      const qtyErr = validateNumberRange(draft.consumedQty, 'Material Qty Used', { min: 0.01 });
+      if (qtyErr) {
+        setFeedback(`Error: ${qtyErr}`);
+        return;
+      }
+      const mat = materials.find((m) => String(m.id) === String(draft.consumedMaterialId));
+      if (mat && Number(draft.consumedQty) > Number(mat.quantity_on_hand || 0)) {
+        setFeedback(`Error: Insufficient stock for ${mat.name} (Available: ${mat.quantity_on_hand} ${mat.unit}).`);
+        return;
+      }
+    }
+    setBusyJobId(job.id);
     const fd = new FormData();
     fd.append(
       'remarks',
@@ -180,10 +192,23 @@ export default function EmployeePortal({
 
   const handleReportIssue = async (e, jobId) => {
     e.preventDefault();
+    const err =
+      validateMinLength(issueForm.title, 3, 'Issue Title') ||
+      validateMinLength(issueForm.description, 5, 'Issue Description') ||
+      validateNumberRange(issueForm.delay_days ?? 0, 'Delay Days', { min: 0, max: 365 });
+    if (err) {
+      setFeedback(`Issue Error: ${err}`);
+      return;
+    }
     try {
       const res = await apiFetch(`/api/orders/jobs/${jobId}/issues`, {
         method: 'POST',
-        body: JSON.stringify({ ...issueForm, delay_days: Number(issueForm.delay_days) || 0 }),
+        body: JSON.stringify({
+          ...issueForm,
+          title: issueForm.title.trim(),
+          description: issueForm.description.trim(),
+          delay_days: Number(issueForm.delay_days) || 0,
+        }),
       });
       realtimeBus.publishLocal('PRODUCTION_ISSUE', res);
       setIssueForm({ title: '', severity: 'MEDIUM', description: '', delay_days: 0 });
@@ -215,8 +240,17 @@ export default function EmployeePortal({
   };
 
   const handleConsumeStock = async (materialId) => {
-    const rawQty = Number(issueQtyMap[materialId] ?? 5);
-    const qty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 5;
+    const rawQty = Number(issueQtyMap[materialId]);
+    if (!Number.isFinite(rawQty) || rawQty <= 0) {
+      setFeedback('Error: Enter a valid quantity greater than 0 to issue stock.');
+      return;
+    }
+    const mat = materials.find((m) => m.id === materialId);
+    if (mat && rawQty > Number(mat.quantity_on_hand || 0)) {
+      setFeedback(`Error: Requested ${rawQty} ${mat.unit} exceeds available stock (${mat.quantity_on_hand} ${mat.unit}).`);
+      return;
+    }
+    const qty = rawQty;
     try {
       await apiFetch(`/api/inventory/materials/${materialId}/adjust`, {
         method: 'POST',
@@ -299,7 +333,13 @@ export default function EmployeePortal({
         )}
 
         {feedback && (
-          <div className="alert alert-info py-2 small d-flex justify-content-between align-items-center">
+          <div
+            className={`alert ${
+              /error|invalid|must be|enter a valid|required|insufficient|exceeds/i.test(feedback)
+                ? 'alert-danger'
+                : 'alert-info'
+            } py-2 small d-flex justify-content-between align-items-center`}
+          >
             <span>{feedback}</span>
             <button className="btn-close btn-sm" onClick={() => setFeedback('')}></button>
           </div>
@@ -440,7 +480,7 @@ export default function EmployeePortal({
                             </button>
                           </div>
                         ) : (
-                          <form onSubmit={(e) => handleMarkCompleted(e, job)} className="p-3 bg-light rounded border">
+                          <form noValidate onSubmit={(e) => handleMarkCompleted(e, job)} className="p-3 bg-light rounded border">
                             <div className="row g-2 align-items-end">
                               <div className="col-md-4">
                                 <label className="form-label small fw-semibold mb-1">Optional Note</label>
@@ -510,7 +550,7 @@ export default function EmployeePortal({
                         )}
 
                         {issueOpenJobId === job.id && (
-                          <form onSubmit={(e) => handleReportIssue(e, job.id)} className="mt-3 p-3 border border-danger rounded bg-white">
+                          <form noValidate onSubmit={(e) => handleReportIssue(e, job.id)} className="mt-3 p-3 border border-danger rounded bg-white">
                             <div className="fw-bold small text-danger mb-2">Report Shop Issue to Admin</div>
                             <div className="row g-2 mb-2">
                               <div className="col-md-6">
@@ -768,12 +808,14 @@ export default function EmployeePortal({
           <div className="row g-4">
             <div className="col-md-6">
               <form
+                noValidate
                 className="kpc-card p-4 h-100"
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  const phoneErr = validateIndianPhone(ownProfile.phone, false);
-                  if (phoneErr) {
-                    setFeedback(`Profile Error: ${phoneErr}`);
+                  const nameErr = validateMinLength(ownProfile.full_name, 2, 'Full Name');
+                  const phoneErr = validateIndianPhone(ownProfile.phone, false, 'Mobile Phone');
+                  if (nameErr || phoneErr) {
+                    setFeedback(`Profile Error: ${nameErr || phoneErr}`);
                     return;
                   }
                   setSavingOwnProfile(true);

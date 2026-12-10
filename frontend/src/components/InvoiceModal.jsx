@@ -86,14 +86,24 @@ export default function InvoiceModal({
 
   const handlePay = async (e) => {
     e.preventDefault();
-    setPaying(true);
     setMsg('');
+    const maxBal = Number(invoice?.balance_due_inr || 0);
+    const payAmt = Number(amount);
+    if (!Number.isFinite(payAmt) || payAmt <= 0) {
+      setMsg('Payment Error: Enter a valid payment amount greater than ₹0.');
+      return;
+    }
+    if (maxBal > 0 && payAmt > maxBal + 0.01) {
+      setMsg(`Payment Error: Amount cannot exceed balance due (${formatINR(maxBal)}).`);
+      return;
+    }
+    setPaying(true);
     try {
       const res = await apiFetch('/api/billing/payments', {
         method: 'POST',
         body: JSON.stringify({
           order_id: invoice.order_id,
-          amount_inr: Number(amount),
+          amount_inr: payAmt,
           method,
           utr_ref: utrRef.trim() || null,
           notes,
@@ -366,16 +376,22 @@ export default function InvoiceModal({
             </div>
 
             {!isQuoteMode && canPay && invoice.balance_due_inr > 0 && (
-              <form onSubmit={handlePay} className="mt-4 p-3 border rounded bg-light no-print">
+              <form noValidate onSubmit={handlePay} className="mt-4 p-3 border rounded bg-light no-print">
                 <h6 className="fw-bold text-kpc-navy mb-2">
                   <i className="bi bi-credit-card me-1"></i>Record Online / NEFT Payment
                 </h6>
-                {msg && <div className="alert alert-info py-1 small">{msg}</div>}
+                {msg && (
+                  <div className={`alert ${msg.startsWith('Payment Error') ? 'alert-danger' : 'alert-info'} py-1 small`}>
+                    {msg}
+                  </div>
+                )}
                 <div className="row g-2 align-items-end">
                   <div className="col-md-3 col-6">
                     <label className="form-label small">Amount (INR)</label>
                     <input
                       type="number"
+                      min="1"
+                      max={invoice.balance_due_inr}
                       step="0.01"
                       className="form-control form-control-sm font-mono"
                       value={amount}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { KPC_BRAND } from '../constants';
 import { apiFetch, setTabAuth } from '../services/api';
+import { validateEmailFormat, validatePasswordRule } from '../utils/validators';
 import KPCLogo from './KPCLogo';
 import PasswordInput from './PasswordInput';
 
@@ -8,17 +9,30 @@ export default function AdminLoginPage({ currentUser, companyInfo = null, custom
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    const nextErrors = {};
+    const cleanEmail = email.trim().toLowerCase();
+    const emailErr = validateEmailFormat(cleanEmail, true, 'Executive Email');
+    const pwdErr = validatePasswordRule(password, 1, 'Password', true);
+    if (emailErr) nextErrors.email = emailErr;
+    if (pwdErr) nextErrors.password = pwdErr;
+    setFieldErrors(nextErrors);
+    if (emailErr || pwdErr) {
+      setError(emailErr || pwdErr);
+      return;
+    }
+
     setLoading(true);
     try {
       const data = await apiFetch('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({
-          email: email.trim().toLowerCase(),
+          email: cleanEmail,
           password,
           login_portal: 'EMPLOYEE',
         }),
@@ -78,29 +92,38 @@ export default function AdminLoginPage({ currentUser, companyInfo = null, custom
 
           {error && <div className="alert alert-danger py-2 small">{error}</div>}
 
-          <form onSubmit={handleSubmit}>
+          <form noValidate onSubmit={handleSubmit}>
             <div className="mb-3">
               <label className="form-label small fw-semibold">Executive Email</label>
               <input
                 type="email"
-                className="form-control"
+                className={`form-control ${fieldErrors.email ? 'is-invalid' : ''}`}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: '' }));
+                }}
                 placeholder="Enter administrator email"
                 autoComplete="username"
                 required
               />
+              {fieldErrors.email && <div className="invalid-feedback">{fieldErrors.email}</div>}
             </div>
 
             <div className="mb-4">
               <label className="form-label small fw-semibold">Password</label>
               <PasswordInput
+                className={`form-control ${fieldErrors.password ? 'is-invalid' : ''}`}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: '' }));
+                }}
                 placeholder="Enter executive password"
                 autoComplete="current-password"
                 required
               />
+              {fieldErrors.password && <div className="text-danger small mt-1">{fieldErrors.password}</div>}
             </div>
 
             <button

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { KPC_BRAND, formatINR } from '../constants';
 import { apiFetch } from '../services/api';
+import { validateEmailFormat, validateIndianPhone, validateMinLength } from '../utils/validators';
 
 const PORTFOLIO_FILTERS = ['All', 'Wooden Tooling', 'Metallic CNC', 'Core Boxes', 'Quality Inspection'];
 const DEFAULT_MAPS_URL =
@@ -298,10 +299,27 @@ export default function VisitorPortal({
   const handleInquirySubmit = async (e) => {
     e.preventDefault();
     setInqStatus('');
+    const err =
+      validateMinLength(inquiry.name, 2, 'Your Name / Company') ||
+      validateEmailFormat(inquiry.email, true, 'Business Email') ||
+      validateIndianPhone(inquiry.phone, false, 'Phone Number') ||
+      validateMinLength(inquiry.subject, 2, 'Subject') ||
+      validateMinLength(inquiry.message, 5, 'Inquiry Details');
+    if (err) {
+      setInqStatus(`Error: ${err}`);
+      return;
+    }
     try {
       await apiFetch('/api/billing/inquiries', {
         method: 'POST',
-        body: JSON.stringify(inquiry),
+        body: JSON.stringify({
+          ...inquiry,
+          name: inquiry.name.trim(),
+          email: inquiry.email.trim().toLowerCase(),
+          phone: inquiry.phone.trim(),
+          subject: inquiry.subject.trim(),
+          message: inquiry.message.trim(),
+        }),
       });
       setInqStatus('Inquiry submitted! Our Odhav engineering desk will respond shortly.');
       setInquiry({ name: '', email: '', phone: '', subject: '', message: '' });
@@ -909,8 +927,12 @@ export default function VisitorPortal({
                   <div className="d-flex justify-content-between align-items-center mb-3">
                     <h4 className="fw-bold text-kpc-slate mb-0">Send Business Inquiry</h4>
                   </div>
-                  {inqStatus && <div className="alert alert-info py-2 small">{inqStatus}</div>}
-                  <form onSubmit={handleInquirySubmit}>
+                  {inqStatus && (
+                    <div className={`alert ${inqStatus.startsWith('Error:') ? 'alert-danger' : 'alert-info'} py-2 small`}>
+                      {inqStatus}
+                    </div>
+                  )}
+                  <form noValidate onSubmit={handleInquirySubmit}>
                     <div className="row g-2">
                       <div className="col-md-6">
                         <input

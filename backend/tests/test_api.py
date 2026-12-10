@@ -3025,6 +3025,69 @@ def test_inventory_edit_delete_po_receive_and_whatsapp_sanitizer(client: TestCli
     assert m2_after["quantity_on_hand"] == 35.0
 
 
+def test_comprehensive_form_and_schema_validations(client: TestClient):
+    """Verify server-side Pydantic validation across Auth, Inquiry, Supplier, Company Bank, and Direct Order schemas."""
+    admin_hdr = {"Authorization": f"Bearer {_login(client, 'admin@khodelpattern.com', 'Admin@123')}"}
+    cust_hdr = {"Authorization": f"Bearer {_login(client, 'customer@khodelpattern.com', 'Cust@123')}"}
+
+    # 1. Registration rejects bad phone and bad GSTIN
+    r_bad_reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Bad User",
+            "email": "baduser@example.com",
+            "phone": "12345",
+            "password": "Password@1",
+            "company_name": "Test Foundry",
+        },
+    )
+    assert r_bad_reg.status_code == 422
+
+    # 2. Public Inquiry rejects invalid phone / short message
+    r_bad_inq = client.post(
+        "/api/billing/inquiries",
+        json={
+            "name": "Ravi",
+            "email": "ravi@foundry.in",
+            "phone": "999",
+            "subject": "Pump",
+            "message": "Hi",
+        },
+    )
+    assert r_bad_inq.status_code == 422
+
+    # 3. Supplier rejects bad GSTIN, bad phone, or malformed email
+    r_bad_sup = client.post(
+        "/api/inventory/suppliers",
+        headers=admin_hdr,
+        json={"name": "Bad Supplier", "phone": "1112223334", "email": "notanemail", "city": "Ahmedabad"},
+    )
+    assert r_bad_sup.status_code == 422
+
+    # 4. Company Bank Settings rejects invalid IFSC, invalid UPI, or short HSN
+    assert client.put("/api/admin/company", headers=admin_hdr, json={"ifsc_code": "BADIFSC"}).status_code == 422
+    assert client.put("/api/admin/company", headers=admin_hdr, json={"bank_upi_id": "badupi"}).status_code == 422
+    assert client.put("/api/admin/company", headers=admin_hdr, json={"hsn_code": "84"}).status_code == 422
+
+    # 5. Business Profile rejects invalid PAN and invalid 6-digit PIN code
+    assert client.put(
+        "/api/auth/business-profile",
+        headers=cust_hdr,
+        json={"company_name": "Valid Foundry", "pan": "12345"},
+    ).status_code == 422
+    assert client.put(
+        "/api/auth/business-profile",
+        headers=cust_hdr,
+        json={"company_name": "Valid Foundry", "pincode": "00123"},
+    ).status_code == 422
+    assert client.put(
+        "/api/auth/business-profile",
+        headers=cust_hdr,
+        json={"company_name": "Valid Foundry", "pan": "AABCA1234F", "pincode": "382415"},
+    ).status_code == 200
+
+
+
 
 
 

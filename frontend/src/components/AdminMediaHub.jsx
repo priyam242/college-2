@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { compressImageFile, compressImageFiles } from '../utils/imageCompressor';
+import { validateMinLength, validateNumberRange } from '../utils/validators';
 import KPCLogo from './KPCLogo';
 
 const PORTFOLIO_CATEGORIES = ['Wooden Tooling', 'Metallic CNC', 'Core Boxes', 'Quality Inspection'];
@@ -194,6 +195,12 @@ export default function AdminMediaHub({
 
   const handleCreateMedia = async (e, sectionKey, formState, resetFn) => {
     e.preventDefault();
+    const titleErr = validateMinLength(formState.title, 2, 'Media Title');
+    const orderErr = validateNumberRange(formState.display_order ?? 1, 'Display Order', { min: 1, max: 999 });
+    if (titleErr || orderErr) {
+      onFeedback(`Validation Error: ${titleErr || orderErr}`);
+      return;
+    }
     if (!formState.file) {
       onFeedback('Please select an image file (.jpg, .png, .webp, .svg) before uploading.');
       return;
@@ -300,6 +307,13 @@ export default function AdminMediaHub({
   const handleSaveEditModal = async (e) => {
     e.preventDefault();
     if (!editingAsset) return;
+    const err =
+      validateMinLength(editingAsset.title, 2, 'Media Title') ||
+      validateNumberRange(editingAsset.display_order ?? 1, 'Display Order', { min: 1, max: 999 });
+    if (err) {
+      onFeedback(`Validation Error: ${err}`);
+      return;
+    }
     setBusyId(`edit-${editingAsset.id}`);
     try {
       await apiFetch(`/api/media/${editingAsset.id}`, {
@@ -468,6 +482,7 @@ export default function AdminMediaHub({
 
           <div className="col-md-8">
             <form
+              noValidate
               onSubmit={(e) =>
                 handleCreateMedia(e, 'HERO_BANNER', newHero, () =>
                   setNewHero({
@@ -713,6 +728,7 @@ export default function AdminMediaHub({
         </div>
 
         <form
+          noValidate
           onSubmit={(e) =>
             handleCreateMedia(e, 'INFRASTRUCTURE', newInfra, () =>
               setNewInfra({
@@ -827,6 +843,7 @@ export default function AdminMediaHub({
         </div>
 
         <form
+          noValidate
           onSubmit={(e) =>
             handleCreateMedia(e, 'PORTFOLIO_GALLERY', newPortfolio, () =>
               setNewPortfolio({
@@ -924,7 +941,7 @@ export default function AdminMediaHub({
       {editingAsset && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
           <div className="modal-dialog modal-dialog-centered">
-            <form onSubmit={handleSaveEditModal} className="modal-content">
+            <form noValidate onSubmit={handleSaveEditModal} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold">Edit Media Details</h5>
                 <button type="button" className="btn-close btn-close-white" onClick={() => setEditingAsset(null)}></button>

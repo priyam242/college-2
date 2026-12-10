@@ -9,7 +9,19 @@ import {
 import { apiBootstrapOnce, apiFetch, getTabAuth } from '../services/api';
 import { realtimeBus } from '../services/realtime';
 import { compressImageFile, compressImageFiles } from '../utils/imageCompressor';
-import { validateEmailFormat, validateIndianPhone } from '../utils/validators';
+import {
+  validateBankAccountNo,
+  validateEmailFormat,
+  validateGSTINFormat,
+  validateHSNCode,
+  validateHttpUrl,
+  validateIFSC,
+  validateIndianPhone,
+  validateMinLength,
+  validateNumberRange,
+  validatePasswordRule,
+  validateUPIId,
+} from '../utils/validators';
 import InvoiceModal from './InvoiceModal';
 import ChallanModal from './ChallanModal';
 import CADPreviewModal from './CADPreviewModal';
@@ -686,9 +698,27 @@ export default function AdminPortal({
 
   const handleSendOrReviseQuotation = async (e) => {
     e.preventDefault();
-    if (!isValidGSTIN(quoteBuyerGstin)) {
-      setFeedback('Error: Invalid Buyer GSTIN format (Expected 15-char Indian GSTIN).');
+    const gstErr = validateGSTINFormat(quoteBuyerGstin, false);
+    const leadErr = validateNumberRange(quoteLeadDays, 'Lead Time (Days)', { min: 1, max: 365 });
+    if (gstErr || leadErr) {
+      setFeedback(`Quotation Error: ${gstErr || leadErr}`);
       return;
+    }
+    if (!quoteItems.length) {
+      setFeedback('Quotation Error: Add at least one quotation line item.');
+      return;
+    }
+    for (let idx = 0; idx < quoteItems.length; idx += 1) {
+      const it = quoteItems[idx];
+      const itemErr =
+        validateMinLength(it.description, 2, `Item #${idx + 1} Description`) ||
+        validateHSNCode(it.hsn_code || '8480', true) ||
+        validateNumberRange(it.quantity, `Item #${idx + 1} Quantity`, { min: 1, max: 5000 }) ||
+        validateNumberRange(it.unit_price_inr, `Item #${idx + 1} Unit Rate (₹)`, { min: 1 });
+      if (itemErr) {
+        setFeedback(`Quotation Error: ${itemErr}`);
+        return;
+      }
     }
     try {
       const itemsPayload = quoteItems.map((it) => ({
@@ -740,6 +770,26 @@ export default function AdminPortal({
 
   const handleAssignJob = async (e) => {
     e.preventDefault();
+    if (!assignForm.assigned_employee_id) {
+      setFeedback('Assign Job Error: Please select a workshop employee.');
+      return;
+    }
+    const wsErr = validateMinLength(assignForm.workstation, 2, 'Workstation / Bay');
+    if (wsErr) {
+      setFeedback(`Assign Job Error: ${wsErr}`);
+      return;
+    }
+    if (assignForm.deduct_material_id || String(assignForm.deduct_qty || '').trim()) {
+      if (!assignForm.deduct_material_id) {
+        setFeedback('Assign Job Error: Select a raw material to deduct.');
+        return;
+      }
+      const dErr = validateNumberRange(assignForm.deduct_qty, 'Deduction Quantity', { min: 0.01 });
+      if (dErr) {
+        setFeedback(`Assign Job Error: ${dErr}`);
+        return;
+      }
+    }
     try {
       const payload = {
         order_id: assignModalOrder.id,
@@ -775,6 +825,11 @@ export default function AdminPortal({
   const handleConfirmResolveIssue = async (e) => {
     e.preventDefault();
     if (!resolveIssueModal) return;
+    const noteErr = validateMinLength(resolveIssueNotes, 3, 'Resolution notes');
+    if (noteErr) {
+      setFeedback(`Resolve Error: ${noteErr}`);
+      return;
+    }
     try {
       await apiFetch(`/api/orders/issues/${resolveIssueModal.id}/resolve`, {
         method: 'PUT',
@@ -808,9 +863,10 @@ export default function AdminPortal({
   const handleSubmitDispatch = async (e) => {
     e.preventDefault();
     if (!dispatchModalOrder) return;
-    const phoneErr = validateIndianPhone(dispatchForm.driver_phone, false);
-    if (phoneErr) {
-      setFeedback(`Dispatch Error: ${phoneErr}`);
+    const transErr = validateMinLength(dispatchForm.transporter_name, 2, 'Transporter / Courier Name');
+    const phoneErr = validateIndianPhone(dispatchForm.driver_phone, false, 'Driver Mobile');
+    if (transErr || phoneErr) {
+      setFeedback(`Dispatch Error: ${transErr || phoneErr}`);
       return;
     }
     try {
@@ -883,14 +939,26 @@ export default function AdminPortal({
 
   const handleCreateDirectOrder = async (e) => {
     e.preventDefault();
-    if (!isValidGSTIN(directOrderForm.buyer_gstin)) {
-      setFeedback('Direct Order Error: Invalid Buyer GSTIN format (Expected 15-char Indian GSTIN).');
+    const buyerErr = validateMinLength(directOrderForm.buyer_name, 2, 'Buyer / Foundry Name');
+    const phoneErr = validateIndianPhone(directOrderForm.buyer_phone, false, 'Buyer Mobile');
+    const emailErr = validateEmailFormat(directOrderForm.buyer_email, false, 'Buyer Email');
+    const gstErr = validateGSTINFormat(directOrderForm.buyer_gstin, false);
+    const patErr = validateMinLength(directOrderForm.pattern_title, 2, 'Pattern Title');
+    const matErr = validateMinLength(directOrderForm.material, 2, 'Material');
+    const qtyErr = validateNumberRange(directOrderForm.quantity, 'Quantity', { min: 1, max: 5000 });
+    const amtErr = validateNumberRange(directOrderForm.taxable_amount_inr, 'Agreed Taxable Amount (₹)', { min: 1 });
+    const firstErr = buyerErr || phoneErr || emailErr || gstErr || patErr || matErr || qtyErr || amtErr;
+    if (firstErr) {
+      setFeedback(`Direct Order Error: ${firstErr}`);
       return;
     }
-    const phoneErr = validateIndianPhone(directOrderForm.buyer_phone, false);
-    if (phoneErr) {
-      setFeedback(`Direct Order Error: ${phoneErr}`);
-      return;
+    if (String(directOrderForm.advance_amount_inr || '').trim()) {
+      const estTotal = Number(directOrderForm.taxable_amount_inr) * 1.18;
+      const advErr = validateNumberRange(directOrderForm.advance_amount_inr, 'Advance Paid (₹)', { min: 0, max: estTotal + 1 });
+      if (advErr) {
+        setFeedback(`Direct Order Error: ${advErr}`);
+        return;
+      }
     }
     setSavingDirectOrder(true);
     try {
@@ -938,7 +1006,11 @@ export default function AdminPortal({
   // --- Catalogue & Media CRUD Handlers ---
   const handleCreateCategory = async (e) => {
     e.preventDefault();
-    if (!newCatName.trim()) return;
+    const err = validateMinLength(newCatName, 2, 'Category Name');
+    if (err) {
+      setFeedback(`Category Error: ${err}`);
+      return;
+    }
     try {
       await apiFetch('/api/catalogue/categories', {
         method: 'POST',
@@ -955,7 +1027,12 @@ export default function AdminPortal({
 
   const handleSaveCategory = async (e) => {
     e.preventDefault();
-    if (!editingCat || !editingCat.name?.trim()) return;
+    if (!editingCat) return;
+    const err = validateMinLength(editingCat.name, 2, 'Category Name');
+    if (err) {
+      setFeedback(`Category Error: ${err}`);
+      return;
+    }
     try {
       await apiFetch(`/api/catalogue/categories/${editingCat.id}`, {
         method: 'PUT',
@@ -977,8 +1054,29 @@ export default function AdminPortal({
   const handleSaveCompanySettings = async (e) => {
     e.preventDefault();
     if (!companyForm) return;
-    if (companyForm.gstin && !isValidGSTIN(companyForm.gstin)) {
-      setFeedback('Company Settings Error: Invalid 15-character Indian GSTIN.');
+    const waDigits = String(companyForm.whatsapp_number || '').replace(/\D/g, '');
+    const waErr =
+      companyForm.whatsapp_number && companyForm.whatsapp_number.trim() && waDigits.length < 10
+        ? 'WhatsApp Business Number must have at least 10 digits with country code (e.g. 919979231737).'
+        : null;
+    const err =
+      validateMinLength(companyForm.name, 2, 'Company Name') ||
+      validateMinLength(companyForm.initials, 1, 'Short Initials') ||
+      validateMinLength(companyForm.tagline, 2, 'Brand Tagline') ||
+      validateMinLength(companyForm.address, 4, 'Plant Address') ||
+      validateIndianPhone(companyForm.phone_mobile, false, 'Primary Mobile') ||
+      validateEmailFormat(companyForm.email, true, 'Official Email') ||
+      waErr ||
+      validateHttpUrl(companyForm.maps_url, false, 'Google Maps URL') ||
+      validateGSTINFormat(companyForm.gstin, false) ||
+      validateHSNCode(companyForm.hsn_code, false) ||
+      validateNumberRange(companyForm.gst_rate_percent ?? 18, 'GST Rate (%)', { min: 0, max: 28 }) ||
+      validateNumberRange(companyForm.default_quote_validity_days ?? 15, 'Quote Validity (Days)', { min: 1, max: 180 }) ||
+      validateIFSC(companyForm.ifsc_code, false) ||
+      validateBankAccountNo(companyForm.account_number, false) ||
+      validateUPIId(companyForm.bank_upi_id, false);
+    if (err) {
+      setFeedback(`Company Settings Error: ${err}`);
       return;
     }
     setSavingCompany(true);
@@ -1017,7 +1115,15 @@ export default function AdminPortal({
 
   const handleCreateSubCategory = async (e) => {
     e.preventDefault();
-    if (!newSubCat.name.trim() || !newSubCat.category_id) return;
+    if (!newSubCat.category_id) {
+      setFeedback('Sub-Category Error: Select a parent category.');
+      return;
+    }
+    const err = validateMinLength(newSubCat.name, 2, 'Sub-Category Name');
+    if (err) {
+      setFeedback(`Sub-Category Error: ${err}`);
+      return;
+    }
     try {
       await apiFetch('/api/catalogue/subcategories', {
         method: 'POST',
@@ -1198,6 +1304,21 @@ export default function AdminPortal({
 
   const handleSaveProductForm = async (e) => {
     e.preventDefault();
+    const prodErr =
+      (!productForm.category_id ? 'Please select a Category.' : null) ||
+      validateMinLength(productForm.sku, 2, 'SKU Code') ||
+      validateMinLength(productForm.name, 2, 'Pattern Title') ||
+      validateMinLength(productForm.material, 2, 'Primary Material') ||
+      validateNumberRange(productForm.base_price_inr, 'Indicative Base Price (₹)', { min: 1 }) ||
+      validateNumberRange(productForm.lead_time_days, 'Lead Time (Days)', { min: 1, max: 365 }) ||
+      validateMinLength(productForm.description, 5, 'Technical Description') ||
+      (String(productForm.dim_l || '').trim() ? validateNumberRange(productForm.dim_l, 'Length (mm)', { min: 1, max: 20000 }) : null) ||
+      (String(productForm.dim_w || '').trim() ? validateNumberRange(productForm.dim_w, 'Width (mm)', { min: 1, max: 20000 }) : null) ||
+      (String(productForm.dim_h || '').trim() ? validateNumberRange(productForm.dim_h, 'Height (mm)', { min: 1, max: 20000 }) : null);
+    if (prodErr) {
+      setFeedback(`Pattern Form Error: ${prodErr}`);
+      return;
+    }
     const formattedDims = formatDimsLWH(
       productForm.dim_l,
       productForm.dim_w,
@@ -1411,6 +1532,15 @@ export default function AdminPortal({
 
   const handleCreatePO = async (e) => {
     e.preventDefault();
+    const err =
+      (!newPO.supplier_id ? 'Select a supplier.' : null) ||
+      (!newPO.raw_material_id ? 'Select a raw material.' : null) ||
+      validateNumberRange(newPO.quantity, 'PO Quantity', { min: 0.01 }) ||
+      validateNumberRange(newPO.unit_price_inr, 'PO Unit Rate (₹)', { min: 0.01 });
+    if (err) {
+      setFeedback(`PO Error: ${err}`);
+      return;
+    }
     try {
       const res = await apiFetch('/api/inventory/purchase-orders', {
         method: 'POST',
@@ -1458,6 +1588,22 @@ export default function AdminPortal({
 
   const handleSaveMaterial = async (e) => {
     e.preventDefault();
+    const err =
+      validateMinLength(materialForm.code, 2, 'Material Code') ||
+      validateMinLength(materialForm.name, 2, 'Material Name') ||
+      validateMinLength(materialForm.category, 2, 'Category') ||
+      validateMinLength(materialForm.unit, 1, 'Unit') ||
+      validateNumberRange(materialForm.unit_cost_inr, 'Rate (₹)', { min: 0.01 }) ||
+      (String(materialForm.reorder_level || '').trim() !== ''
+        ? validateNumberRange(materialForm.reorder_level, 'Reorder Level', { min: 0 })
+        : null) ||
+      (String(materialForm.initial_quantity || '').trim() !== ''
+        ? validateNumberRange(materialForm.initial_quantity, 'Quantity On Hand', { min: 0 })
+        : null);
+    if (err) {
+      setFeedback(`Material Error: ${err}`);
+      return;
+    }
     try {
       const base = {
         code: materialForm.code.trim(),
@@ -1523,6 +1669,16 @@ export default function AdminPortal({
 
   const handleSaveSupplier = async (e) => {
     e.preventDefault();
+    const err =
+      validateMinLength(supplierForm.name, 2, 'Supplier Name') ||
+      validateGSTINFormat(supplierForm.gstin, false) ||
+      validateIndianPhone(supplierForm.phone, true, 'Supplier Phone') ||
+      validateEmailFormat(supplierForm.email, false, 'Supplier Email') ||
+      validateMinLength(supplierForm.city, 2, 'City');
+    if (err) {
+      setFeedback(`Supplier Error: ${err}`);
+      return;
+    }
     try {
       if (editingSupplier) {
         await apiFetch(`/api/inventory/suppliers/${editingSupplier.id}`, {
@@ -1563,6 +1719,11 @@ export default function AdminPortal({
   const handleConfirmAdminCancelOrder = async (e) => {
     e.preventDefault();
     if (!cancelOrderModalId) return;
+    const reasonErr = validateMinLength(cancelOrderReason, 3, 'Cancellation reason');
+    if (reasonErr) {
+      setFeedback(`Cancel Error: ${reasonErr}`);
+      return;
+    }
     try {
       const res = await apiFetch(`/api/orders/${cancelOrderModalId}/cancel`, {
         method: 'POST',
@@ -1602,6 +1763,11 @@ export default function AdminPortal({
   const handleConfirmReplyInquiry = async (e) => {
     e.preventDefault();
     if (!replyInquiryModal) return;
+    const replyErr = validateMinLength(replyInquiryText, 2, 'Reply message');
+    if (replyErr) {
+      setFeedback(`Reply Error: ${replyErr}`);
+      return;
+    }
     try {
       const res = await apiFetch(`/api/billing/inquiries/${replyInquiryModal.id}/reply`, {
         method: 'PUT',
@@ -1628,6 +1794,11 @@ export default function AdminPortal({
   const handleConfirmResolveComplaint = async (e) => {
     e.preventDefault();
     if (!resolveComplaintModal) return;
+    const resErr = validateMinLength(resolveComplaintText, 2, 'Resolution notes');
+    if (resErr) {
+      setFeedback(`Ticket Error: ${resErr}`);
+      return;
+    }
     try {
       const res = await apiFetch(`/api/billing/complaints/${resolveComplaintModal.id}/resolve`, {
         method: 'PUT',
@@ -1647,6 +1818,21 @@ export default function AdminPortal({
 
   const handleSaveWhatsappConfig = async (e) => {
     e.preventDefault();
+    const gwErr = validateHttpUrl(waConfigForm.custom_gateway_url, false, 'Custom WhatsApp Gateway URL');
+    if (gwErr) {
+      setFeedback(`WhatsApp Config Error: ${gwErr}`);
+      return;
+    }
+    if (waConfigForm.auto_send_enabled) {
+      const hasMeta =
+        Boolean((waConfigForm.meta_phone_number_id || '').trim()) &&
+        Boolean((waConfigForm.meta_access_token || '').trim() || waConfigForm.has_meta_token);
+      const hasGw = Boolean((waConfigForm.custom_gateway_url || '').trim());
+      if (!hasMeta && !hasGw) {
+        setFeedback('WhatsApp Config Error: Enter Meta Phone Number ID + Access Token OR a Custom Gateway URL before enabling 100% Auto-Send.');
+        return;
+      }
+    }
     setSavingWaConfig(true);
     try {
       const updated = await apiFetch('/api/admin/whatsapp/config', {
@@ -1673,11 +1859,12 @@ export default function AdminPortal({
 
   const handleTestWhatsappDispatch = async (e) => {
     if (e?.preventDefault) e.preventDefault();
-    const digits = (testWaMobile || '').replace(/\D/g, '');
-    if (digits.length < 10) {
-      setFeedback('Enter a valid 10-digit mobile number for WhatsApp dispatch test.');
+    const phoneErr = validateIndianPhone(testWaMobile, true, 'Test WhatsApp Mobile');
+    if (phoneErr) {
+      setFeedback(`WhatsApp Test Error: ${phoneErr}`);
       return;
     }
+    const digits = (testWaMobile || '').replace(/\D/g, '');
     setTestingWa(true);
     try {
       const res = await apiFetch('/api/admin/whatsapp/test', {
@@ -1739,14 +1926,14 @@ export default function AdminPortal({
 
   const handleCreateEmployee = async (e) => {
     e.preventDefault();
-    const emailErr = validateEmailFormat(newEmployee.email);
-    if (emailErr) {
-      setFeedback(`Error creating employee: ${emailErr}`);
-      return;
-    }
-    const phoneErr = validateIndianPhone(newEmployee.phone, true);
-    if (phoneErr) {
-      setFeedback(`Error creating employee: ${phoneErr}`);
+    const err =
+      validateMinLength(newEmployee.full_name, 2, 'Full Name') ||
+      validateEmailFormat(newEmployee.email, true, 'Staff Email') ||
+      validateIndianPhone(newEmployee.phone, true, 'Staff Mobile') ||
+      validateMinLength(newEmployee.department, 2, 'Department / Shop') ||
+      validatePasswordRule(newEmployee.password, 6, 'Temporary Password', false);
+    if (err) {
+      setFeedback(`Error creating employee: ${err}`);
       return;
     }
     try {
@@ -1795,6 +1982,11 @@ export default function AdminPortal({
   const handleResetUserPassword = async (e) => {
     e.preventDefault();
     if (!resetPwdModalUser) return;
+    const pwdErr = validatePasswordRule(resetPwdValue, 6, 'New Password', false);
+    if (pwdErr) {
+      setFeedback(`Password Reset Error: ${pwdErr}`);
+      return;
+    }
     try {
       const res = await apiFetch(`/api/admin/users/${resetPwdModalUser.id}/password`, {
         method: 'PATCH',
@@ -1882,7 +2074,13 @@ export default function AdminPortal({
       )}
 
       {feedback && (
-        <div className="alert alert-info py-2 small d-flex justify-content-between align-items-center">
+        <div
+          className={`alert ${
+            /error|invalid|must be|enter a valid|required|cannot|select a|insufficient/i.test(feedback)
+              ? 'alert-danger'
+              : 'alert-info'
+          } py-2 small d-flex justify-content-between align-items-center`}
+        >
           <span>{feedback}</span>
           <button className="btn-close btn-sm" onClick={() => setFeedback('')}></button>
         </div>
@@ -2590,7 +2788,7 @@ export default function AdminPortal({
           {/* Add / Edit Raw Material & Raw Material Stock Table */}
           <div className="row g-4">
             <div className="col-lg-4">
-              <form onSubmit={handleSaveMaterial} className="kpc-card p-3 h-100">
+              <form noValidate onSubmit={handleSaveMaterial} className="kpc-card p-3 h-100">
                 <div className="d-flex justify-content-between align-items-center mb-2">
                   <h6 className="fw-bold text-kpc-slate mb-0">
                     {editingMaterial ? `Edit Material (${editingMaterial.code})` : 'Add Raw Material'}
@@ -2818,7 +3016,7 @@ export default function AdminPortal({
           {/* Suppliers Directory CRUD */}
           <div className="row g-4">
             <div className="col-lg-4">
-              <form onSubmit={handleSaveSupplier} className="kpc-card p-3 h-100">
+              <form noValidate onSubmit={handleSaveSupplier} className="kpc-card p-3 h-100">
                 <div className="d-flex justify-content-between align-items-center mb-2">
                   <h6 className="fw-bold text-kpc-slate mb-0">
                     {editingSupplier ? `Edit Supplier` : 'Add Raw Material Supplier'}
@@ -2969,7 +3167,7 @@ export default function AdminPortal({
 
           <div className="row g-4">
             <div className="col-lg-5">
-              <form onSubmit={handleCreatePO} className="kpc-card p-3">
+              <form noValidate onSubmit={handleCreatePO} className="kpc-card p-3">
                 <h6 className="fw-bold text-kpc-slate">Issue Supplier Purchase Order</h6>
                 <div className="mb-2">
                   <label className="form-label small">Supplier</label>
@@ -3242,7 +3440,7 @@ export default function AdminPortal({
         <div className="d-grid gap-4">
           {/* Dynamic Company Profile, WhatsApp, Hero & Invoice Bank Master Settings */}
           {companyForm && (
-            <form onSubmit={handleSaveCompanySettings} className="kpc-card p-4">
+            <form noValidate onSubmit={handleSaveCompanySettings} className="kpc-card p-4">
               <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
                 <div>
                   <h5 className="fw-bold text-kpc-slate mb-0">
@@ -3547,7 +3745,7 @@ export default function AdminPortal({
                   )}
                 </div>
 
-                <form onSubmit={handleSaveWhatsappConfig} className="row g-2 small">
+                <form noValidate onSubmit={handleSaveWhatsappConfig} className="row g-2 small">
                   <div className="col-12 d-flex align-items-center gap-2 mb-1">
                     <input
                       type="checkbox"
@@ -3602,7 +3800,7 @@ export default function AdminPortal({
 
                 <hr className="my-3" />
 
-                <form onSubmit={handleTestWhatsappDispatch} className="small">
+                <form noValidate onSubmit={handleTestWhatsappDispatch} className="small">
                   <label className="form-label fw-bold text-kpc-slate mb-1">
                     <i className="bi bi-send-check text-success me-1"></i>Test WhatsApp Dispatch
                   </label>
@@ -3826,7 +4024,7 @@ export default function AdminPortal({
               <h6 className="fw-bold text-kpc-slate mb-3">
                 <i className="bi bi-person-plus-fill text-kpc-cobalt me-2"></i>Create Workshop Employee
               </h6>
-              <form onSubmit={handleCreateEmployee} className="d-grid gap-2">
+              <form noValidate onSubmit={handleCreateEmployee} className="d-grid gap-2">
                 <div>
                   <label className="form-label small fw-semibold mb-1">Full Name</label>
                   <input
@@ -4003,7 +4201,7 @@ export default function AdminPortal({
       {resetPwdModalUser && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
           <div className="modal-dialog modal-dialog-centered">
-            <form onSubmit={handleResetUserPassword} className="modal-content">
+            <form noValidate onSubmit={handleResetUserPassword} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold">
                   <i className="bi bi-key me-2"></i>Reset Password — {resetPwdModalUser.full_name}
@@ -4039,7 +4237,7 @@ export default function AdminPortal({
       {(quoteModalRfq || reviseQuote) && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)' }}>
           <div className="modal-dialog modal-lg modal-dialog-centered">
-            <form onSubmit={handleSendOrReviseQuotation} className="modal-content">
+            <form noValidate onSubmit={handleSendOrReviseQuotation} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold">
                   {reviseQuote
@@ -4525,7 +4723,7 @@ export default function AdminPortal({
         return (
           <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
             <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
-              <form onSubmit={handleSaveProductForm} className="modal-content">
+              <form noValidate onSubmit={handleSaveProductForm} className="modal-content">
                 <div className="modal-header bg-kpc-slate text-white">
                   <h5 className="modal-title fw-bold mb-0">
                     <i className="bi bi-box-seam text-warning me-2"></i>
@@ -4930,7 +5128,7 @@ export default function AdminPortal({
               <div className="modal-body d-grid gap-3">
                 <div className="row g-3">
                   <div className="col-md-6">
-                    <form onSubmit={handleCreateCategory} className="kpc-card p-3">
+                    <form noValidate onSubmit={handleCreateCategory} className="kpc-card p-3">
                       <label className="form-label small fw-semibold mb-1">Add Parent Category</label>
                       <div className="input-group input-group-sm">
                         <input
@@ -4945,7 +5143,7 @@ export default function AdminPortal({
                     </form>
                   </div>
                   <div className="col-md-6">
-                    <form onSubmit={handleCreateSubCategory} className="kpc-card p-3">
+                    <form noValidate onSubmit={handleCreateSubCategory} className="kpc-card p-3">
                       <label className="form-label small fw-semibold mb-1">Add Sub-Category</label>
                       <div className="row g-1">
                         <div className="col-5">
@@ -4980,7 +5178,7 @@ export default function AdminPortal({
                   {categories.map((c) => (
                     <div key={c.id} className="border rounded p-2 bg-light">
                       {editingCat && editingCat.id === c.id ? (
-                        <form onSubmit={handleSaveCategory} className="d-grid gap-2">
+                        <form noValidate onSubmit={handleSaveCategory} className="d-grid gap-2">
                           <div className="d-flex gap-2">
                             <input
                               type="text"
@@ -5071,7 +5269,7 @@ export default function AdminPortal({
       {assignModalOrder && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)' }}>
           <div className="modal-dialog modal-dialog-centered">
-            <form onSubmit={handleAssignJob} className="modal-content">
+            <form noValidate onSubmit={handleAssignJob} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold">
                   Assign Production Job — <span className="font-mono">{assignModalOrder.order_number}</span>
@@ -5175,7 +5373,7 @@ export default function AdminPortal({
       {dispatchModalOrder && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1075 }}>
           <div className="modal-dialog modal-dialog-centered">
-            <form onSubmit={handleSubmitDispatch} className="modal-content">
+            <form noValidate onSubmit={handleSubmitDispatch} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h6 className="modal-title fw-bold mb-0">
                   <i className="bi bi-truck me-2 text-kpc-amber"></i>
@@ -5272,7 +5470,7 @@ export default function AdminPortal({
       {directOrderModalOpen && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.75)', zIndex: 1080 }}>
           <div className="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-            <form onSubmit={handleCreateDirectOrder} className="modal-content">
+            <form noValidate onSubmit={handleCreateDirectOrder} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold mb-0">
                   <i className="bi bi-plus-circle text-kpc-amber me-2"></i>
@@ -5630,7 +5828,7 @@ export default function AdminPortal({
       {resolveIssueModal && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
           <div className="modal-dialog modal-dialog-centered">
-            <form onSubmit={handleConfirmResolveIssue} className="modal-content">
+            <form noValidate onSubmit={handleConfirmResolveIssue} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold">
                   <i className="bi bi-tools me-2 text-kpc-amber"></i>Resolve Workshop Issue
@@ -5661,7 +5859,7 @@ export default function AdminPortal({
       {cancelOrderModalId && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
           <div className="modal-dialog modal-dialog-centered">
-            <form onSubmit={handleConfirmAdminCancelOrder} className="modal-content">
+            <form noValidate onSubmit={handleConfirmAdminCancelOrder} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold">
                   <i className="bi bi-x-circle me-2 text-kpc-amber"></i>Admin Order Cancellation
@@ -5691,7 +5889,7 @@ export default function AdminPortal({
       {replyInquiryModal && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
           <div className="modal-dialog modal-dialog-centered">
-            <form onSubmit={handleConfirmReplyInquiry} className="modal-content">
+            <form noValidate onSubmit={handleConfirmReplyInquiry} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold">
                   <i className="bi bi-reply me-2 text-kpc-amber"></i>Reply to Customer Inquiry
@@ -5735,7 +5933,7 @@ export default function AdminPortal({
       {resolveComplaintModal && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
           <div className="modal-dialog modal-dialog-centered">
-            <form onSubmit={handleConfirmResolveComplaint} className="modal-content">
+            <form noValidate onSubmit={handleConfirmResolveComplaint} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold">
                   <i className="bi bi-check2-circle me-2 text-kpc-amber"></i>Resolve Customer QA Ticket

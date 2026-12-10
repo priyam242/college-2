@@ -25,6 +25,72 @@ def validate_indian_phone(v: Optional[str]) -> Optional[str]:
     return f"+91 {digits}"
 
 
+def validate_pan(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    val = v.strip().upper()
+    if not val:
+        return None
+    if not re.match(r"^[A-Z]{5}[0-9]{4}[A-Z]{1}$", val):
+        raise ValueError("Invalid 10-character Indian PAN format (expected e.g. ABCDE1234F).")
+    return val
+
+
+def validate_pincode(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    val = v.strip()
+    if not val:
+        return None
+    if not re.match(r"^[1-9]\d{5}$", val):
+        raise ValueError("Invalid 6-digit Indian PIN code (expected e.g. 382415).")
+    return val
+
+
+def validate_ifsc(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    val = v.strip().upper()
+    if not val:
+        return None
+    if not re.match(r"^[A-Z]{4}0[A-Z0-9]{6}$", val):
+        raise ValueError("Invalid 11-character Indian IFSC code (expected e.g. SBIN0004125).")
+    return val
+
+
+def validate_upi_id(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    val = v.strip()
+    if not val:
+        return None
+    if not re.match(r"^[\w.\-]{2,}@[a-zA-Z0-9]{2,}$", val):
+        raise ValueError("Invalid UPI ID format (expected e.g. khodelpattern@sbi).")
+    return val
+
+
+def validate_hsn_code(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    val = v.strip()
+    if not val:
+        return None
+    if not re.match(r"^\d{4,8}$", val):
+        raise ValueError("HSN/SAC code must be 4 to 8 digits (e.g. 8480).")
+    return val
+
+
+def validate_optional_email(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    val = v.strip().lower()
+    if not val:
+        return None
+    if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$", val):
+        raise ValueError("Enter a valid email address (e.g. name@foundry.com).")
+    return val
+
+
 class BusinessProfileBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -46,6 +112,16 @@ class BusinessProfileBase(BaseModel):
     def check_gstin(cls, v: Optional[str]) -> Optional[str]:
         return validate_gstin(v)
 
+    @field_validator("pan")
+    @classmethod
+    def check_pan(cls, v: Optional[str]) -> Optional[str]:
+        return validate_pan(v)
+
+    @field_validator("pincode")
+    @classmethod
+    def check_pincode(cls, v: Optional[str]) -> Optional[str]:
+        return validate_pincode(v)
+
 
 class UserRegisterRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=150)
@@ -61,7 +137,7 @@ class UserRegisterRequest(BaseModel):
 
     @field_validator("gstin")
     @classmethod
-    def check_gstin(cls, v: Optional[str]) -> Optional[str]:
+    def check_reg_gstin(cls, v: Optional[str]) -> Optional[str]:
         return validate_gstin(v)
 
     @field_validator("phone")
@@ -257,6 +333,11 @@ class AdminDirectOrderCreate(BaseModel):
     def check_buyer_phone(cls, v: Optional[str]) -> Optional[str]:
         return validate_indian_phone(v)
 
+    @field_validator("buyer_email")
+    @classmethod
+    def check_buyer_email(cls, v: Optional[str]) -> Optional[str]:
+        return validate_optional_email(v)
+
     @field_validator("buyer_gstin")
     @classmethod
     def check_direct_buyer_gstin(cls, v: Optional[str]) -> Optional[str]:
@@ -305,10 +386,10 @@ class DeliveryCreate(BaseModel):
 
 
 class RawMaterialCreate(BaseModel):
-    code: str
-    name: str
-    category: str
-    unit: str
+    code: str = Field(..., min_length=2, max_length=60)
+    name: str = Field(..., min_length=2, max_length=150)
+    category: str = Field(..., min_length=2, max_length=100)
+    unit: str = Field(..., min_length=1, max_length=30)
     unit_cost_inr: float = Field(..., gt=0)
     reorder_level: float = Field(..., ge=0)
     initial_quantity: float = Field(0.0, ge=0)
@@ -317,10 +398,10 @@ class RawMaterialCreate(BaseModel):
 
 
 class RawMaterialUpdate(BaseModel):
-    code: Optional[str] = None
-    name: Optional[str] = None
-    category: Optional[str] = None
-    unit: Optional[str] = None
+    code: Optional[str] = Field(None, min_length=2, max_length=60)
+    name: Optional[str] = Field(None, min_length=2, max_length=150)
+    category: Optional[str] = Field(None, min_length=2, max_length=100)
+    unit: Optional[str] = Field(None, min_length=1, max_length=30)
     unit_cost_inr: Optional[float] = Field(None, gt=0)
     reorder_level: Optional[float] = Field(None, ge=0)
     quantity_on_hand: Optional[float] = Field(None, ge=0)
@@ -334,24 +415,57 @@ class StockAdjustRequest(BaseModel):
 
 
 class SupplierCreate(BaseModel):
-    name: str
+    name: str = Field(..., min_length=2, max_length=150)
     gstin: Optional[str] = None
     contact_person: Optional[str] = None
     phone: str
     email: Optional[str] = None
     address: Optional[str] = None
-    city: str = "Ahmedabad"
+    city: str = Field("Ahmedabad", min_length=2, max_length=100)
+
+    @field_validator("gstin")
+    @classmethod
+    def check_sup_gstin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_gstin(v)
+
+    @field_validator("phone")
+    @classmethod
+    def check_sup_phone(cls, v: str) -> str:
+        res = validate_indian_phone(v)
+        if not res:
+            raise ValueError("Supplier 10-digit Indian phone number is required.")
+        return res
+
+    @field_validator("email")
+    @classmethod
+    def check_sup_email(cls, v: Optional[str]) -> Optional[str]:
+        return validate_optional_email(v)
 
 
 class SupplierUpdate(BaseModel):
-    name: Optional[str] = None
+    name: Optional[str] = Field(None, min_length=2, max_length=150)
     gstin: Optional[str] = None
     contact_person: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
     address: Optional[str] = None
-    city: Optional[str] = None
+    city: Optional[str] = Field(None, min_length=2, max_length=100)
     status: Optional[str] = None
+
+    @field_validator("gstin")
+    @classmethod
+    def check_sup_upd_gstin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_gstin(v)
+
+    @field_validator("phone")
+    @classmethod
+    def check_sup_upd_phone(cls, v: Optional[str]) -> Optional[str]:
+        return validate_indian_phone(v)
+
+    @field_validator("email")
+    @classmethod
+    def check_sup_upd_email(cls, v: Optional[str]) -> Optional[str]:
+        return validate_optional_email(v)
 
 
 class POItemIn(BaseModel):
@@ -375,28 +489,33 @@ class PaymentCreate(BaseModel):
 
 
 class InquiryCreate(BaseModel):
-    name: str
+    name: str = Field(..., min_length=2, max_length=150)
     email: EmailStr
     phone: Optional[str] = None
-    subject: str
-    message: str
+    subject: str = Field(..., min_length=2, max_length=200)
+    message: str = Field(..., min_length=5, max_length=3000)
+
+    @field_validator("phone")
+    @classmethod
+    def check_inq_phone(cls, v: Optional[str]) -> Optional[str]:
+        return validate_indian_phone(v)
 
 
 class InquiryReply(BaseModel):
-    admin_reply: str
+    admin_reply: str = Field(..., min_length=2, max_length=2000)
     status: str = "RESPONDED"
 
 
 class ComplaintCreate(BaseModel):
     order_id: Optional[int] = None
-    subject: str
-    description: str
+    subject: str = Field(..., min_length=2, max_length=200)
+    description: str = Field(..., min_length=5, max_length=3000)
     priority: str = "MEDIUM"
 
 
 class ComplaintResolve(BaseModel):
     status: str = "RESOLVED"
-    resolution: str
+    resolution: str = Field(..., min_length=2, max_length=2000)
 
 
 class AIChatRequest(BaseModel):
@@ -466,6 +585,21 @@ class CompanySettingsUpdate(BaseModel):
     @classmethod
     def check_company_gstin(cls, v: Optional[str]) -> Optional[str]:
         return validate_gstin(v)
+
+    @field_validator("ifsc_code")
+    @classmethod
+    def check_company_ifsc(cls, v: Optional[str]) -> Optional[str]:
+        return validate_ifsc(v)
+
+    @field_validator("bank_upi_id")
+    @classmethod
+    def check_company_upi(cls, v: Optional[str]) -> Optional[str]:
+        return validate_upi_id(v)
+
+    @field_validator("hsn_code")
+    @classmethod
+    def check_company_hsn(cls, v: Optional[str]) -> Optional[str]:
+        return validate_hsn_code(v)
 
 
 class SelfProfileUpdate(BaseModel):

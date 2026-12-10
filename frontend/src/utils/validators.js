@@ -1,3 +1,5 @@
+import { isValidGSTIN } from '../constants';
+
 export function normalizeIndianPhone(raw) {
   const cleaned = String(raw || '').trim();
   if (!cleaned) return '';
@@ -12,23 +14,140 @@ export function normalizeIndianPhone(raw) {
   return digits;
 }
 
-export function validateIndianPhone(raw, required = false) {
+export function validateIndianPhone(raw, required = false, label = 'Mobile phone') {
   const cleaned = String(raw || '').trim();
   if (!cleaned) {
-    return required ? 'Please enter your 10-digit Indian mobile number.' : null;
+    return required ? `Please enter a 10-digit Indian ${label.toLowerCase()}.` : null;
   }
   const digits = normalizeIndianPhone(cleaned);
   if (!/^[6-9]\d{9}$/.test(digits)) {
-    return 'Enter a valid 10-digit Indian mobile number starting with 6-9 (e.g. 9876543210 or +91 9876543210).';
+    return `Enter a valid 10-digit Indian mobile number starting with 6-9 for ${label} (e.g. 9876543210 or +91 9876543210).`;
   }
   return null;
 }
 
-export function validateEmailFormat(email) {
+export function validateEmailFormat(email, required = true, label = 'Email address') {
   const val = String(email || '').trim();
-  if (!val) return 'Email address is required.';
+  if (!val) return required ? `${label} is required.` : null;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(val)) {
-    return 'Enter a valid work email address (e.g. name@foundry.com).';
+    return `Enter a valid ${label.toLowerCase()} (e.g. name@foundry.com).`;
+  }
+  return null;
+}
+
+export function validateGSTINFormat(raw, required = false) {
+  const val = String(raw || '').trim().toUpperCase();
+  if (!val) {
+    return required ? '15-character Indian GSTIN is required.' : null;
+  }
+  if (!isValidGSTIN(val)) {
+    return 'Enter a valid 15-character Indian GSTIN (e.g. 24AAEFK7650C1ZM).';
+  }
+  return null;
+}
+
+export function validatePANFormat(raw, required = false) {
+  const val = String(raw || '').trim().toUpperCase();
+  if (!val) return required ? 'PAN number is required.' : null;
+  if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(val)) {
+    return 'Enter a valid 10-character Indian PAN (e.g. ABCDE1234F).';
+  }
+  return null;
+}
+
+export function validateIndianPincode(raw, required = false) {
+  const val = String(raw || '').trim();
+  if (!val) return required ? 'PIN Code is required.' : null;
+  if (!/^[1-9]\d{5}$/.test(val)) {
+    return 'Enter a valid 6-digit Indian PIN code (e.g. 382415).';
+  }
+  return null;
+}
+
+export function validateIFSC(raw, required = false) {
+  const val = String(raw || '').trim().toUpperCase();
+  if (!val) return required ? 'IFSC code is required.' : null;
+  if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(val)) {
+    return 'Enter a valid 11-character Indian IFSC code (e.g. SBIN0004125).';
+  }
+  return null;
+}
+
+export function validateUPIId(raw, required = false) {
+  const val = String(raw || '').trim();
+  if (!val) return required ? 'UPI ID is required.' : null;
+  if (!/^[\w.-]{2,}@[a-zA-Z0-9]{2,}$/.test(val)) {
+    return 'Enter a valid UPI ID (e.g. khodelpattern@sbi).';
+  }
+  return null;
+}
+
+export function validateBankAccountNo(raw, required = false) {
+  const val = String(raw || '').trim().replace(/\s+/g, '');
+  if (!val) return required ? 'Bank account number is required.' : null;
+  if (!/^\d{6,20}$/.test(val)) {
+    return 'Bank account number must contain 6 to 20 digits.';
+  }
+  return null;
+}
+
+export function validateHSNCode(raw, required = false) {
+  const val = String(raw || '').trim();
+  if (!val) return required ? 'HSN/SAC code is required.' : null;
+  if (!/^\d{4,8}$/.test(val)) {
+    return 'HSN code must be 4 to 8 digits (e.g. 8480).';
+  }
+  return null;
+}
+
+export function validateHttpUrl(raw, required = false, label = 'URL') {
+  const val = String(raw || '').trim();
+  if (!val) return required ? `${label} is required.` : null;
+  try {
+    const parsed = new URL(val);
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      return `${label} must start with http:// or https://.`;
+    }
+    return null;
+  } catch {
+    return `Enter a valid ${label} starting with https:// or http://.`;
+  }
+}
+
+export function validateMinLength(raw, minLen, label) {
+  const val = String(raw || '').trim();
+  if (!val) return `${label} is required.`;
+  if (val.length < minLen) {
+    return `${label} must be at least ${minLen} characters.`;
+  }
+  return null;
+}
+
+export function validatePasswordRule(raw, minLen = 6, label = 'Password', requiredOnly = false) {
+  const val = String(raw ?? '');
+  if (!val || !val.trim()) {
+    return `${label} is required.`;
+  }
+  if (!requiredOnly && val.length < minLen) {
+    return `${label} must be at least ${minLen} characters.`;
+  }
+  return null;
+}
+
+export function validateNumberRange(raw, label, { min = 0.01, max = Infinity, required = true } = {}) {
+  const str = String(raw ?? '').trim();
+  if (!str) {
+    return required ? `${label} is required.` : null;
+  }
+  const num = Number(str);
+  if (!Number.isFinite(num)) {
+    return `${label} must be a valid number.`;
+  }
+  if (num < min) {
+    return `${label} must be at least ${min}.`;
+  }
+  if (num > max) {
+    return `${label} cannot exceed ${max}.`;
   }
   return null;
 }

@@ -1,7 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch, setTabAuth } from '../services/api';
 import { KPC_BRAND } from '../constants';
-import { validateEmailFormat, validateIndianPhone } from '../utils/validators';
+import {
+  validateEmailFormat,
+  validateGSTINFormat,
+  validateIndianPhone,
+  validateMinLength,
+  validatePasswordRule,
+} from '../utils/validators';
 import KPCLogo from './KPCLogo';
 import PasswordInput from './PasswordInput';
 
@@ -23,12 +29,16 @@ export default function AuthModal({ show, companyInfo = null, customLogoUrl = nu
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [loginErrors, setLoginErrors] = useState({});
+  const [regErrors, setRegErrors] = useState({});
 
   useEffect(() => {
     if (show) {
       setLoginRole(initialRole || 'CUSTOMER');
       setMode('login');
       setError('');
+      setLoginErrors({});
+      setRegErrors({});
       // Silently pre-warm serverless API while user types credentials
       fetch('/api/health', { cache: 'no-store' }).catch(() => {});
     }
@@ -42,16 +52,30 @@ export default function AuthModal({ show, companyInfo = null, customLogoUrl = nu
       setMode('login');
     }
     setError('');
+    setLoginErrors({});
+    setRegErrors({});
   };
 
   const performLogin = async (loginEmail, loginPassword) => {
     setError('');
+    const nextErrors = {};
+    const cleanEmail = String(loginEmail || '').trim().toLowerCase();
+    const emailErr = validateEmailFormat(cleanEmail, true, loginRole === 'EMPLOYEE' ? 'Workshop Staff Email' : 'Customer Email');
+    const pwdErr = validatePasswordRule(loginPassword, 1, 'Password', true);
+    if (emailErr) nextErrors.email = emailErr;
+    if (pwdErr) nextErrors.password = pwdErr;
+    setLoginErrors(nextErrors);
+    if (emailErr || pwdErr) {
+      setError(emailErr || pwdErr);
+      return;
+    }
+
     setLoading(true);
     try {
       const data = await apiFetch('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({
-          email: loginEmail,
+          email: cleanEmail,
           password: loginPassword,
           login_portal: loginRole,
         }),
@@ -69,25 +93,48 @@ export default function AuthModal({ show, companyInfo = null, customLogoUrl = nu
   const handleRegister = async (e) => {
     e.preventDefault();
     setError('');
-    const emailErr = validateEmailFormat(regData.email);
-    if (emailErr) {
-      setError(emailErr);
+    const nextErrors = {};
+    const nameErr = validateMinLength(regData.full_name, 2, 'Full Name');
+    const emailErr = validateEmailFormat(regData.email, true, 'Work Email');
+    const compErr = validateMinLength(regData.company_name, 2, 'Company / Foundry Name');
+    const gstinErr = validateGSTINFormat(regData.gstin, false);
+    const phoneErr = validateIndianPhone(regData.phone, true, 'Mobile Phone');
+    const pwdErr = validatePasswordRule(regData.password, 6, 'Password', false);
+    const confirmErr = !confirmPassword
+      ? 'Please confirm your password.'
+      : regData.password !== confirmPassword
+      ? 'Password and Confirm Password do not match.'
+      : null;
+
+    if (nameErr) nextErrors.full_name = nameErr;
+    if (emailErr) nextErrors.email = emailErr;
+    if (compErr) nextErrors.company_name = compErr;
+    if (gstinErr) nextErrors.gstin = gstinErr;
+    if (phoneErr) nextErrors.phone = phoneErr;
+    if (pwdErr) nextErrors.password = pwdErr;
+    if (confirmErr) nextErrors.confirmPassword = confirmErr;
+
+    setRegErrors(nextErrors);
+    const firstErr = nameErr || emailErr || compErr || gstinErr || phoneErr || pwdErr || confirmErr;
+    if (firstErr) {
+      setError(firstErr);
       return;
     }
-    const phoneErr = validateIndianPhone(regData.phone, true);
-    if (phoneErr) {
-      setError(phoneErr);
-      return;
-    }
-    if (regData.password !== confirmPassword) {
-      setError('Password and Confirm Password do not match.');
-      return;
-    }
+
     setLoading(true);
     try {
+      const cleanPayload = {
+        ...regData,
+        full_name: regData.full_name.trim(),
+        email: regData.email.trim().toLowerCase(),
+        company_name: regData.company_name.trim(),
+        gstin: regData.gstin.trim().toUpperCase(),
+        phone: regData.phone.trim(),
+        billing_address: regData.billing_address.trim(),
+      };
       const data = await apiFetch('/api/auth/register', {
         method: 'POST',
-        body: JSON.stringify(regData),
+        body: JSON.stringify(cleanPayload),
       });
       setTabAuth(data.access_token, data.user);
       onLoginSuccess(data.user, data.initial_bootstrap || null);
@@ -240,6 +287,7 @@ export default function AuthModal({ show, companyInfo = null, customLogoUrl = nu
 
             {mode === 'login' ? (
               <form
+                noValidate
                 onSubmit={(e) => {
                   e.preventDefault();
                   performLogin(email, password);
@@ -251,9 +299,12 @@ export default function AuthModal({ show, companyInfo = null, customLogoUrl = nu
                   </label>
                   <input
                     type="email"
-                    className="form-control"
+                    className={`form-control ${loginErrors.email ? 'is-invalid' : ''}`}
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (loginErrors.email) setLoginErrors((p) => ({ ...p, email: '' }));
+                    }}
                     placeholder={
                       loginRole === 'EMPLOYEE'
                         ? 'staff@company.com'
@@ -261,16 +312,22 @@ export default function AuthModal({ show, companyInfo = null, customLogoUrl = nu
                     }
                     required
                   />
+                  {loginErrors.email && <div className="invalid-feedback">{loginErrors.email}</div>}
                 </div>
                 <div className="mb-3">
                   <label className="form-label small fw-semibold">Password</label>
                   <PasswordInput
+                    className={`form-control ${loginErrors.password ? 'is-invalid' : ''}`}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (loginErrors.password) setLoginErrors((p) => ({ ...p, password: '' }));
+                    }}
                     placeholder="Enter password"
                     autoComplete="current-password"
                     required
                   />
+                  {loginErrors.password && <div className="text-danger small mt-1">{loginErrors.password}</div>}
                 </div>
                 <button
                   type="submit"
@@ -288,80 +345,121 @@ export default function AuthModal({ show, companyInfo = null, customLogoUrl = nu
                 </button>
               </form>
             ) : (
-              <form onSubmit={handleRegister}>
+              <form noValidate onSubmit={handleRegister}>
                 <div className="row g-2">
                   <div className="col-md-6">
-                    <label className="form-label small fw-semibold">Full Name</label>
+                    <label className="form-label small fw-semibold">Full Name *</label>
                     <input
                       type="text"
-                      className="form-control"
+                      className={`form-control ${regErrors.full_name ? 'is-invalid' : ''}`}
                       value={regData.full_name}
-                      onChange={(e) => setRegData({ ...regData, full_name: e.target.value })}
+                      onChange={(e) => {
+                        setRegData({ ...regData, full_name: e.target.value });
+                        if (regErrors.full_name) setRegErrors((p) => ({ ...p, full_name: '' }));
+                      }}
                       required
                     />
+                    {regErrors.full_name && <div className="invalid-feedback">{regErrors.full_name}</div>}
                   </div>
                   <div className="col-md-6">
-                    <label className="form-label small fw-semibold">Work Email</label>
+                    <label className="form-label small fw-semibold">Work Email *</label>
                     <input
                       type="email"
-                      className="form-control"
+                      className={`form-control ${regErrors.email ? 'is-invalid' : ''}`}
                       value={regData.email}
-                      onChange={(e) => setRegData({ ...regData, email: e.target.value })}
+                      onChange={(e) => {
+                        setRegData({ ...regData, email: e.target.value });
+                        if (regErrors.email) setRegErrors((p) => ({ ...p, email: '' }));
+                      }}
                       required
                     />
+                    {regErrors.email && <div className="invalid-feedback">{regErrors.email}</div>}
                   </div>
                   <div className="col-md-6">
-                    <label className="form-label small fw-semibold">Company / Foundry Name</label>
+                    <label className="form-label small fw-semibold">Company / Foundry Name *</label>
                     <input
                       type="text"
-                      className="form-control"
+                      className={`form-control ${regErrors.company_name ? 'is-invalid' : ''}`}
                       value={regData.company_name}
-                      onChange={(e) => setRegData({ ...regData, company_name: e.target.value })}
+                      onChange={(e) => {
+                        setRegData({ ...regData, company_name: e.target.value });
+                        if (regErrors.company_name) setRegErrors((p) => ({ ...p, company_name: '' }));
+                      }}
                       required
                     />
+                    {regErrors.company_name && <div className="invalid-feedback">{regErrors.company_name}</div>}
                   </div>
                   <div className="col-md-6">
                     <label className="form-label small fw-semibold">GSTIN (Optional)</label>
                     <input
                       type="text"
-                      className="form-control"
+                      maxLength={15}
+                      className={`form-control font-mono ${regErrors.gstin || (regData.gstin && validateGSTINFormat(regData.gstin, false)) ? 'is-invalid' : ''}`}
                       value={regData.gstin}
-                      onChange={(e) => setRegData({ ...regData, gstin: e.target.value })}
+                      onChange={(e) => {
+                        setRegData({ ...regData, gstin: e.target.value.toUpperCase() });
+                        if (regErrors.gstin) setRegErrors((p) => ({ ...p, gstin: '' }));
+                      }}
                       placeholder="24AAAAA0000A1Z5"
                     />
+                    {(regErrors.gstin || (regData.gstin && validateGSTINFormat(regData.gstin, false))) && (
+                      <div className="invalid-feedback">
+                        {regErrors.gstin || validateGSTINFormat(regData.gstin, false)}
+                      </div>
+                    )}
                   </div>
                   <div className="col-md-6">
                     <label className="form-label small fw-semibold">Mobile Phone (10-digit India) *</label>
                     <input
                       type="tel"
-                      className="form-control"
+                      className={`form-control ${regErrors.phone ? 'is-invalid' : ''}`}
                       placeholder="9876543210 or +91 9876543210"
                       value={regData.phone}
-                      onChange={(e) => setRegData({ ...regData, phone: e.target.value })}
+                      onChange={(e) => {
+                        setRegData({ ...regData, phone: e.target.value });
+                        if (regErrors.phone) setRegErrors((p) => ({ ...p, phone: '' }));
+                      }}
                       required
                     />
+                    {regErrors.phone && <div className="invalid-feedback">{regErrors.phone}</div>}
                   </div>
                   <div className="col-md-6">
-                    <label className="form-label small fw-semibold">Password (min 6 chars)</label>
+                    <label className="form-label small fw-semibold">Password (min 6 chars) *</label>
                     <PasswordInput
+                      className={`form-control ${regErrors.password ? 'is-invalid' : ''}`}
                       value={regData.password}
-                      onChange={(e) => setRegData({ ...regData, password: e.target.value })}
+                      onChange={(e) => {
+                        setRegData({ ...regData, password: e.target.value });
+                        if (regErrors.password) setRegErrors((p) => ({ ...p, password: '' }));
+                      }}
                       placeholder="Create password"
                       autoComplete="new-password"
                       required
                       minLength={6}
                     />
+                    {regErrors.password && <div className="text-danger small mt-1">{regErrors.password}</div>}
                   </div>
                   <div className="col-md-6">
-                    <label className="form-label small fw-semibold">Confirm Password</label>
+                    <label className="form-label small fw-semibold">Confirm Password *</label>
                     <PasswordInput
+                      className={`form-control ${
+                        regErrors.confirmPassword || (confirmPassword && regData.password !== confirmPassword) ? 'is-invalid' : ''
+                      }`}
                       value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      onChange={(e) => {
+                        setConfirmPassword(e.target.value);
+                        if (regErrors.confirmPassword) setRegErrors((p) => ({ ...p, confirmPassword: '' }));
+                      }}
                       placeholder="Confirm password"
                       autoComplete="new-password"
                       required
                       minLength={6}
                     />
+                    {(regErrors.confirmPassword || (confirmPassword && regData.password !== confirmPassword)) && (
+                      <div className="text-danger small mt-1">
+                        {regErrors.confirmPassword || 'Password and Confirm Password do not match.'}
+                      </div>
+                    )}
                   </div>
                   <div className="col-md-6">
                     <label className="form-label small fw-semibold">Shipping / Factory Address</label>

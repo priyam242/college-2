@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { apiFetch } from '../services/api';
+import { validatePasswordRule } from '../utils/validators';
 import PasswordInput from './PasswordInput';
 
 /**
@@ -15,8 +16,18 @@ export default function ChangePasswordCard({ compact = false }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setStatus({ type: '', text: '' });
-    if (newPassword.length < 6) {
-      setStatus({ type: 'danger', text: 'New password must be at least 6 characters.' });
+    const curErr = validatePasswordRule(currentPassword, 1, 'Current password', true);
+    if (curErr) {
+      setStatus({ type: 'danger', text: curErr });
+      return;
+    }
+    const newErr = validatePasswordRule(newPassword, 6, 'New password', false);
+    if (newErr) {
+      setStatus({ type: 'danger', text: newErr });
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setStatus({ type: 'danger', text: 'New password must be different from your current password.' });
       return;
     }
     if (newPassword !== confirmNewPassword) {
@@ -47,7 +58,7 @@ export default function ChangePasswordCard({ compact = false }) {
   const ctrlClass = compact ? 'form-control form-control-sm' : 'form-control';
 
   return (
-    <form onSubmit={handleSubmit} className="kpc-card p-3 p-md-4">
+    <form noValidate onSubmit={handleSubmit} className="kpc-card p-3 p-md-4">
       <h6 className="fw-bold text-kpc-slate mb-1">
         <i className="bi bi-shield-lock text-kpc-cobalt me-2"></i>Change Account Password
       </h6>

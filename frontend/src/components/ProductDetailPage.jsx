@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { KPC_BRAND, formatINR } from '../constants';
 import { validateCadFiles } from '../utils/imageCompressor';
+import { validateHttpUrl, validateNumberRange } from '../utils/validators';
 
 function parseDimensions(dimStr) {
   const nums = String(dimStr || '').match(/\d+(\.\d+)?/g);
@@ -88,6 +89,7 @@ export default function ProductDetailPage({
   const [cadFiles, setCadFiles] = useState([]);
   const [externalCadUrl, setExternalCadUrl] = useState('');
   const [cadError, setCadError] = useState('');
+  const [formError, setFormError] = useState('');
   const [showAdvancedSpecs, setShowAdvancedSpecs] = useState(false);
 
   useEffect(() => {
@@ -102,6 +104,7 @@ export default function ProductDetailPage({
     setCadFiles([]);
     setExternalCadUrl('');
     setCadError('');
+    setFormError('');
     setNotes('');
   }, [product?.id]);
 
@@ -123,6 +126,33 @@ export default function ProductDetailPage({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setFormError('');
+    const minQty = product.min_order_qty || 1;
+    const qtyErr = validateNumberRange(quantity, 'Quantity (Sets)', { min: minQty, max: 1000 });
+    if (qtyErr) {
+      setFormError(qtyErr);
+      return;
+    }
+    if (orderType === 'CUSTOM') {
+      const dimErr =
+        validateNumberRange(lengthMm, 'Length (mm)', { min: 10, max: 10000 }) ||
+        validateNumberRange(widthMm, 'Width (mm)', { min: 10, max: 10000 }) ||
+        validateNumberRange(heightMm, 'Height (mm)', { min: 10, max: 10000 });
+      if (dimErr) {
+        setFormError(dimErr);
+        return;
+      }
+      const urlErr = validateHttpUrl(externalCadUrl, false, 'External Cloud CAD URL');
+      if (urlErr) {
+        setFormError(urlErr);
+        return;
+      }
+    }
+    if (!materialPref || !materialPref.trim()) {
+      setFormError('Please select a pattern material.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const payload = {
@@ -309,7 +339,7 @@ export default function ProductDetailPage({
 
         {/* Right: Clean Key Specs + Logical Standard vs Custom Order Configuration */}
         <div className="col-lg-7">
-          <form onSubmit={handleSubmit} className="kpc-card p-4">
+          <form noValidate onSubmit={handleSubmit} className="kpc-card p-4">
             <div className="border-bottom pb-3 mb-3">
               <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
                 {product.category_name && (
@@ -642,6 +672,7 @@ export default function ProductDetailPage({
             )}
 
             {/* Action CTAs */}
+            {formError && <div className="alert alert-danger py-2 small mb-2">{formError}</div>}
             <div className="d-grid gap-2">
               <button
                 type="submit"
