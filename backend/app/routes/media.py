@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
@@ -278,7 +279,7 @@ async def update_media_asset(
             asset.image_data = None if external_url else content
             asset.external_url = external_url
             asset.mime_type = mime
-            asset.image_url = external_url or f"/api/media/{asset.id}/image?v={len(content)}"
+            asset.image_url = external_url or f"/api/media/{asset.id}/image?v={len(content)}&t={int(time.time() * 1000)}"
             _sync_company_branding_if_needed(db, asset.section_key, content, mime, asset.is_active)
             if old_external_url and old_external_url != external_url:
                 await delete_asset_from_supabase(old_external_url)

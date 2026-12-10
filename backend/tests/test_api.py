@@ -3265,6 +3265,98 @@ def test_owner_whatsapp_composer_template_direct_send_cleanup_and_env_api(client
     assert cfg_env["mode"] == "AUTO_API"
 
 
+def test_unified_media_edit_and_product_image_replace(client: TestClient):
+    """Verify unified multipart media edit (image + metadata) and individual product photo replacement."""
+    admin_hdr = {"Authorization": f"Bearer {_login(client, 'admin@khodelpattern.com', 'Admin@123')}"}
+    cust_hdr = {"Authorization": f"Bearer {_login(client, 'customer@khodelpattern.com', 'Cust@123')}"}
+
+    png_a = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc`\x00\x00"
+        b"\x00\x02\x00\x01H\xaf\xa4q\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    png_b = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x02\x00\x00\x00\x02"
+        b"\x08\x02\x00\x00\x00\xfd\xd4\x9as\x00\x00\x00\x0eIDATx\x9cc`\x00\x00"
+        b"\x00\x04\x00\x01\xdd\x8b\x03\x8e\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+
+    # 1. Create a machinery asset, then update title + specs + category + image in one unified PUT /api/media/{id}
+    r_create = client.post(
+        "/api/media",
+        headers=admin_hdr,
+        data={
+            "section_key": "INFRASTRUCTURE",
+            "title": "VMC Bay Initial",
+            "subtitle_or_spec": "1200x700 mm",
+            "category_tag": "Machinery",
+            "display_order": "5",
+            "is_active": "true",
+        },
+        files={"file": ("vmc_a.png", png_a, "image/png")},
+    )
+    assert r_create.status_code == 201, r_create.text
+    asset_id = r_create.json()["id"]
+    old_url = r_create.json()["image_url"]
+
+    r_unified = client.put(
+        f"/api/media/{asset_id}",
+        headers=admin_hdr,
+        data={
+            "title": "5-Axis VMC Center Updated",
+            "subtitle_or_spec": "1500x900 mm | ±0.01 mm",
+            "category_tag": "CNC / VMC",
+            "is_active": "true",
+        },
+        files={"file": ("vmc_b.png", png_b, "image/png")},
+    )
+    assert r_unified.status_code == 200, r_unified.text
+    updated = r_unified.json()
+    assert updated["title"] == "5-Axis VMC Center Updated"
+    assert updated["subtitle_or_spec"] == "1500x900 mm | ±0.01 mm"
+    assert updated["category_tag"] == "CNC / VMC"
+    assert updated["image_url"] != old_url
+    r_bytes = client.get(updated["image_url"])
+    assert r_bytes.status_code == 200
+    assert r_bytes.content == png_b
+
+    # Clean up test media asset
+    assert client.delete(f"/api/media/{asset_id}", headers=admin_hdr).status_code == 200
+
+    # 2. Replace a single product image via PUT /api/catalogue/products/{pid}/images/{img_id}
+    products = client.get("/api/catalogue/products?include_hidden=true").json()
+    prod = products[0]
+    r_up = client.post(
+        f"/api/catalogue/products/{prod['id']}/images",
+        headers=admin_hdr,
+        data={"make_primary": "false"},
+        files=[("files", ("orig.png", png_a, "image/png"))],
+    )
+    assert r_up.status_code == 201, r_up.text
+    new_img = r_up.json()["images"][-1]
+
+    # Customer blocked from replacing product photo
+    r_forbid = client.put(
+        f"/api/catalogue/products/{prod['id']}/images/{new_img['id']}",
+        headers=cust_hdr,
+        data={"alt_text": "Hack"},
+    )
+    assert r_forbid.status_code == 403
+
+    r_rep = client.put(
+        f"/api/catalogue/products/{prod['id']}/images/{new_img['id']}",
+        headers=admin_hdr,
+        data={"alt_text": "Updated Pump Angle View", "is_primary": "true"},
+        files={"file": ("replaced.png", png_b, "image/png")},
+    )
+    assert r_rep.status_code == 200, r_rep.text
+    rep_img = next(im for im in r_rep.json()["images"] if im["id"] == new_img["id"])
+    assert rep_img["alt_text"] == "Updated Pump Angle View"
+    assert rep_img["is_primary"] is True
+    assert rep_img["image_url"] != new_img["image_url"]
+
+
+
 
 
 

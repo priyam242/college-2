@@ -1,7 +1,9 @@
+import time
 from pathlib import Path
 from typing import List, Optional
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import RedirectResponse
+from starlette.datastructures import UploadFile as StarletteUploadFile
 from sqlalchemy.orm import Session, joinedload
 from app.auth import get_current_user, require_roles
 from app.database import get_db_session
@@ -681,6 +683,95 @@ async def upload_product_images(
         details={"image_ids": uploaded_ids},
     )
     await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"product_id": product_id})
+    return get_product(product_id, db)
+
+
+@router.put("/products/{product_id}/images/{image_id}")
+async def update_product_image(
+    product_id: int,
+    image_id: int,
+    request: Request,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db_session),
+):
+    img = (
+        db.query(ProductImage)
+        .filter(ProductImage.id == image_id, ProductImage.product_id == product_id)
+        .first()
+    )
+    if not img:
+        raise HTTPException(status_code=404, detail="Product image not found")
+
+    prod = db.query(Product).filter(Product.id == product_id).first()
+    content_type = (request.headers.get("content-type") or "").lower()
+    old_external_url = getattr(img, "external_url", None)
+    replaced_external_url = None
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        if "alt_text" in form and form["alt_text"] is not None:
+            img.alt_text = str(form["alt_text"]).strip() or (prod.name if prod else img.alt_text)
+        if "is_primary" in form and form["is_primary"] not in (None, ""):
+            if str(form["is_primary"]).lower() in {"true", "1", "yes", "on"}:
+                db.query(ProductImage).filter(ProductImage.product_id == product_id).update(
+                    {"is_primary": False}
+                )
+                img.is_primary = True
+        maybe_file = form.get("file")
+        if isinstance(maybe_file, StarletteUploadFile) and maybe_file.filename:
+            ext = Path(maybe_file.filename).suffix.lower()
+            if ext not in ALLOWED_IMAGE_EXTS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Unsupported image format '{ext}'. Allowed: .jpg, .jpeg, .png, .webp, .svg",
+                )
+            content = await maybe_file.read()
+            if not content:
+                raise HTTPException(status_code=400, detail="Uploaded image file is empty")
+            if len(content) > 2 * 1024 * 1024:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Image '{maybe_file.filename}' exceeds 2 MB limit.",
+                )
+            mime = "image/svg+xml" if ext == ".svg" else (maybe_file.content_type or MIME_BY_EXT.get(ext, "image/jpeg"))
+            external_url = await upload_asset_to_supabase(
+                f"products/{product_id}", maybe_file.filename, content, mime
+            )
+            img.image_data = None if external_url else content
+            img.external_url = external_url
+            img.mime_type = mime
+            img.image_url = external_url or f"/api/catalogue/images/db/{img.id}?v={len(content)}&t={int(time.time() * 1000)}"
+            if old_external_url and old_external_url != external_url:
+                replaced_external_url = old_external_url
+    else:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid request body") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object")
+        if "alt_text" in body and body["alt_text"] is not None:
+            img.alt_text = str(body["alt_text"]).strip() or (prod.name if prod else img.alt_text)
+        if body.get("is_primary") is True:
+            db.query(ProductImage).filter(ProductImage.product_id == product_id).update(
+                {"is_primary": False}
+            )
+            img.is_primary = True
+
+    db.commit()
+    if replaced_external_url:
+        await delete_asset_from_supabase(replaced_external_url)
+    record_audit_and_notification(
+        db=db,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        actor_role="ADMIN",
+        action="PRODUCT_IMAGE_UPDATED",
+        entity_type="PRODUCT",
+        entity_id=str(product_id),
+        details={"updated_image_id": image_id},
+    )
+    await ws_manager.broadcast_event("CATALOGUE_UPDATED", {"product_id": product_id, "updated_image_id": image_id})
     return get_product(product_id, db)
 
 

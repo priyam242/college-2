@@ -38,6 +38,121 @@ const SETTING_DISPLAY_LABELS = {
   odhav_shift_hours: 'Odhav G.I.D.C. Workshop Operating Hours',
 };
 
+const ACTIVITY_ACTION_LABELS = {
+  USER_LOGIN: 'Signed In',
+  CUSTOMER_REGISTERED: 'New Customer Registered',
+  EMPLOYEE_CREATED: 'Workshop Staff Added',
+  USER_STATUS_UPDATED: 'Account Access Updated',
+  USER_PASSWORD_RESET: 'Password Reset',
+  USER_DELETED: 'User Removed',
+  PROFILE_UPDATED: 'Profile Updated',
+  ADMIN_PROFILE_UPDATED: 'Admin Profile Updated',
+  SELF_PROFILE_UPDATED: 'Profile Updated',
+  PASSWORD_CHANGED: 'Password Changed',
+  COMPANY_SETTINGS_UPDATED: 'Company Settings Updated',
+  COMPANY_MEDIA_UPDATED: 'Company Logo / Banner Updated',
+  SYSTEM_SETTING_UPDATED: 'Store Setting Updated',
+  WHATSAPP_CONFIG_UPDATED: 'WhatsApp Settings Updated',
+  WHATSAPP_TEMPLATE_UPDATED: 'WhatsApp Message Saved',
+  PRODUCT_CREATED: 'Pattern Added',
+  PRODUCT_UPDATED: 'Pattern Updated',
+  PRODUCT_DELETED: 'Pattern Removed',
+  PRODUCT_IMAGES_UPLOADED: 'Product Photos Uploaded',
+  PRODUCT_IMAGE_UPDATED: 'Product Photo Updated',
+  PRODUCT_IMAGE_DELETED: 'Product Photo Removed',
+  MEDIA_ASSET_CREATED: 'Media Added',
+  MEDIA_ASSET_UPDATED: 'Media Updated',
+  MEDIA_ASSET_DELETED: 'Media Removed',
+  RFQ_SUBMITTED: 'Inquiry Submitted',
+  AI_ESTIMATE_RUN: 'Cost Estimate Calculated',
+  RFQ_CANCELLED: 'Inquiry Cancelled',
+  RFQ_REPEATED: 'Repeat Inquiry Submitted',
+  QUOTATION_SENT: 'Quotation Sent',
+  QUOTATION_REVISED: 'Quotation Revised',
+  ORDER_CONFIRMED: 'Order Confirmed',
+  ADMIN_DIRECT_ORDER_CREATED: 'Direct Order Created',
+  JOB_ASSIGNED: 'Job Assigned',
+  JOB_REOPENED: 'Job Reopened',
+  WORK_STARTED: 'Work Started',
+  WORK_COMPLETED: 'Pattern Completed',
+  PRODUCTION_PROGRESS_UPDATED: 'Production Progress Updated',
+  PRODUCTION_ISSUE_REPORTED: 'Shop Issue Reported',
+  PRODUCTION_ISSUE_RESOLVED: 'Shop Issue Resolved',
+  ORDER_DISPATCHED: 'Order Dispatched',
+  ORDER_CANCELLED: 'Order Cancelled',
+  DELIVERY_CONFIRMED: 'Delivery Confirmed',
+  PAYMENT_RECORDED: 'Payment Recorded',
+  SUPPORT_REPLY: 'Support Reply Sent',
+  STOCK_ADJUSTED: 'Material Stock Adjusted',
+  PO_GOODS_RECEIVED: 'Supplier Goods Received',
+  AUTO_PO_CREATED: 'Purchase Order Created',
+};
+
+const ROLE_DISPLAY_LABELS = {
+  ADMIN: 'Owner',
+  EMPLOYEE: 'Workshop Staff',
+  CUSTOMER: 'Customer',
+};
+
+function formatActivityAction(action) {
+  if (!action) return 'Activity';
+  if (ACTIVITY_ACTION_LABELS[action]) return ACTIVITY_ACTION_LABELS[action];
+  return String(action)
+    .toLowerCase()
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function formatActivityDetails(log) {
+  let details = log?.details;
+  if (typeof details === 'string') {
+    try {
+      details = JSON.parse(details);
+    } catch {
+      details = null;
+    }
+  }
+  if (details && typeof details === 'object') {
+    if (details.title) return details.title;
+    if (details.name && details.sku) return `${details.name} (${details.sku})`;
+    if (details.name) return details.name;
+    if (details.quote_number) return `Quote ${details.quote_number}`;
+    if (details.order_number) return `Order ${details.order_number}`;
+    if (details.rfq_number) return `Inquiry ${details.rfq_number}`;
+    if (details.job_code) return `Job ${details.job_code}`;
+    if (details.challan_number) return `Challan ${details.challan_number}`;
+    if (details.po_number) return `PO ${details.po_number}`;
+    if (details.company_name) return details.company_name;
+    if (details.email) return details.email;
+  }
+  const entityMap = {
+    USER: 'Account record',
+    PRODUCT: 'Catalogue pattern',
+    SITE_MEDIA: 'Website media',
+    COMPANY: 'Company profile',
+    SYSTEM_SETTING: 'Catalogue preference',
+    QUOTATION: 'Quotation record',
+    ORDER: 'Workshop order',
+    RFQ: 'Customer inquiry',
+    PRODUCTION_JOB: 'Shop-floor job',
+    RAW_MATERIAL: 'Raw material stock',
+  };
+  return entityMap[log?.entity_type] || 'Business record';
+}
+
+function formatActivityTimestamp(isoStr) {
+  if (!isoStr) return '—';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr);
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 const DEFAULT_WHATSAPP_TEMPLATE =
   'Namaste from *Khodel Pattern Craft* (Odhav G.I.D.C., Ahmedabad).\n' +
   'Thank you for connecting with us regarding your industrial foundry pattern requirement. Please review your latest quotation / order update on our portal: https://khodal-pattern.vercel.app\n' +
@@ -1131,9 +1246,17 @@ export default function AdminPortal({
       companyForm.whatsapp_number && companyForm.whatsapp_number.trim() && waDigits.length < 10
         ? 'WhatsApp Business Number must have at least 10 digits with country code (e.g. 919979231737).'
         : null;
+    const derivedInitials =
+      (companyForm.initials || '').trim() ||
+      (companyForm.name || 'KPC')
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 3)
+        .map((w) => w[0].toUpperCase())
+        .join('') ||
+      'KPC';
     const err =
       validateMinLength(companyForm.name, 2, 'Company Name') ||
-      validateMinLength(companyForm.initials, 1, 'Short Initials') ||
       validateMinLength(companyForm.tagline, 2, 'Brand Tagline') ||
       validateMinLength(companyForm.address, 4, 'Plant Address') ||
       validateIndianPhone(companyForm.phone_mobile, false, 'Primary Mobile') ||
@@ -1157,6 +1280,7 @@ export default function AdminPortal({
         method: 'PUT',
         body: JSON.stringify({
           ...companyForm,
+          initials: derivedInitials,
           gst_rate_percent: Number(companyForm.gst_rate_percent ?? 18),
           default_quote_validity_days: Number(companyForm.default_quote_validity_days || 15),
         }),
@@ -1507,7 +1631,7 @@ export default function AdminPortal({
         body: fd,
       });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: prodId });
-      setFeedback(`Uploaded ${compressed.length} compressed product ${compressed.length === 1 ? 'photo' : 'photos'} to database!`);
+      setFeedback(`Uploaded ${compressed.length} product ${compressed.length === 1 ? 'photo' : 'photos'}!`);
       await loadAll();
     } catch (err) {
       setFeedback(`Photo Upload Error: ${err.message}`);
@@ -1535,7 +1659,7 @@ export default function AdminPortal({
         method: 'DELETE',
       });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: prodId });
-      setFeedback('Product photo deleted from DB.');
+      setFeedback('Product photo deleted.');
       await loadAll();
     } catch (err) {
       setFeedback(err.message);
@@ -2030,7 +2154,7 @@ export default function AdminPortal({
       a.download = res.backup_name || `kpc-backup-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      setFeedback(`System Backup Snapshot ${res.backup_name} (${res.size_bytes} bytes) downloaded & logged.`);
+      setFeedback('Business backup downloaded and saved.');
       await loadAll();
     } catch (err) {
       setFeedback(`Backup Error: ${err.message}`);
@@ -2156,7 +2280,7 @@ export default function AdminPortal({
         { key: 'users', label: 'Team & User Accounts', icon: 'bi-people', badge: usersList.length },
         { key: 'inventory', label: 'Materials & Suppliers', icon: 'bi-boxes', badge: materials.length },
         { key: 'billing', label: 'GST Invoices & Support', icon: 'bi-receipt', badge: invoices.length },
-        { key: 'audit', label: 'Audit & Settings', icon: 'bi-shield-check' },
+        { key: 'audit', label: 'Settings & Activity Log', icon: 'bi-shield-check' },
       ],
     },
   ];
@@ -2191,9 +2315,6 @@ export default function AdminPortal({
             <span className="fw-bold text-kpc-slate">{activeAdminTabLabel}</span>
             <span className="text-muted d-none d-md-inline">&middot; {cleanUserDisplayName(user.full_name)}</span>
           </div>
-          <span className="badge bg-light text-kpc-slate border font-mono px-2 py-1">
-            <span className="live-dot me-1"></span>GIDC Unit: Operational
-          </span>
         </div>
 
       {connError && (
@@ -2234,7 +2355,7 @@ export default function AdminPortal({
               <span className="font-mono text-muted ms-1">(+{waActionBanner.customer_phone})</span>
             )}
             <span className="badge bg-white text-dark border ms-2">
-              {WA_EVENT_LABELS[waActionBanner.event_type] || waActionBanner.event_type}
+              {WA_EVENT_LABELS[waActionBanner.event_type] || 'Customer Update'}
             </span>
           </div>
           <div className="d-flex align-items-center gap-2">
@@ -2293,7 +2414,7 @@ export default function AdminPortal({
               <div className="kpc-card kpc-kpi-card accent-amber p-3">
                 <div className="small text-muted">Low-Stock Material Alerts</div>
                 <div className="fs-4 fw-bold text-kpc-amber font-mono">{kpis.low_stock_count}</div>
-                <div className="small text-muted font-mono">Active Raw Materials: {materials.length} | Unit: Operational</div>
+                <div className="small text-muted font-mono">Active Raw Materials: {materials.length}</div>
               </div>
             </div>
           </div>
@@ -3210,13 +3331,14 @@ export default function AdminPortal({
                                     });
                                   }}
                                 >
-                                  Edit
+                                  <i className="bi bi-pencil me-1"></i>Edit
                                 </button>
                                 <button
                                   className="btn btn-sm btn-outline-danger py-0"
                                   onClick={() => handleDeleteMaterial(m.id)}
+                                  title="Delete material"
                                 >
-                                  Del
+                                  <i className="bi bi-trash"></i>
                                 </button>
                               </div>
                             </td>
@@ -3384,13 +3506,14 @@ export default function AdminPortal({
                                     });
                                   }}
                                 >
-                                  Edit
+                                  <i className="bi bi-pencil me-1"></i>Edit
                                 </button>
                                 <button
                                   className="btn btn-sm btn-outline-danger py-0"
                                   onClick={() => handleDeleteSupplier(s.id)}
+                                  title="Delete supplier"
                                 >
-                                  Delete
+                                  <i className="bi bi-trash"></i>
                                 </button>
                               </div>
                             </td>
@@ -3776,7 +3899,7 @@ export default function AdminPortal({
           }
           if (auditSearch.trim()) {
             const q = auditSearch.trim().toLowerCase();
-            const hay = `${l.action} ${l.actor_email} ${l.actor_role} ${l.entity_type} ${l.entity_id}`.toLowerCase();
+            const hay = `${formatActivityAction(l.action)} ${formatActivityDetails(l)} ${l.actor_email} ${ROLE_DISPLAY_LABELS[l.actor_role] || l.actor_role}`.toLowerCase();
             if (!hay.includes(q)) return false;
           }
           return true;
@@ -3788,13 +3911,13 @@ export default function AdminPortal({
           { key: 'gst_bank', label: 'GST, Taxation & Invoice Bank', icon: 'bi-bank' },
           {
             key: 'whatsapp',
-            label: 'WhatsApp Messaging & History',
+            label: 'Customer WhatsApp',
             icon: 'bi-whatsapp',
             badge: whatsappLogs.length,
           },
           {
             key: 'audit_backups',
-            label: 'Audit Trail & Backups',
+            label: 'Activity Log & Data Backup',
             icon: 'bi-shield-check',
             badge: auditLogs.length,
           },
@@ -3910,23 +4033,13 @@ export default function AdminPortal({
                 </div>
 
                 <div className="row g-3 small">
-                  <div className="col-md-4">
+                  <div className="col-md-6">
                     <label className="form-label fw-semibold mb-1">Company Name</label>
                     <input
                       type="text"
                       className="form-control form-control-sm"
                       value={companyForm.name}
                       onChange={(e) => setCompanyForm({ ...companyForm, name: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="col-md-2">
-                    <label className="form-label fw-semibold mb-1">Short Initials</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
-                      value={companyForm.initials}
-                      onChange={(e) => setCompanyForm({ ...companyForm, initials: e.target.value })}
                       required
                     />
                   </div>
@@ -4062,26 +4175,32 @@ export default function AdminPortal({
                 </div>
 
                 <div className="row g-3 small">
-                  <div className="col-md-3">
+                  <div className="col-md-4">
                     <label className="form-label fw-semibold mb-1">Plant GSTIN</label>
                     <input
                       type="text"
                       className="form-control form-control-sm font-mono"
                       value={companyForm.gstin}
-                      onChange={(e) => setCompanyForm({ ...companyForm, gstin: e.target.value.toUpperCase() })}
+                      onChange={(e) => {
+                        const nextGstin = e.target.value.toUpperCase();
+                        const stateMatch = nextGstin.match(/^(\d{2})/);
+                        const matchedState = stateMatch
+                          ? INDIAN_STATES.find((st) => st.code === stateMatch[1])
+                          : null;
+                        setCompanyForm({
+                          ...companyForm,
+                          gstin: nextGstin,
+                          state_code: matchedState ? matchedState.code : companyForm.state_code,
+                        });
+                      }}
                     />
+                    <div className="text-muted mt-1" style={{ fontSize: '0.73rem' }}>
+                      Registered State:{' '}
+                      {(INDIAN_STATES.find((st) => st.code === companyForm.state_code)?.name) || 'Gujarat'}
+                    </div>
                   </div>
-                  <div className="col-md-2">
-                    <label className="form-label fw-semibold mb-1">State Code</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
-                      value={companyForm.state_code}
-                      onChange={(e) => setCompanyForm({ ...companyForm, state_code: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-md-2">
-                    <label className="form-label fw-semibold mb-1">Default HSN</label>
+                  <div className="col-md-3">
+                    <label className="form-label fw-semibold mb-1">Default HSN Code</label>
                     <input
                       type="text"
                       className="form-control form-control-sm font-mono"
@@ -4442,28 +4561,24 @@ export default function AdminPortal({
               </div>
             )}
 
-            {/* Sub-tab 5: Audit Trail & JSON Backups */}
+            {/* Sub-tab 5: Activity Log & Data Backup */}
             {auditSubTab === 'audit_backups' && (
               <div className="d-grid gap-4">
                 <div className="kpc-card p-3 p-md-4">
                   <div className="row g-3 align-items-start">
                     <div className="col-lg-5">
-                      <div className="d-flex justify-content-between align-items-center mb-2">
+                      <div className="d-flex justify-content-between align-items-center mb-3">
                         <h6 className="fw-bold text-kpc-slate mb-0">
                           <i className="bi bi-hdd-stack text-kpc-cobalt me-2"></i>
-                          JSON Database Snapshot Backup
+                          Business Data Backup
                         </h6>
                         <button className="btn btn-sm btn-kpc-amber fw-semibold" onClick={handleTriggerBackup}>
-                          <i className="bi bi-download me-1"></i>Create Backup
+                          <i className="bi bi-download me-1"></i>Download Business Backup
                         </button>
-                      </div>
-                      <div className="small mb-2 d-flex justify-content-between align-items-center">
-                        <span>Odhav G.I.D.C. Unit Status:</span>
-                        <span className="badge bg-success font-mono">OPERATIONAL</span>
                       </div>
                       <div className="small border-bottom py-1 d-flex justify-content-between gap-2">
                         <strong>Plant GSTIN:</strong>
-                        <span className="font-mono">{companyInfo?.gstin || '24AAEFK7650C1ZM'} (Gujarat - 24)</span>
+                        <span className="font-mono">{companyInfo?.gstin || '24AAEFK7650C1ZM'}</span>
                       </div>
                       {sysInfo.settings
                         .filter((s) => !s.key.toLowerCase().includes('ai'))
@@ -4475,24 +4590,29 @@ export default function AdminPortal({
                         ))}
                     </div>
                     <div className="col-lg-7">
-                      <h6 className="fw-bold text-kpc-slate small mb-2">Recent ERP JSON Snapshots ({sysInfo.backups.length})</h6>
+                      <h6 className="fw-bold text-kpc-slate small mb-2">Saved Backups ({sysInfo.backups.length})</h6>
                       {sysInfo.backups.length === 0 ? (
                         <div className="p-3 bg-light border rounded small text-muted text-center">
-                          No snapshots generated yet. Click Create Backup to download a timestamped `.json` ERP snapshot.
+                          No backups created yet. Click &ldquo;Download Business Backup&rdquo; to save a full copy of your business records.
                         </div>
                       ) : (
                         <div className="border rounded bg-white p-2" style={{ maxHeight: '220px', overflowY: 'auto' }}>
                           {sysInfo.backups.map((b) => (
                             <div key={b.id} className="d-flex justify-content-between align-items-center small border-bottom py-1 px-1 gap-2">
-                              <span className="text-muted font-mono text-truncate">
-                                {b.backup_name} ({b.size_bytes} B)
-                              </span>
+                              <div>
+                                <div className="fw-semibold text-kpc-slate">{b.backup_name}</div>
+                                {b.created_at && (
+                                  <div className="text-muted" style={{ fontSize: '0.73rem' }}>
+                                    Saved {formatActivityTimestamp(b.created_at)}
+                                  </div>
+                                )}
+                              </div>
                               <button
                                 type="button"
-                                className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2 text-nowrap"
+                                className="btn btn-sm btn-outline-kpc-cobalt py-1 px-2 text-nowrap"
                                 onClick={() => handleDownloadBackup(b)}
                               >
-                                <i className="bi bi-download me-1"></i>JSON
+                                <i className="bi bi-download me-1"></i>Download
                               </button>
                             </div>
                           ))}
@@ -4506,13 +4626,13 @@ export default function AdminPortal({
                   <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
                     <h6 className="fw-bold text-kpc-slate mb-0">
                       <i className="bi bi-journal-check text-kpc-cobalt me-2"></i>
-                      System Audit Logs — Immutable Trail ({filteredAuditLogs.length})
+                      Workshop Activity Log ({filteredAuditLogs.length})
                     </h6>
                     <div className="d-flex flex-wrap align-items-center gap-2">
-                      <div className="btn-group btn-group-sm" role="group" aria-label="Audit log filter">
+                      <div className="btn-group btn-group-sm" role="group" aria-label="Activity log filter">
                         {[
                           { key: 'ALL', label: 'All' },
-                          { key: 'AUTH', label: 'Auth & Users' },
+                          { key: 'AUTH', label: 'Logins & Accounts' },
                           { key: 'ORDERS', label: 'Orders & Quotes' },
                           { key: 'CATALOGUE', label: 'Catalogue & Settings' },
                         ].map((f) => (
@@ -4530,7 +4650,7 @@ export default function AdminPortal({
                         type="search"
                         className="form-control form-control-sm"
                         style={{ width: '210px' }}
-                        placeholder="Search action, actor, ID..."
+                        placeholder="Search activity or person..."
                         value={auditSearch}
                         onChange={(e) => setAuditSearch(e.target.value)}
                       />
@@ -4540,28 +4660,58 @@ export default function AdminPortal({
                     <table className="table table-sm table-hover align-middle small mb-0">
                       <thead className="table-light">
                         <tr>
-                          <th>Action</th>
-                          <th>Actor</th>
-                          <th>Entity</th>
-                          <th>Timestamp</th>
+                          <th>Activity</th>
+                          <th>Person</th>
+                          <th>Role</th>
+                          <th>Details</th>
+                          <th>Date &amp; Time</th>
                         </tr>
                       </thead>
                       <tbody>
                         {filteredAuditLogs.length === 0 ? (
                           <tr>
-                            <td colSpan="4" className="text-center text-muted py-4">
-                              No audit log events match this filter.
+                            <td colSpan="5" className="text-center text-muted py-4">
+                              No activity records match this filter.
                             </td>
                           </tr>
                         ) : (
-                          filteredAuditLogs.map((l) => (
-                            <tr key={l.id}>
-                              <td><span className="badge bg-kpc-slate font-mono">{l.action}</span></td>
-                              <td>{l.actor_email} ({l.actor_role})</td>
-                              <td className="font-mono">{l.entity_type} #{l.entity_id}</td>
-                              <td className="text-muted font-mono text-nowrap">{new Date(l.created_at).toLocaleString()}</td>
-                            </tr>
-                          ))
+                          filteredAuditLogs.map((l) => {
+                            const matchedUser = usersList.find(
+                              (u) => (u.email || '').toLowerCase() === (l.actor_email || '').toLowerCase()
+                            );
+                            const personName = matchedUser
+                              ? cleanUserDisplayName(matchedUser.full_name)
+                              : l.actor_email;
+                            const roleLabel = ROLE_DISPLAY_LABELS[l.actor_role] || 'User';
+                            const roleBadgeCls =
+                              l.actor_role === 'ADMIN'
+                                ? 'bg-kpc-slate'
+                                : l.actor_role === 'EMPLOYEE'
+                                ? 'bg-kpc-cobalt'
+                                : 'bg-secondary';
+                            return (
+                              <tr key={l.id}>
+                                <td className="fw-semibold text-kpc-slate">
+                                  {formatActivityAction(l.action)}
+                                </td>
+                                <td>
+                                  <div className="fw-semibold">{personName}</div>
+                                  {matchedUser && (
+                                    <div className="text-muted" style={{ fontSize: '0.73rem' }}>
+                                      {l.actor_email}
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  <span className={`badge ${roleBadgeCls}`}>{roleLabel}</span>
+                                </td>
+                                <td className="text-muted">{formatActivityDetails(l)}</td>
+                                <td className="text-muted text-nowrap">
+                                  {formatActivityTimestamp(l.created_at)}
+                                </td>
+                              </tr>
+                            );
+                          })
                         )}
                       </tbody>
                     </table>
@@ -4587,6 +4737,7 @@ export default function AdminPortal({
           onSetPrimaryPhoto={handleSetPrimaryPhoto}
           onDeleteProductPhoto={handleDeleteProductPhoto}
           onOpenProductPhotoModal={(prodId) => setPhotoModalProdId(prodId)}
+          onEditProduct={(prod) => openEditProductModal(prod)}
         />
       )}
 
@@ -5542,7 +5693,7 @@ export default function AdminPortal({
                     <div className="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
                       <label className="form-label small fw-bold text-kpc-slate mb-0">
                         <i className="bi bi-images text-kpc-cobalt me-1"></i>
-                        Product Photos (Select or Drag &amp; Drop 1+ Real Photos &mdash; Auto-compressed &lt;2 MB)
+                        Product Photos (Select or Drag &amp; Drop 1+ Real Photos)
                       </label>
                       <small className="text-muted font-mono">.jpg, .jpeg, .png, .webp</small>
                     </div>
@@ -5623,7 +5774,7 @@ export default function AdminPortal({
                       <div className="text-muted" style={{ fontSize: '0.75rem' }}>
                         {stagedPhotos.length === 0
                           ? 'Drag & drop photos here or click above. First real photo automatically becomes Primary Thumbnail.'
-                          : `${stagedPhotos.length} compressed ${stagedPhotos.length === 1 ? 'photo' : 'photos'} staged and ready to upload on save.`}
+                          : `${stagedPhotos.length} ${stagedPhotos.length === 1 ? 'photo' : 'photos'} ready to upload on save.`}
                       </div>
                     </div>
 
@@ -5642,7 +5793,6 @@ export default function AdminPortal({
                                 <span className={`badge font-mono ${sp.isPrimary ? 'bg-kpc-cobalt' : 'bg-secondary'}`} style={{ fontSize: '0.65rem' }}>
                                   {sp.isPrimary ? 'PRIMARY' : 'STAGED'}
                                 </span>
-                                <small className="font-mono text-muted">{sp.sizeKb} KB</small>
                               </div>
                               <div className="d-flex gap-1 mt-auto">
                                 {!sp.isPrimary && (

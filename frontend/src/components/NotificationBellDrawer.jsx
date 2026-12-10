@@ -18,7 +18,7 @@ const EVENT_STYLE_MAP = {
   SUPPORT_REPLY: { icon: 'bi-chat-left-text-fill', badgeClass: 'bg-primary', label: 'SUPPORT REPLY' },
   SUPPORT_TICKET: { icon: 'bi-life-preserver', badgeClass: 'bg-warning text-dark', label: 'SUPPORT TICKET' },
   PRODUCTION_ISSUE_RESOLVED: { icon: 'bi-tools', badgeClass: 'bg-success', label: 'ISSUE RESOLVED' },
-  SYSTEM_TEST: { icon: 'bi-broadcast', badgeClass: 'bg-success', label: 'SYSTEM TEST' },
+  SYSTEM_TEST: { icon: 'bi-broadcast', badgeClass: 'bg-success', label: 'DIRECT NOTICE' },
 };
 
 export default function NotificationBellDrawer({
@@ -150,7 +150,7 @@ export default function NotificationBellDrawer({
                     <div className="d-flex justify-content-between align-items-center mt-2 pt-1 border-top">
                       <span className="font-mono text-muted" style={{ fontSize: '0.65rem' }}>
                         <i className="bi bi-broadcast-pin me-1"></i>
-                        {n.channel_status || 'IN_APP_DELIVERED'}
+                        {n.channel_status && n.channel_status !== 'IN_APP_DELIVERED' ? n.channel_status : 'In-App Alert'}
                       </span>
                       {n.link_tab && (
                         <span className="small fw-semibold text-kpc-cobalt" style={{ fontSize: '0.72rem' }}>
