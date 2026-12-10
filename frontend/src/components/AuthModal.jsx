@@ -102,7 +102,6 @@ export default function AuthModal({ show, companyInfo = null, customLogoUrl = nu
         }),
       });
       setTabAuth(data.access_token, data.user);
-      realtimeBus.publishLocal('USER_CREATED', data.user);
       onLoginSuccess(data.user, data.initial_bootstrap || null);
       onClose();
     } catch (err) {

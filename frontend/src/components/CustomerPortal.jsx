@@ -290,7 +290,7 @@ export default function CustomerPortal({
     }
     const openRfqs = rfqD.filter((r) => !['CANCELLED', 'CLOSED', 'ACCEPTED'].includes(r.status)).length;
     const openQuotes = qD.filter((q) => q.status === 'SENT').length;
-    const openOrders = ordD.filter((o) => !['ORDER_COMPLETED', 'CANCELLED'].includes(o.status)).length;
+    const openOrders = ordD.filter((o) => !['DELIVERED_ACCEPTED', 'ORDER_COMPLETED', 'CANCELLED'].includes(o.status)).length;
     onBadgeCountSync?.(openRfqs + openQuotes + openOrders);
     if (prodD.length > 0 && !reviewForm.product_id) {
       setReviewForm((r) => ({ ...r, product_id: prodD[0].id }));
@@ -590,7 +590,7 @@ export default function CustomerPortal({
     }
     setCompErrors({});
     try {
-      await apiFetch('/api/billing/complaints', {
+      const createdComp = await apiFetch('/api/billing/complaints', {
         method: 'POST',
         body: JSON.stringify({
           ...compForm,
@@ -599,6 +599,7 @@ export default function CustomerPortal({
           order_id: compForm.order_id ? Number(compForm.order_id) : null,
         }),
       });
+      realtimeBus.publishLocal('COMPLAINT_CREATED', createdComp);
       setCompForm({ order_id: '', subject: '', description: '', priority: 'MEDIUM' });
       setFeedback('Support ticket submitted to KPC QA Desk.');
       await loadAll();
@@ -607,6 +608,10 @@ export default function CustomerPortal({
     }
   };
 
+  const activeOrdersCount = orders.filter(
+    (o) => !['DELIVERED_ACCEPTED', 'ORDER_COMPLETED', 'CANCELLED'].includes(o.status)
+  ).length;
+
   const customerSidebarGroups = [
     {
       heading: 'NAVIGATION',
@@ -614,7 +619,7 @@ export default function CustomerPortal({
         { key: 'overview', label: 'Overview', icon: 'bi-speedometer2' },
         { key: 'rfq', label: 'New Custom CAD Inquiry', icon: 'bi-file-earmark-plus' },
         { key: 'quotes', label: 'My Inquiries & Quotes', icon: 'bi-file-earmark-check', badge: rfqs.length + quotes.length },
-        { key: 'orders', label: 'Active Orders & Live Tracking', icon: 'bi-gear-wide-connected', badge: orders.length },
+        { key: 'orders', label: 'Active Orders & Live Tracking', icon: 'bi-gear-wide-connected', badge: activeOrdersCount },
         { key: 'invoices', label: 'GST Invoices & Payments', icon: 'bi-receipt', badge: invoices.length },
         { key: 'support', label: 'Support & Reviews', icon: 'bi-headset' },
         { key: 'profile', label: 'Profile & Password', icon: 'bi-person-gear' },
@@ -711,7 +716,7 @@ export default function CustomerPortal({
             <div className="col-6 col-md-3">
               <div className="kpc-card kpc-kpi-card p-3 h-100">
                 <div className="small text-muted">Active Tooling Orders</div>
-                <div className="fs-3 fw-bold text-kpc-cobalt font-mono">{orders.length}</div>
+                <div className="fs-3 fw-bold text-kpc-cobalt font-mono">{activeOrdersCount}</div>
               </div>
             </div>
             <div className="col-6 col-md-3">

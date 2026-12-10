@@ -408,7 +408,7 @@ export default function ProductDetailPage({
                   <button
                     type="button"
                     className={`btn btn-sm w-100 text-start p-2 ${
-                      orderType === 'STANDARD' ? 'btn-kpc-slate text-white' : 'btn-outline-secondary bg-white text-dark'
+                      orderType === 'STANDARD' ? 'btn-kpc-slate text-white' : 'btn-outline-kpc-slate bg-white'
                     }`}
                     onClick={() => {
                       const refDims = parseDimensions(product.dimensions_mm);
@@ -430,7 +430,7 @@ export default function ProductDetailPage({
                   <button
                     type="button"
                     className={`btn btn-sm w-100 text-start p-2 ${
-                      orderType === 'CUSTOM' ? 'btn-kpc-slate text-white' : 'btn-outline-secondary bg-white text-dark'
+                      orderType === 'CUSTOM' ? 'btn-kpc-slate text-white' : 'btn-outline-kpc-slate bg-white'
                     }`}
                     onClick={() => setOrderType('CUSTOM')}
                   >

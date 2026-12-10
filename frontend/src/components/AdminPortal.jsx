@@ -2026,6 +2026,7 @@ export default function AdminPortal({
         }),
       });
       if (res?.whatsapp_dispatch) setWaActionBanner(res.whatsapp_dispatch);
+      realtimeBus.publishLocal('INQUIRY_UPDATED', res);
       setReplyInquiryModal(null);
       setFeedback('Support reply saved and WhatsApp message prepared for customer.');
       await loadAll(true);
@@ -2057,6 +2058,7 @@ export default function AdminPortal({
         }),
       });
       if (res?.whatsapp_dispatch) setWaActionBanner(res.whatsapp_dispatch);
+      realtimeBus.publishLocal('COMPLAINT_UPDATED', res);
       setResolveComplaintModal(null);
       setFeedback('QA ticket resolution saved and WhatsApp update prepared for customer.');
       await loadAll(true);
@@ -2331,7 +2333,12 @@ export default function AdminPortal({
       items: [
         { key: 'dashboard', label: 'Overview & KPIs', icon: 'bi-speedometer2' },
         { key: 'rfqs', label: 'Customer RFQs & Quotes', icon: 'bi-file-earmark-ruled', badge: rfqs.length },
-        { key: 'production', label: 'Active Orders & Jobs', icon: 'bi-gear-wide-connected', badge: orders.length },
+        {
+          key: 'production',
+          label: 'Active Orders & Jobs',
+          icon: 'bi-gear-wide-connected',
+          badge: orders.filter((o) => !['DELIVERED_ACCEPTED', 'ORDER_COMPLETED', 'CANCELLED'].includes(o.status)).length,
+        },
       ],
     },
     {

@@ -37,16 +37,16 @@ export default function ChallanModal({ order, delivery = null, companyInfo = nul
     >
       <div className="modal-dialog modal-lg modal-dialog-scrollable">
         <div className="modal-content print-area border-0 shadow-lg">
-          <div className="modal-header bg-kpc-slate text-white no-print">
-            <h5 className="modal-title font-mono mb-0">
+          <div className="modal-header bg-kpc-slate text-white no-print gap-2">
+            <h5 className="modal-title font-mono fs-6 mb-0 me-2">
               <i className="bi bi-truck me-2 text-kpc-amber"></i>
               Delivery Challan / Gate Pass &mdash; {challanNo}
             </h5>
-            <div className="d-flex gap-2">
-              <button type="button" className="btn btn-sm btn-kpc-amber fw-semibold" onClick={handlePrint}>
+            <div className="d-flex align-items-center gap-2 flex-shrink-0 ms-auto">
+              <button type="button" className="btn btn-sm btn-kpc-amber fw-semibold text-nowrap" onClick={handlePrint}>
                 <i className="bi bi-printer me-1"></i>Print A4 Gate Pass
               </button>
-              <button type="button" className="btn-close btn-close-white" onClick={onClose}></button>
+              <button type="button" className="btn-close btn-close-white m-0" onClick={onClose}></button>
             </div>
           </div>
 

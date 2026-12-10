@@ -378,7 +378,7 @@ export default function VisitorPortal({
     }
     setInqErrors({});
     try {
-      await apiFetch('/api/billing/inquiries', {
+      const createdInq = await apiFetch('/api/billing/inquiries', {
         method: 'POST',
         body: JSON.stringify({
           ...inquiry,
@@ -389,6 +389,7 @@ export default function VisitorPortal({
           message: inquiry.message.trim(),
         }),
       });
+      realtimeBus.publishLocal('INQUIRY_CREATED', createdInq);
       setInqStatus('Inquiry submitted! Our Odhav engineering desk will respond shortly.');
       setInquiry({ name: '', email: '', phone: '', subject: '', message: '' });
     } catch (err) {

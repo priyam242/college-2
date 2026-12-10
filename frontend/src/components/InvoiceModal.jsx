@@ -131,18 +131,18 @@ export default function InvoiceModal({
     <div className="modal d-block print-modal-root" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)' }}>
       <div className="modal-dialog modal-lg modal-dialog-scrollable">
         <div className="modal-content print-area">
-          <div className="modal-header bg-kpc-slate text-white no-print">
-            <h5 className="modal-title font-mono">
+          <div className="modal-header bg-kpc-slate text-white no-print gap-2">
+            <h5 className="modal-title font-mono fs-6 mb-0 me-2">
               <i className={`bi ${isQuoteMode ? 'bi-file-earmark-text' : 'bi-receipt'} me-2`}></i>
               {isQuoteMode
                 ? `Official GST Quotation — ${quotation.quote_number}`
                 : `Tax Invoice — ${invoice.invoice_number}`}
             </h5>
-            <div className="d-flex gap-2">
-              <button className="btn btn-sm btn-kpc-amber fw-semibold" onClick={handlePrint}>
+            <div className="d-flex align-items-center gap-2 flex-shrink-0 ms-auto">
+              <button className="btn btn-sm btn-kpc-amber fw-semibold text-nowrap" onClick={handlePrint}>
                 <i className="bi bi-printer me-1"></i>Print / Save A4 PDF
               </button>
-              <button className="btn-close btn-close-white" onClick={onClose}></button>
+              <button className="btn-close btn-close-white m-0" onClick={onClose}></button>
             </div>
           </div>
 
@@ -309,11 +309,17 @@ export default function InvoiceModal({
                 {payments.length > 0 && (
                   <div className="mt-2 small border-top pt-2">
                     <strong>Recorded Payments / Advance UTR:</strong>
-                    {payments.map((p) => (
-                      <div key={p.payment_ref} className="font-mono text-success" style={{ fontSize: '0.78rem' }}>
-                        • {p.payment_ref} — {formatINR(p.amount_inr)} ({p.method})
-                      </div>
-                    ))}
+                    {payments.map((p) => {
+                      const utrMatch = String(p.notes || '').match(/UTR:\s*([^|]+)/i);
+                      const utrText = utrMatch ? utrMatch[1].trim() : '';
+                      const showUtr = utrText && utrText !== p.payment_ref;
+                      return (
+                        <div key={p.payment_ref} className="font-mono text-success" style={{ fontSize: '0.78rem' }}>
+                          • {p.payment_ref}
+                          {showUtr ? ` (UTR: ${utrText})` : ''} — {formatINR(p.amount_inr)} ({p.method})
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
