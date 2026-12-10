@@ -415,6 +415,7 @@ export default function AdminPortal({
   onTabChange,
   onNotificationsSync,
   onCompanyUpdated,
+  onCatalogueSynced,
   onUserUpdated,
   sidebarCollapsed = false,
   mobileSidebarOpen = false,
@@ -737,6 +738,12 @@ export default function AdminPortal({
       });
     }
     setMediaAssets(Array.isArray(boot?.media_assets) ? boot.media_assets : []);
+    onCatalogueSynced?.({
+      company: boot?.company || null,
+      products: Array.isArray(boot?.products) ? boot.products : [],
+      categories: catD,
+      media_assets: Array.isArray(boot?.media_assets) ? boot.media_assets : [],
+    });
     if (boot?.whatsapp_template?.message_text) {
       setWaDefaultTemplate(boot.whatsapp_template.message_text);
       if (!waEditingMessage) {
@@ -1204,7 +1211,7 @@ export default function AdminPortal({
       setNewCatName('');
       realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
       setFeedback('Category added.');
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(err.message);
     }
@@ -1230,7 +1237,7 @@ export default function AdminPortal({
       setEditingCat(null);
       realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
       setFeedback('Category updated.');
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(`Category Error: ${err.message}`);
     }
@@ -1301,7 +1308,7 @@ export default function AdminPortal({
       await apiFetch(`/api/catalogue/categories/${catId}`, { method: 'DELETE' });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
       setFeedback('Category deleted.');
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(`Category Error: ${err.message}`);
     }
@@ -1326,7 +1333,7 @@ export default function AdminPortal({
       setNewSubCat((s) => ({ ...s, name: '' }));
       realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
       setFeedback('Sub-category created.');
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(err.message);
     }
@@ -1336,7 +1343,7 @@ export default function AdminPortal({
     try {
       await apiFetch(`/api/catalogue/subcategories/${subId}`, { method: 'DELETE' });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', {});
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(err.message);
     }
@@ -1598,7 +1605,7 @@ export default function AdminPortal({
       const updated = await apiFetch(`/api/catalogue/products/${prodId}/visibility`, { method: 'PATCH' });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: prodId });
       setFeedback(`Product ${updated.sku} is now ${updated.status}.`);
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(err.message);
     }
@@ -1610,7 +1617,7 @@ export default function AdminPortal({
       await apiFetch(`/api/catalogue/products/${prod.id}`, { method: 'DELETE' });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { deleted_product_id: prod.id });
       setFeedback(`Deleted product ${prod.sku}.`);
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(err.message);
     }
@@ -1629,7 +1636,7 @@ export default function AdminPortal({
       });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: prodId });
       setFeedback(`Uploaded ${compressed.length} product ${compressed.length === 1 ? 'photo' : 'photos'}!`);
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(`Photo Upload Error: ${err.message}`);
     }
@@ -1642,7 +1649,7 @@ export default function AdminPortal({
       });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: prodId });
       setFeedback('Updated primary product thumbnail.');
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(err.message);
     }
@@ -1655,7 +1662,7 @@ export default function AdminPortal({
       });
       realtimeBus.publishLocal('CATALOGUE_UPDATED', { product_id: prodId });
       setFeedback('Product photo deleted.');
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setFeedback(err.message);
     }
@@ -4735,6 +4742,14 @@ export default function AdminPortal({
           onSetPrimaryPhoto={handleSetPrimaryPhoto}
           onDeleteProductPhoto={handleDeleteProductPhoto}
           onEditProduct={(prod) => openEditProductModal(prod)}
+          onOpenAddCategory={() => {
+            handleSelectTab('catalogue');
+            setCatManagerOpen(true);
+          }}
+          onOpenAddProduct={() => {
+            handleSelectTab('catalogue');
+            openAddProductModal();
+          }}
         />
       )}
 

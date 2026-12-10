@@ -62,10 +62,17 @@ export default function AdminMediaHub({
   onSetPrimaryPhoto,
   onDeleteProductPhoto,
   onEditProduct,
+  onOpenAddCategory,
+  onOpenAddProduct,
 }) {
   const [busyId, setBusyId] = useState(null);
   const [mediaSubTab, setMediaSubTab] = useState('logo_hero');
   const [portfolioCatFilter, setPortfolioCatFilter] = useState('All');
+  const [customGalleryCats, setCustomGalleryCats] = useState([]);
+  const [galleryFilterCatInputOpen, setGalleryFilterCatInputOpen] = useState(false);
+  const [newGalleryFilterCat, setNewGalleryFilterCat] = useState('');
+  const [modalCatInputOpen, setModalCatInputOpen] = useState(false);
+  const [modalNewCatName, setModalNewCatName] = useState('');
 
   // Unified Add Modal state (HERO_BANNER | INFRASTRUCTURE | PORTFOLIO_GALLERY | null)
   const [addModalSection, setAddModalSection] = useState(null);
@@ -113,6 +120,33 @@ export default function AdminMediaHub({
     [mediaAssets]
   );
 
+  const galleryCategories = useMemo(() => {
+    const merged = [...PORTFOLIO_CATEGORIES];
+    const pushUnique = (val) => {
+      const clean = String(val || '').trim();
+      if (!clean) return;
+      if (!merged.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+        merged.push(clean);
+      }
+    };
+    customGalleryCats.forEach(pushUnique);
+    portfolioAssets.forEach((m) => pushUnique(m.category_tag));
+    return merged;
+  }, [customGalleryCats, portfolioAssets]);
+
+  const addCustomGalleryCategory = (rawName, onSelected) => {
+    const clean = String(rawName || '').trim();
+    if (clean.length < 2) {
+      onFeedback?.('Category Error: Enter at least 2 characters for the gallery category.');
+      return false;
+    }
+    setCustomGalleryCats((prev) =>
+      prev.some((c) => c.toLowerCase() === clean.toLowerCase()) ? prev : [...prev, clean]
+    );
+    onSelected?.(clean);
+    return true;
+  };
+
   const visiblePortfolio =
     portfolioCatFilter === 'All'
       ? portfolioAssets
@@ -153,6 +187,8 @@ export default function AdminMediaHub({
         ? PORTFOLIO_CATEGORIES[0]
         : 'Plant Banner';
     setModalError('');
+    setModalCatInputOpen(false);
+    setModalNewCatName('');
     setAddForm({
       title: '',
       subtitle_or_spec: '',
@@ -166,6 +202,8 @@ export default function AdminMediaHub({
   const closeAddModal = () => {
     if (addForm.previewUrl) URL.revokeObjectURL(addForm.previewUrl);
     setModalError('');
+    setModalCatInputOpen(false);
+    setModalNewCatName('');
     setAddForm({
       title: '',
       subtitle_or_spec: '',
@@ -226,7 +264,14 @@ export default function AdminMediaHub({
       fd.append('is_active', 'true');
       fd.append('file', preparedFile);
       await apiFetch('/api/media', { method: 'POST', body: fd });
-      realtimeBus.publishLocal('CATALOGUE_UPDATED', { section_key: addModalSection });
+      realtimeBus.publishLocal('MEDIA_UPDATED', { section_key: addModalSection });
+      if (
+        addModalSection === 'PORTFOLIO_GALLERY' &&
+        portfolioCatFilter !== 'All' &&
+        portfolioCatFilter.toLowerCase() !== (addForm.category_tag || '').toLowerCase()
+      ) {
+        setPortfolioCatFilter(addForm.category_tag || 'All');
+      }
       closeAddModal();
       onFeedback('New photo added to live website.');
       await onRefresh();
@@ -239,6 +284,8 @@ export default function AdminMediaHub({
 
   const openUnifiedEditModal = (item) => {
     setModalError('');
+    setModalCatInputOpen(false);
+    setModalNewCatName('');
     setEditingAsset({
       ...item,
       newFile: null,
@@ -249,6 +296,8 @@ export default function AdminMediaHub({
   const closeUnifiedEditModal = () => {
     if (editingAsset?.newPreviewUrl) URL.revokeObjectURL(editingAsset.newPreviewUrl);
     setModalError('');
+    setModalCatInputOpen(false);
+    setModalNewCatName('');
     setEditingAsset(null);
   };
 
@@ -290,7 +339,7 @@ export default function AdminMediaHub({
         method: 'PUT',
         body: fd,
       });
-      realtimeBus.publishLocal('CATALOGUE_UPDATED', { media_id: editingAsset.id });
+      realtimeBus.publishLocal('MEDIA_UPDATED', { media_id: editingAsset.id });
       closeUnifiedEditModal();
       onFeedback('Media details updated live.');
       await onRefresh();
@@ -308,7 +357,7 @@ export default function AdminMediaHub({
         method: 'PUT',
         body: JSON.stringify({ is_active: !asset.is_active }),
       });
-      realtimeBus.publishLocal('CATALOGUE_UPDATED', { media_id: asset.id });
+      realtimeBus.publishLocal('MEDIA_UPDATED', { media_id: asset.id });
       onFeedback(`${asset.title} is now ${!asset.is_active ? 'visible' : 'hidden'} on website.`);
       await onRefresh();
     } catch (err) {
@@ -323,7 +372,7 @@ export default function AdminMediaHub({
     setBusyId(`del-${asset.id}`);
     try {
       await apiFetch(`/api/media/${asset.id}`, { method: 'DELETE' });
-      realtimeBus.publishLocal('CATALOGUE_UPDATED', { deleted_media_id: asset.id });
+      realtimeBus.publishLocal('MEDIA_UPDATED', { deleted_media_id: asset.id });
       onFeedback(`Deleted "${asset.title}".`);
       await onRefresh();
     } catch (err) {
@@ -467,8 +516,8 @@ export default function AdminMediaHub({
           </span>
         </div>
 
-        <div className="fw-bold text-kpc-slate mb-1">{item.title}</div>
-        <div className="text-muted small mb-3 flex-grow-1">
+        <div className="fw-bold text-kpc-slate mb-0 text-truncate" title={item.title}>{item.title}</div>
+        <div className="text-muted small mb-2 text-truncate flex-grow-1" title={item.subtitle_or_spec || ''}>
           {item.subtitle_or_spec || 'No caption added yet'}
         </div>
 
@@ -522,14 +571,64 @@ export default function AdminMediaHub({
 
       {/* Tab 1: Brand Logo & Hero Banners */}
       {mediaSubTab === 'logo_hero' && (
-        <div className="d-grid gap-3">
-          <div className="kpc-card p-3 p-md-4">
-            <div className="d-flex flex-wrap justify-content-between align-items-start gap-3 border-bottom pb-3 mb-3">
-              <div>
-                <h5 className="fw-bold text-kpc-slate mb-1">Brand Logo &amp; Public Price Display</h5>
-                <small className="text-muted">
-                  Manage your company emblem and choose how pricing appears to visitors on your public website.
-                </small>
+        <div className="d-grid gap-2">
+          <div className="kpc-card p-2 px-3">
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <div className="d-flex align-items-center gap-3">
+                <div className="p-1 bg-white rounded-3 border shadow-sm">
+                  <KPCLogo size={42} customLogoUrl={companyInfo?.logo_url} />
+                </div>
+                <div>
+                  <h6 className="fw-bold text-kpc-slate mb-0">Company Logo &amp; Brand Emblem</h6>
+                  <small className="text-muted d-block mb-1" style={{ fontSize: '0.75rem' }}>
+                    Displayed in the top navigation bar and printed GST documents.
+                  </small>
+                  <div className="d-flex flex-wrap gap-2">
+                    <label
+                      className={`btn btn-sm btn-kpc-cobalt kpc-media-action-btn mb-0 ${
+                        busyId === 'company-logo' ? 'disabled opacity-75' : ''
+                      }`}
+                    >
+                      <i className="bi bi-pencil"></i>
+                      <span>{busyId === 'company-logo' ? 'Updating...' : 'Change Logo'}</span>
+                      <input
+                        type="file"
+                        accept=".jpg,.jpeg,.png,.webp,.svg"
+                        hidden
+                        disabled={busyId === 'company-logo'}
+                        onChange={async (e) => {
+                          const picked = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!picked) return;
+                          setBusyId('company-logo');
+                          try {
+                            await onUploadCompanyMedia('logo', picked);
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                      />
+                    </label>
+                    {companyInfo?.logo_url && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-danger kpc-media-action-btn"
+                        disabled={busyId === 'company-logo'}
+                        onClick={async () => {
+                          setBusyId('company-logo');
+                          try {
+                            await onDeleteCompanyMedia('logo');
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                      >
+                        <i className="bi bi-arrow-counterclockwise"></i>
+                        <span>Reset Default</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
               <div className="text-md-end">
                 <div className="small fw-bold text-kpc-slate mb-1">Public Catalogue Price Display</div>
@@ -553,67 +652,10 @@ export default function AdminMediaHub({
                 </div>
               </div>
             </div>
-
-            <div className="kpc-media-card bg-light" style={{ maxWidth: '480px' }}>
-              <div className="d-flex align-items-center gap-3 mb-3">
-                <div className="p-2 bg-white rounded-3 border shadow-sm">
-                  <KPCLogo size={58} customLogoUrl={companyInfo?.logo_url} />
-                </div>
-                <div>
-                  <div className="fw-bold text-kpc-slate">Company Logo</div>
-                  <div className="small text-muted">Displayed in the top navigation bar and printed documents</div>
-                </div>
-              </div>
-              <div className="kpc-media-card-footer border-top pt-2">
-                <label
-                  className={`btn btn-sm btn-kpc-cobalt kpc-media-action-btn mb-0 ${
-                    busyId === 'company-logo' ? 'disabled opacity-75' : ''
-                  }`}
-                >
-                  <i className="bi bi-pencil"></i>
-                  <span>{busyId === 'company-logo' ? 'Updating...' : 'Change Logo'}</span>
-                  <input
-                    type="file"
-                    accept=".jpg,.jpeg,.png,.webp,.svg"
-                    hidden
-                    disabled={busyId === 'company-logo'}
-                    onChange={async (e) => {
-                      const picked = e.target.files?.[0];
-                      e.target.value = '';
-                      if (!picked) return;
-                      setBusyId('company-logo');
-                      try {
-                        await onUploadCompanyMedia('logo', picked);
-                      } finally {
-                        setBusyId(null);
-                      }
-                    }}
-                  />
-                </label>
-                {companyInfo?.logo_url && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-danger kpc-media-action-btn"
-                    disabled={busyId === 'company-logo'}
-                    onClick={async () => {
-                      setBusyId('company-logo');
-                      try {
-                        await onDeleteCompanyMedia('logo');
-                      } finally {
-                        setBusyId(null);
-                      }
-                    }}
-                  >
-                    <i className="bi bi-arrow-counterclockwise"></i>
-                    <span>Reset Default</span>
-                  </button>
-                )}
-              </div>
-            </div>
           </div>
 
-          <div className="kpc-card p-3 p-md-4">
-            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-3 mb-3">
+          <div className="kpc-card p-3">
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-2">
               <div>
                 <h5 className="fw-bold text-kpc-slate mb-0">Hero Banner Slides ({heroAssets.length})</h5>
                 <small className="text-muted">
@@ -651,6 +693,26 @@ export default function AdminMediaHub({
               <small className="text-muted">
                 Update product photos, choose the main catalogue image, or open full product details.
               </small>
+            </div>
+            <div className="d-flex flex-wrap align-items-center gap-2">
+              {onOpenAddCategory && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-kpc-slate fw-semibold kpc-media-action-btn"
+                  onClick={onOpenAddCategory}
+                >
+                  <span>+ Add Category</span>
+                </button>
+              )}
+              {onOpenAddProduct && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-kpc-cobalt fw-semibold kpc-media-action-btn"
+                  onClick={onOpenAddProduct}
+                >
+                  <span>+ Add New Product</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -871,27 +933,78 @@ export default function AdminMediaHub({
                 Display finished foundry patterns, core boxes, and quality inspection results.
               </small>
             </div>
-            <div className="d-flex flex-wrap align-items-center gap-2">
-              <div className="d-flex flex-wrap gap-1">
-                {['All', ...PORTFOLIO_CATEGORIES].map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    className={`btn btn-sm ${portfolioCatFilter === c ? 'btn-kpc-slate' : 'btn-outline-kpc-slate'}`}
-                    onClick={() => setPortfolioCatFilter(c)}
-                  >
-                    {c}
-                  </button>
-                ))}
+            <button
+              type="button"
+              className="btn btn-sm btn-kpc-amber fw-semibold kpc-media-action-btn"
+              onClick={() => openAddModal('PORTFOLIO_GALLERY')}
+            >
+              <span>+ Add Gallery Photo</span>
+            </button>
+          </div>
+
+          <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
+            <div className="d-flex flex-wrap gap-1">
+              {['All', ...galleryCategories].map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`btn btn-sm ${portfolioCatFilter === c ? 'btn-kpc-slate' : 'btn-outline-kpc-slate'}`}
+                  onClick={() => setPortfolioCatFilter(c)}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+            {galleryFilterCatInputOpen ? (
+              <div className="input-group input-group-sm" style={{ maxWidth: '250px' }}>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="New gallery category..."
+                  value={newGalleryFilterCat}
+                  onChange={(e) => setNewGalleryFilterCat(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (addCustomGalleryCategory(newGalleryFilterCat, (c) => setPortfolioCatFilter(c))) {
+                        setNewGalleryFilterCat('');
+                        setGalleryFilterCatInputOpen(false);
+                      }
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-kpc-cobalt"
+                  onClick={() => {
+                    if (addCustomGalleryCategory(newGalleryFilterCat, (c) => setPortfolioCatFilter(c))) {
+                      setNewGalleryFilterCat('');
+                      setGalleryFilterCatInputOpen(false);
+                    }
+                  }}
+                >
+                  Add
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary"
+                  onClick={() => {
+                    setGalleryFilterCatInputOpen(false);
+                    setNewGalleryFilterCat('');
+                  }}
+                >
+                  &times;
+                </button>
               </div>
+            ) : (
               <button
                 type="button"
-                className="btn btn-sm btn-kpc-amber fw-semibold kpc-media-action-btn"
-                onClick={() => openAddModal('PORTFOLIO_GALLERY')}
+                className="btn btn-sm btn-outline-kpc-cobalt fw-semibold"
+                onClick={() => setGalleryFilterCatInputOpen(true)}
               >
-                <span>+ Add Gallery Photo</span>
+                + Add Category
               </button>
-            </div>
+            )}
           </div>
 
           {visiblePortfolio.length === 0 ? (
@@ -911,7 +1024,7 @@ export default function AdminMediaHub({
         const meta = ADD_MODAL_META[addModalSection];
         return (
           <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
-            <div className="modal-dialog modal-dialog-centered">
+            <div className="modal-dialog modal-dialog-centered modal-dialog-scrollable">
               <form noValidate onSubmit={handleCreateMedia} className="modal-content">
                 <div className="modal-header bg-kpc-slate text-white">
                   <h5 className="modal-title fw-bold mb-0">{meta.heading}</h5>
@@ -942,18 +1055,66 @@ export default function AdminMediaHub({
                   </div>
                   {(addModalSection === 'INFRASTRUCTURE' || addModalSection === 'PORTFOLIO_GALLERY') && (
                     <div>
-                      <label className="form-label small fw-semibold mb-1">{meta.categoryLabel}</label>
+                      <div className="d-flex justify-content-between align-items-center mb-1">
+                        <label className="form-label small fw-semibold mb-0">{meta.categoryLabel}</label>
+                        {addModalSection === 'PORTFOLIO_GALLERY' && !modalCatInputOpen && (
+                          <button
+                            type="button"
+                            className="btn btn-link btn-sm p-0 text-kpc-cobalt text-decoration-none fw-semibold"
+                            onClick={() => setModalCatInputOpen(true)}
+                          >
+                            + Add Category
+                          </button>
+                        )}
+                      </div>
                       <select
                         className="form-select form-select-sm"
                         value={addForm.category_tag}
                         onChange={(e) => setAddForm({ ...addForm, category_tag: e.target.value })}
                       >
-                        {(addModalSection === 'INFRASTRUCTURE' ? INFRA_BAY_TAGS : PORTFOLIO_CATEGORIES).map((tag) => (
+                        {(addModalSection === 'INFRASTRUCTURE' ? INFRA_BAY_TAGS : galleryCategories).map((tag) => (
                           <option key={tag} value={tag}>
                             {tag}
                           </option>
                         ))}
                       </select>
+                      {addModalSection === 'PORTFOLIO_GALLERY' && modalCatInputOpen && (
+                        <div className="input-group input-group-sm mt-2">
+                          <input
+                            type="text"
+                            className="form-control"
+                            placeholder="Custom gallery category..."
+                            value={modalNewCatName}
+                            onChange={(e) => setModalNewCatName(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-kpc-cobalt"
+                            onClick={() => {
+                              if (
+                                addCustomGalleryCategory(modalNewCatName, (clean) =>
+                                  setAddForm((prev) => ({ ...prev, category_tag: clean }))
+                                )
+                              ) {
+                                setModalNewCatName('');
+                                setModalCatInputOpen(false);
+                              }
+                            }}
+                          >
+                            Add
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline-secondary"
+                            onClick={() => {
+                              setModalCatInputOpen(false);
+                              setModalNewCatName('');
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                   <div>
@@ -970,8 +1131,8 @@ export default function AdminMediaHub({
                         <img
                           src={addForm.previewUrl}
                           alt="Selected preview"
-                          className="rounded"
-                          style={{ maxHeight: '170px', maxWidth: '100%', objectFit: 'cover' }}
+                          className="rounded w-100"
+                          style={{ height: '165px', objectFit: 'cover' }}
                         />
                       </div>
                     )}
@@ -998,7 +1159,7 @@ export default function AdminMediaHub({
       {/* Unified Edit Photo Modal (Updates Image AND/OR Headline, Specs, Category, Visibility together) */}
       {editingAsset && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
-          <div className="modal-dialog modal-dialog-centered">
+          <div className="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <form noValidate onSubmit={handleSaveEditModal} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold mb-0">
@@ -1013,7 +1174,7 @@ export default function AdminMediaHub({
                     src={editingAsset.newPreviewUrl || editingAsset.image_url}
                     alt={editingAsset.title}
                     className="rounded w-100"
-                    style={{ maxHeight: '180px', objectFit: 'cover' }}
+                    style={{ height: '165px', objectFit: 'cover' }}
                   />
                 </div>
                 <div>
@@ -1050,18 +1211,66 @@ export default function AdminMediaHub({
                 </div>
                 {editingAsset.section_key === 'PORTFOLIO_GALLERY' && (
                   <div>
-                    <label className="form-label small fw-semibold mb-1">Gallery Category</label>
+                    <div className="d-flex justify-content-between align-items-center mb-1">
+                      <label className="form-label small fw-semibold mb-0">Gallery Category</label>
+                      {!modalCatInputOpen && (
+                        <button
+                          type="button"
+                          className="btn btn-link btn-sm p-0 text-kpc-cobalt text-decoration-none fw-semibold"
+                          onClick={() => setModalCatInputOpen(true)}
+                        >
+                          + Add Category
+                        </button>
+                      )}
+                    </div>
                     <select
                       className="form-select form-select-sm"
-                      value={editingAsset.category_tag || PORTFOLIO_CATEGORIES[0]}
+                      value={editingAsset.category_tag || galleryCategories[0]}
                       onChange={(e) => setEditingAsset({ ...editingAsset, category_tag: e.target.value })}
                     >
-                      {PORTFOLIO_CATEGORIES.map((c) => (
+                      {galleryCategories.map((c) => (
                         <option key={c} value={c}>
                           {c}
                         </option>
                       ))}
                     </select>
+                    {modalCatInputOpen && (
+                      <div className="input-group input-group-sm mt-2">
+                        <input
+                          type="text"
+                          className="form-control"
+                          placeholder="Custom gallery category..."
+                          value={modalNewCatName}
+                          onChange={(e) => setModalNewCatName(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-kpc-cobalt"
+                          onClick={() => {
+                            if (
+                              addCustomGalleryCategory(modalNewCatName, (clean) =>
+                                setEditingAsset((prev) => ({ ...prev, category_tag: clean }))
+                              )
+                            ) {
+                              setModalNewCatName('');
+                              setModalCatInputOpen(false);
+                            }
+                          }}
+                        >
+                          Add
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline-secondary"
+                          onClick={() => {
+                            setModalCatInputOpen(false);
+                            setModalNewCatName('');
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
                 {editingAsset.section_key === 'INFRASTRUCTURE' && (
@@ -1113,7 +1322,7 @@ export default function AdminMediaHub({
       {/* Edit / Replace Product Photo Modal */}
       {editingProdPhoto && (
         <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.72)', zIndex: 1080 }}>
-          <div className="modal-dialog modal-dialog-centered">
+          <div className="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <form noValidate onSubmit={handleSaveProductPhotoEdit} className="modal-content">
               <div className="modal-header bg-kpc-slate text-white">
                 <h5 className="modal-title fw-bold mb-0">
@@ -1135,7 +1344,7 @@ export default function AdminMediaHub({
                     src={editingProdPhoto.previewUrl || editingProdPhoto.image.image_url}
                     alt={editingProdPhoto.alt_text}
                     className="rounded w-100"
-                    style={{ maxHeight: '190px', objectFit: 'cover' }}
+                    style={{ height: '165px', objectFit: 'cover' }}
                   />
                 </div>
                 <div>

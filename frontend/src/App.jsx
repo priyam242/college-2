@@ -14,6 +14,21 @@ import Sidebar from './components/Sidebar';
 const HOME_BUNDLE_CACHE_KEY = 'kpc_home_bundle_v11';
 let memoryHomeBundle = null;
 
+function invalidateHomeBundleCache() {
+  memoryHomeBundle = null;
+  try {
+    localStorage.removeItem(HOME_BUNDLE_CACHE_KEY);
+    for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('kpc_home_bundle_')) {
+        localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    // Ignore cache clear issues
+  }
+}
+
 function readInitialHomeBundle() {
   if (memoryHomeBundle) return memoryHomeBundle;
   try {
@@ -113,6 +128,7 @@ export default function App() {
   const [prefilledRfqProduct, setPrefilledRfqProduct] = useState(null);
   const [toast, setToast] = useState(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [publicSyncSeq, setPublicSyncSeq] = useState(0);
   const [initialBootstrap, setInitialBootstrap] = useState(null);
 
   const [companyInfo, setCompanyInfo] = useState(() => initialBundle?.company || null);
@@ -132,7 +148,7 @@ export default function App() {
 
   const loadPublicCatalogue = useCallback(async () => {
     try {
-      const bundle = await apiFetch('/api/catalogue/home-bundle');
+      const bundle = await apiFetch('/api/catalogue/home-bundle', { cache: 'no-store' });
       memoryHomeBundle = bundle;
       try {
         localStorage.setItem(HOME_BUNDLE_CACHE_KEY, JSON.stringify(bundle));
@@ -156,6 +172,27 @@ export default function App() {
       // Keep cached / current UI responsive during background refresh retries
     }
   }, [pendingRouteProductId]);
+
+  const handlePublicDataSynced = useCallback((boot) => {
+    if (!boot) return;
+    invalidateHomeBundleCache();
+    const nextCompany = boot.company || null;
+    const nextCategories = Array.isArray(boot.categories)
+      ? boot.categories.filter((c) => !c.status || c.status === 'ACTIVE')
+      : null;
+    const nextProducts = Array.isArray(boot.products)
+      ? boot.products.filter((p) => !p.status || p.status === 'ACTIVE')
+      : null;
+    const nextMedia = Array.isArray(boot.media_assets)
+      ? boot.media_assets.filter((m) => m.is_active !== false)
+      : null;
+
+    if (nextCompany) setCompanyInfo(nextCompany);
+    if (nextCategories) setCategories(nextCategories);
+    if (nextProducts) setProducts(nextProducts);
+    if (nextMedia) setSiteMedia(nextMedia);
+    setPublicSyncSeq((n) => n + 1);
+  }, []);
 
   const pushRouteState = useCallback(
     (nextViewMode, productId = null, portalTab = null, replace = false, explicitUser = null) => {
@@ -214,7 +251,7 @@ export default function App() {
 
   useEffect(() => {
     loadPublicCatalogue();
-  }, [loadPublicCatalogue, refreshTrigger]);
+  }, [loadPublicCatalogue, refreshTrigger, publicSyncSeq]);
 
   useEffect(() => {
     const { token } = getTabAuth();
@@ -242,12 +279,17 @@ export default function App() {
     const unsub = realtimeBus.subscribe((evt) => {
       const evtName = evt?.event || evt?.event_type;
       if (!evtName) return;
+      if (['CATALOGUE_UPDATED', 'MEDIA_UPDATED', 'COMPANY_UPDATED'].includes(evtName)) {
+        invalidateHomeBundleCache();
+        setPublicSyncSeq((n) => n + 1);
+        if (evt?.source !== 'local_tab') {
+          setRefreshTrigger((n) => n + 1);
+        }
+        return;
+      }
       if (
         [
           'SERVER_SYNC',
-          'CATALOGUE_UPDATED',
-          'MEDIA_UPDATED',
-          'COMPANY_UPDATED',
           'RFQ_SUBMITTED',
           'RFQ_CANCELLED',
           'QUOTATION_SENT',
@@ -260,15 +302,9 @@ export default function App() {
           'INVENTORY_UPDATED',
         ].includes(evtName)
       ) {
-        if (['CATALOGUE_UPDATED', 'MEDIA_UPDATED', 'COMPANY_UPDATED'].includes(evtName)) {
-          memoryHomeBundle = null;
-          try {
-            localStorage.removeItem(HOME_BUNDLE_CACHE_KEY);
-          } catch {
-            // Ignore
-          }
+        if (evt?.source !== 'local_tab') {
+          setRefreshTrigger((n) => n + 1);
         }
-        setRefreshTrigger((n) => n + 1);
         if (user?.role_name === 'CUSTOMER') {
           loadCustomerSummary(user);
         }
@@ -473,6 +509,7 @@ export default function App() {
     setPublicCategory('ALL');
     setViewMode('home');
     pushRouteState('home', null, null, false);
+    loadPublicCatalogue();
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
@@ -679,6 +716,7 @@ export default function App() {
               onTabChange={(nextTab) => pushRouteState('portal', null, nextTab, false)}
               onNotificationsSync={setNotifications}
               onCompanyUpdated={(nextCo) => setCompanyInfo(nextCo)}
+              onCatalogueSynced={handlePublicDataSynced}
               onUserUpdated={handleUserProfileUpdated}
               sidebarCollapsed={sidebarCollapsed}
               mobileSidebarOpen={mobileSidebarOpen}
@@ -738,7 +776,7 @@ export default function App() {
             initialCategories={categories}
             initialProducts={products}
             initialMediaAssets={siteMedia}
-            refreshTrigger={refreshTrigger}
+            refreshTrigger={refreshTrigger + publicSyncSeq}
             externalSearch={searchTerm}
             externalCategory={publicCategory}
             storeSection={viewMode}

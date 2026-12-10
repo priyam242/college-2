@@ -720,12 +720,12 @@ code {
   border-radius: 12px;
   border: 1px solid #E2E8F0;
   background: #FFFFFF;
-  padding: 0.75rem;
+  padding: 0.65rem;
 }
 
 .kpc-media-thumb {
   position: relative;
-  aspect-ratio: 16 / 10;
+  height: 165px;
   overflow: hidden;
   border-radius: 8px;
   border: 1px solid #E2E8F0;

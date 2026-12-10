@@ -8,10 +8,11 @@ const DEFAULT_MAPS_URL =
   'https://www.google.com/maps/search/?api=1&query=L%2F564+G.I.D.C.+Estate+Odhav+Ahmedabad+382415';
 
 function ProductCardImageCarousel({ product }) {
-  const photos =
+  const rawPhotos =
     product.images && product.images.length > 0
       ? product.images
       : [{ id: 'primary', image_url: product.image_url, alt_text: product.name }];
+  const photos = rawPhotos.slice(0, 5);
   const [idx, setIdx] = useState(0);
   const [paused, setPaused] = useState(false);
 
@@ -95,29 +96,42 @@ function ProductCardImageCarousel({ product }) {
   );
 }
 
-function HorizontalMediaSlider({ items, renderCard, testId = 'media-slider' }) {
+function HorizontalMediaSlider({
+  items,
+  renderCard,
+  testId = 'media-slider',
+  intervalMs = 5000,
+  maxItems = 5,
+  prevLabel = 'Previous slide',
+  nextLabel = 'Next slide',
+}) {
+  const activeItems = (items || []).slice(0, maxItems);
   const [startIdx, setStartIdx] = useState(0);
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {
     setStartIdx(0);
-  }, [items.length]);
+  }, [activeItems.length]);
 
   useEffect(() => {
-    if (items.length <= 3 || paused) return undefined;
+    if (activeItems.length <= 3 || paused) return undefined;
     const t = setInterval(() => {
-      setStartIdx((i) => (i + 1) % items.length);
-    }, 5000);
+      setStartIdx((i) => (i + 1) % activeItems.length);
+    }, intervalMs);
     return () => clearInterval(t);
-  }, [items.length, paused]);
+  }, [activeItems.length, paused, intervalMs]);
 
-  if (items.length <= 3) {
-    return <div className="row g-4">{items.map((item, idx) => renderCard(item, idx))}</div>;
+  if (activeItems.length <= 3) {
+    return (
+      <div className="row g-4" data-testid={testId}>
+        {activeItems.map((item, idx) => renderCard(item, idx))}
+      </div>
+    );
   }
 
   const visibleItems = [0, 1, 2].map((offset) => {
-    const actualIdx = (startIdx + offset) % items.length;
-    return { item: items[actualIdx], actualIdx };
+    const actualIdx = (startIdx + offset) % activeItems.length;
+    return { item: activeItems[actualIdx], actualIdx };
   });
 
   return (
@@ -129,7 +143,7 @@ function HorizontalMediaSlider({ items, renderCard, testId = 'media-slider' }) {
       <div className="row g-4">{visibleItems.map(({ item, actualIdx }) => renderCard(item, actualIdx))}</div>
       <div className="d-flex justify-content-between align-items-center mt-3">
         <div className="d-flex align-items-center gap-1">
-          {items.map((item, idx) => (
+          {activeItems.map((item, idx) => (
             <button
               key={item.id || idx}
               type="button"
@@ -150,19 +164,19 @@ function HorizontalMediaSlider({ items, renderCard, testId = 'media-slider' }) {
         <div className="d-flex gap-2">
           <button
             type="button"
-            className="btn btn-sm btn-outline-kpc-slate rounded-pill px-3"
-            aria-label="Scroll previous"
-            onClick={() => setStartIdx((i) => (i - 1 + items.length) % items.length)}
+            className="btn btn-sm btn-outline-kpc-slate rounded-pill px-3 fw-bold"
+            aria-label={prevLabel}
+            onClick={() => setStartIdx((i) => (i - 1 + activeItems.length) % activeItems.length)}
           >
-            &larr;
+            &lsaquo;
           </button>
           <button
             type="button"
-            className="btn btn-sm btn-outline-kpc-slate rounded-pill px-3"
-            aria-label="Scroll next"
-            onClick={() => setStartIdx((i) => (i + 1) % items.length)}
+            className="btn btn-sm btn-outline-kpc-slate rounded-pill px-3 fw-bold"
+            aria-label={nextLabel}
+            onClick={() => setStartIdx((i) => (i + 1) % activeItems.length)}
           >
-            &rarr;
+            &rsaquo;
           </button>
         </div>
       </div>
@@ -213,7 +227,7 @@ export default function VisitorPortal({
     if (products.length === 0) setLoadingCat(true);
     setCatError(false);
     try {
-      const bundle = await apiFetch('/api/catalogue/home-bundle');
+      const bundle = await apiFetch('/api/catalogue/home-bundle', { cache: 'no-store' });
       setCategories(Array.isArray(bundle.categories) ? bundle.categories : []);
       setProducts(Array.isArray(bundle.products) ? bundle.products : []);
       setMediaAssets(Array.isArray(bundle.media_assets) ? bundle.media_assets : []);
@@ -225,20 +239,20 @@ export default function VisitorPortal({
   };
 
   useEffect(() => {
-    if (Array.isArray(initialCategories) && initialCategories.length > 0) setCategories(initialCategories);
-    if (Array.isArray(initialProducts) && initialProducts.length > 0) {
+    if (Array.isArray(initialCategories)) setCategories(initialCategories);
+    if (Array.isArray(initialProducts)) {
       setProducts(initialProducts);
       setLoadingCat(false);
       setCatError(false);
     }
-    if (Array.isArray(initialMediaAssets) && initialMediaAssets.length > 0) setMediaAssets(initialMediaAssets);
+    if (Array.isArray(initialMediaAssets)) setMediaAssets(initialMediaAssets);
   }, [initialCategories, initialProducts, initialMediaAssets]);
 
   useEffect(() => {
     if (!hasPreloaded) {
       loadCatalogue();
     }
-  }, [refreshTrigger]);
+  }, [hasPreloaded]);
 
   useEffect(() => {
     setSearch(externalSearch || '');
@@ -272,10 +286,26 @@ export default function VisitorPortal({
     return matchesSearch && matchesCat;
   });
 
-  const heroSlides = mediaAssets.filter((m) => m.section_key === 'HERO_BANNER');
+  const heroSlides = mediaAssets
+    .filter((m) => m.section_key === 'HERO_BANNER' && m.is_active !== false)
+    .slice(0, 5);
   const heroAsset = heroSlides.length > 0 ? heroSlides[heroIdx % heroSlides.length] : null;
-  const infraItems = mediaAssets.filter((m) => m.section_key === 'INFRASTRUCTURE');
-  const portfolioItems = mediaAssets.filter((m) => m.section_key === 'PORTFOLIO_GALLERY');
+  const infraItems = mediaAssets
+    .filter((m) => m.section_key === 'INFRASTRUCTURE' && m.is_active !== false)
+    .slice(0, 5);
+  const portfolioItems = mediaAssets.filter(
+    (m) => m.section_key === 'PORTFOLIO_GALLERY' && m.is_active !== false
+  );
+  const portfolioFilters = (() => {
+    const merged = [...PORTFOLIO_FILTERS];
+    portfolioItems.forEach((item) => {
+      const tag = (item.category_tag || '').trim();
+      if (tag && !merged.some((f) => f.toLowerCase() === tag.toLowerCase())) {
+        merged.push(tag);
+      }
+    });
+    return merged;
+  })();
   const filteredPortfolio =
     portfolioFilter === 'All'
       ? portfolioItems
@@ -355,6 +385,47 @@ export default function VisitorPortal({
           },
         ];
 
+  const renderProductCard = (p, _idx, colClass = 'col-md-6 col-lg-4') => (
+    <div key={p.id} className={colClass}>
+      <div
+        className="kpc-card kpc-product-card h-100 d-flex flex-column overflow-hidden"
+        style={{ cursor: 'pointer' }}
+        onClick={() => onOpenProductDetail?.(p)}
+      >
+        <ProductCardImageCarousel product={p} />
+        <div className="p-3 d-flex flex-column flex-grow-1">
+          <div className="small text-kpc-cobalt fw-semibold mb-1">
+            {p.category_name || p.pattern_type}
+          </div>
+          <h5 className="fw-bold text-kpc-slate mb-1">{p.name}</h5>
+          <div className="small text-muted mb-3 flex-grow-1">
+            {p.material} • {p.tolerance_grade} • {p.lead_time_days} Days Lead Time
+          </div>
+          <div className="d-flex justify-content-between align-items-center pt-2 border-top mb-3">
+            {showIndicativePrice ? (
+              <span className="fw-bold text-kpc-slate font-mono small">
+                From {formatINR(p.base_price_inr)} + GST
+              </span>
+            ) : (
+              <span className="fw-semibold text-kpc-slate small">Price on Drawing &amp; Size</span>
+            )}
+            <span className="small text-muted font-mono">{p.sku}</span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-kpc-amber fw-semibold w-100"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenProductDetail?.(p);
+            }}
+          >
+            View Details &amp; Configure &rarr;
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
   const renderProductGridSection = (showSearchInput = false) => (
     <section id="catalogue" className="container py-5 kpc-section-anchor">
       <div className="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
@@ -364,7 +435,7 @@ export default function VisitorPortal({
             Select any tooling configuration to inspect geometry, choose material, and request an official GST quote.
           </p>
         </div>
-        {showSearchInput && (
+        {showSearchInput ? (
           <div style={{ minWidth: '280px' }}>
             <input
               type="text"
@@ -374,6 +445,16 @@ export default function VisitorPortal({
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
+        ) : (
+          products.length > 3 && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-kpc-cobalt fw-semibold"
+              onClick={() => onNavigateView?.('all_products')}
+            >
+              View All Patterns ({products.length}) &rarr;
+            </button>
+          )
         )}
       </div>
 
@@ -449,49 +530,20 @@ export default function VisitorPortal({
             </button>
           )}
         </div>
-      ) : (
+      ) : showSearchInput ? (
         <div className="row g-4">
-          {filteredProducts.map((p) => (
-            <div key={p.id} className="col-md-6 col-lg-4">
-              <div
-                className="kpc-card kpc-product-card h-100 d-flex flex-column overflow-hidden"
-                style={{ cursor: 'pointer' }}
-                onClick={() => onOpenProductDetail?.(p)}
-              >
-                <ProductCardImageCarousel product={p} />
-                <div className="p-3 d-flex flex-column flex-grow-1">
-                  <div className="small text-kpc-cobalt fw-semibold mb-1">
-                    {p.category_name || p.pattern_type}
-                  </div>
-                  <h5 className="fw-bold text-kpc-slate mb-1">{p.name}</h5>
-                  <div className="small text-muted mb-3 flex-grow-1">
-                    {p.material} • {p.tolerance_grade} • {p.lead_time_days} Days Lead Time
-                  </div>
-                  <div className="d-flex justify-content-between align-items-center pt-2 border-top mb-3">
-                    {showIndicativePrice ? (
-                      <span className="fw-bold text-kpc-slate font-mono small">
-                        From {formatINR(p.base_price_inr)} + GST
-                      </span>
-                    ) : (
-                      <span className="fw-semibold text-kpc-slate small">Price on Drawing &amp; Size</span>
-                    )}
-                    <span className="small text-muted font-mono">{p.sku}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-kpc-amber fw-semibold w-100"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenProductDetail?.(p);
-                    }}
-                  >
-                    View Details &amp; Configure &rarr;
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
+          {filteredProducts.map((p, idx) => renderProductCard(p, idx))}
         </div>
+      ) : (
+        <HorizontalMediaSlider
+          items={filteredProducts}
+          maxItems={5}
+          intervalMs={5000}
+          testId="products-carousel"
+          prevLabel="Previous patterns"
+          nextLabel="Next patterns"
+          renderCard={(p, idx) => renderProductCard(p, idx, 'col-md-6 col-lg-4')}
+        />
       )}
     </section>
   );
@@ -708,7 +760,11 @@ export default function VisitorPortal({
               </div>
               <HorizontalMediaSlider
                 items={capabilityCards}
+                maxItems={5}
+                intervalMs={5200}
                 testId="infra-carousel"
+                prevLabel="Previous machinery"
+                nextLabel="Next machinery"
                 renderCard={(cap) => (
                   <div key={cap.id} className="col-md-4">
                     <div className="kpc-card h-100 overflow-hidden d-flex flex-column">
@@ -731,7 +787,63 @@ export default function VisitorPortal({
             </div>
           </section>
 
-          {/* BLOCK 4 — Clean Industrial Footer */}
+          {/* BLOCK 4 — Completed Work Gallery Strip (5-Image Auto-Rotation) */}
+          {portfolioItems.length > 0 && (
+            <section className="py-5" data-testid="home-gallery-section">
+              <div className="container">
+                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+                  <div>
+                    <h3 className="fw-bold text-kpc-slate mb-1">Completed Work Gallery</h3>
+                    <p className="small text-muted mb-0">
+                      Finished wooden foundry patterns, CNC metallic match plates, core boxes, and CMM-verified tooling.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-kpc-cobalt fw-semibold"
+                    onClick={() => onNavigateView?.('portfolio')}
+                  >
+                    Explore Full Work Gallery ({portfolioItems.length}) &rarr;
+                  </button>
+                </div>
+                <HorizontalMediaSlider
+                  items={portfolioItems}
+                  maxItems={5}
+                  intervalMs={5500}
+                  testId="home-portfolio-carousel"
+                  prevLabel="Previous gallery work"
+                  nextLabel="Next gallery work"
+                  renderCard={(item, idx) => (
+                    <div key={item.id} className="col-md-4">
+                      <div
+                        className="kpc-card kpc-product-card h-100 overflow-hidden d-flex flex-column"
+                        style={{ cursor: 'zoom-in' }}
+                        onClick={() => setGalleryLightbox({ items: portfolioItems.slice(0, 5), idx })}
+                      >
+                        <div className="position-relative overflow-hidden" style={{ aspectRatio: '16 / 10' }}>
+                          <img
+                            src={item.image_url}
+                            alt={item.title}
+                            className="w-100 h-100 kpc-showcase-img border-bottom"
+                            style={{ objectFit: 'cover' }}
+                          />
+                          <span className="position-absolute top-0 start-0 m-2 badge bg-kpc-cobalt font-mono">
+                            {item.category_tag || 'Tooling'}
+                          </span>
+                        </div>
+                        <div className="p-3">
+                          <h6 className="fw-bold text-kpc-slate mb-1">{item.title}</h6>
+                          <div className="small text-muted font-mono">{item.subtitle_or_spec}</div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                />
+              </div>
+            </section>
+          )}
+
+          {/* BLOCK 5 — Clean Industrial Footer */}
           {renderIndustrialFooter()}
         </>
       )}
@@ -781,7 +893,7 @@ export default function VisitorPortal({
                 </p>
               </div>
               <div className="d-flex flex-wrap gap-2">
-                {PORTFOLIO_FILTERS.map((cat) => (
+                {portfolioFilters.map((cat) => (
                   <button
                     key={cat}
                     type="button"
@@ -803,7 +915,11 @@ export default function VisitorPortal({
             ) : (
               <HorizontalMediaSlider
                 items={filteredPortfolio}
+                maxItems={Math.max(filteredPortfolio.length, 5)}
+                intervalMs={5500}
                 testId="portfolio-carousel"
+                prevLabel="Previous gallery work"
+                nextLabel="Next gallery work"
                 renderCard={(item, idx) => (
                   <div key={item.id} className="col-md-6 col-lg-4">
                     <div

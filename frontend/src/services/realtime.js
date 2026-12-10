@@ -8,6 +8,7 @@ class RealtimeSyncBus {
     this.wsConnected = false;
     this.wsRetries = 0;
     this.lastVersion = null;
+    this.localVersion = 1;
     this.pollActive = false;
     this.channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL_NAME) : null;
     this.tabId = `tab-${Math.random().toString(36).slice(2, 9)}`;
@@ -15,6 +16,7 @@ class RealtimeSyncBus {
     if (this.channel) {
       this.channel.onmessage = (evt) => {
         if (evt.data && evt.data.originTab !== this.tabId) {
+          this.localVersion = Math.max(this.localVersion + 1, Number(evt.data.syncVersion || 0));
           this._notifyListeners(evt.data);
         }
       };
@@ -102,15 +104,21 @@ class RealtimeSyncBus {
   }
 
   publishLocal(event, payload = {}) {
+    this.localVersion += 1;
+    const msg = {
+      event,
+      payload: { ...(payload || {}), syncVersion: this.localVersion },
+      originTab: this.tabId,
+      source: 'broadcast_channel',
+      syncVersion: this.localVersion,
+      timestamp: new Date().toISOString(),
+    };
     if (this.channel) {
-      this.channel.postMessage({
-        event,
-        payload,
-        originTab: this.tabId,
-        source: 'broadcast_channel',
-        timestamp: new Date().toISOString(),
-      });
+      this.channel.postMessage(msg);
     }
+    // Notify same-tab subscribers immediately (BroadcastChannel only delivers to other tabs)
+    this._notifyListeners({ ...msg, source: 'local_tab' });
+    return this.localVersion;
   }
 
   subscribe(fn) {
