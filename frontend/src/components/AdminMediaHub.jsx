@@ -4,6 +4,7 @@ import { realtimeBus } from '../services/realtime';
 import { compressImageFile, compressImageFiles } from '../utils/imageCompressor';
 import { validateMinLength, validateNumberRange } from '../utils/validators';
 import KPCLogo from './KPCLogo';
+import SubTabBar from './SubTabBar';
 
 const PORTFOLIO_CATEGORIES = ['Wooden Tooling', 'Metallic CNC', 'Core Boxes', 'Quality Inspection'];
 const INFRA_BAY_TAGS = [
@@ -33,6 +34,7 @@ export default function AdminMediaHub({
   onDeleteProductPhoto,
 }) {
   const [busyId, setBusyId] = useState(null);
+  const [mediaSubTab, setMediaSubTab] = useState('logo_hero');
   const [editingAsset, setEditingAsset] = useState(null);
   const [portfolioCatFilter, setPortfolioCatFilter] = useState('All');
 
@@ -413,9 +415,23 @@ export default function AdminMediaHub({
     </div>
   );
 
+  const totalProductPhotos = products.reduce((sum, p) => sum + (p.images || []).length, 0);
+
   return (
-    <div className="d-grid gap-4">
+    <div className="d-grid gap-3">
+      <SubTabBar
+        tabs={[
+          { key: 'logo_hero', label: 'Logo & Hero Carousel', icon: 'bi-image', badge: heroAssets.length },
+          { key: 'products', label: 'Product Catalogue Photos', icon: 'bi-box-seam', badge: totalProductPhotos },
+          { key: 'infrastructure', label: 'Shop-Floor Machinery Bays', icon: 'bi-building-gear', badge: infraAssets.length },
+          { key: 'portfolio', label: 'Completed Work Gallery', icon: 'bi-images', badge: portfolioAssets.length },
+        ]}
+        activeKey={mediaSubTab}
+        onChange={setMediaSubTab}
+      />
+
       {/* Sub-panel 1: Company Logo, Multi-Slide Hero Carousel & Public Pricing Display */}
+      {mediaSubTab === 'logo_hero' && (
       <div className="kpc-card p-3 p-md-4">
         <div className="d-flex flex-wrap justify-content-between align-items-start gap-3 border-bottom pb-3 mb-3">
           <div>
@@ -570,8 +586,10 @@ export default function AdminMediaHub({
           {heroAssets.map((item, idx) => renderSectionAssetCard(item, heroAssets, idx, 'HERO_BANNER', false))}
         </div>
       </div>
+      )}
 
       {/* Sub-panel 2: Product Catalogue Photos */}
+      {mediaSubTab === 'products' && (
       <div className="kpc-card p-3 p-md-4">
         <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
           <div>
@@ -717,8 +735,10 @@ export default function AdminMediaHub({
           })}
         </div>
       </div>
+      )}
 
       {/* Sub-panel 3: Machinery & Infrastructure Section Photos */}
+      {mediaSubTab === 'infrastructure' && (
       <div className="kpc-card p-3 p-md-4">
         <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
           <div>
@@ -820,8 +840,10 @@ export default function AdminMediaHub({
           )}
         </div>
       </div>
+      )}
 
       {/* Sub-panel 4: Completed Work / Portfolio Gallery Photos */}
+      {mediaSubTab === 'portfolio' && (
       <div className="kpc-card p-3 p-md-4">
         <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
           <div>
@@ -936,6 +958,7 @@ export default function AdminMediaHub({
           })}
         </div>
       </div>
+      )}
 
       {/* Edit Media Metadata Modal */}
       {editingAsset && (

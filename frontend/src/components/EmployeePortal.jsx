@@ -7,6 +7,7 @@ import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
 import JobCardModal from './JobCardModal';
 import Sidebar from './Sidebar';
+import SubTabBar from './SubTabBar';
 
 function formatShortDate(isoStr) {
   if (!isoStr) return '—';
@@ -38,6 +39,7 @@ export default function EmployeePortal({
   onLogout,
 }) {
   const [tab, setTab] = useState(requestedTab?.tab || 'jobs');
+  const [jobSubTab, setJobSubTab] = useState('active');
   const [jobs, setJobs] = useState([]);
   const [materials, setMaterials] = useState([]);
   const [jobDrafts, setJobDrafts] = useState({});
@@ -346,8 +348,18 @@ export default function EmployeePortal({
         )}
 
         {tab === 'jobs' && (
-          <div className="d-grid gap-4">
+          <div className="d-grid gap-3">
+            <SubTabBar
+              tabs={[
+                { key: 'active', label: 'Active / Pending Workshop Tasks', icon: 'bi-hammer', badge: activeJobs.length },
+                { key: 'completed', label: 'Completed Work History', icon: 'bi-check2-circle', badge: completedJobs.length },
+              ]}
+              activeKey={jobSubTab}
+              onChange={setJobSubTab}
+            />
+
             {/* TOP SECTION: Active / Pending Workshop Tasks */}
+            {jobSubTab === 'active' && (
             <div>
               <div className="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
                 <h5 className="fw-bold text-kpc-slate mb-0">
@@ -605,8 +617,10 @@ export default function EmployeePortal({
                 </div>
               )}
             </div>
+            )}
 
             {/* BOTTOM SECTION: RentShield-Style Completed Work History */}
+            {jobSubTab === 'completed' && (
             <div className="kpc-card p-3 p-md-4">
               <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
                 <h5 className="fw-bold text-kpc-slate mb-0">
@@ -687,6 +701,7 @@ export default function EmployeePortal({
                 </div>
               )}
             </div>
+            )}
           </div>
         )}
 

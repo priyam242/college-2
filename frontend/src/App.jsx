@@ -296,7 +296,7 @@ export default function App() {
     notifyToast(`Pattern Order Inquiry ${created.rfq_number} submitted! Admin notified for Official GST Quote.`, 'success');
     setSelectedProduct(null);
     setPendingRouteProductId(null);
-    setRequestedPortalTab({ tab: 'quotes', ts: Date.now() });
+    setRequestedPortalTab({ tab: 'quotes', subTab: 'inquiries', ts: Date.now() });
     setViewMode('portal');
     pushRouteState('portal', null, 'quotes', false, explicitUser);
     setRefreshTrigger((n) => n + 1);
@@ -521,6 +521,7 @@ export default function App() {
   const handleNavigatePortalTab = (tabKey) => {
     setRequestedPortalTab({
       tab: tabKey,
+      subTab: tabKey === 'audit' ? 'profile' : null,
       focusId: tabKey === 'audit' ? 'admin-personal-profile' : null,
       ts: Date.now(),
     });

@@ -30,6 +30,7 @@ import ChangePasswordCard from './ChangePasswordCard';
 import AdminMediaHub from './AdminMediaHub';
 import JobCardModal from './JobCardModal';
 import Sidebar, { cleanUserDisplayName } from './Sidebar';
+import SubTabBar from './SubTabBar';
 
 const SETTING_DISPLAY_LABELS = {
   gst_rate_percent: 'Standard GST Slab (HSN 8480)',
@@ -270,6 +271,15 @@ export default function AdminPortal({
   onLogout,
 }) {
   const [tab, setTab] = useState(requestedTab?.tab || 'dashboard');
+  const [rfqSubTab, setRfqSubTab] = useState('open_rfqs');
+  const [prodSubTab, setProdSubTab] = useState('active');
+  const [invSubTab, setInvSubTab] = useState('materials');
+  const [billingSubTab, setBillingSubTab] = useState('invoices');
+  const [auditSubTab, setAuditSubTab] = useState(requestedTab?.subTab || 'profile');
+  const [auditFilter, setAuditFilter] = useState('ALL');
+  const [auditSearch, setAuditSearch] = useState('');
+  const [materialFormOpen, setMaterialFormOpen] = useState(false);
+  const [supplierFormOpen, setSupplierFormOpen] = useState(false);
   const [jobCardModalJob, setJobCardModalJob] = useState(null);
   const [calcOpen, setCalcOpen] = useState(true);
   const [calcParams, setCalcParams] = useState({
@@ -508,6 +518,13 @@ export default function AdminPortal({
           ? 'dashboard'
           : requestedTab.tab;
       setTab(mapped);
+      if (mapped === 'audit') {
+        if (requestedTab.subTab) {
+          setAuditSubTab(requestedTab.subTab);
+        } else if (requestedTab.focusId === 'admin-personal-profile') {
+          setAuditSubTab('profile');
+        }
+      }
       if (requestedTab.focusId) {
         setTimeout(() => {
           const target = document.getElementById(requestedTab.focusId);
@@ -1597,6 +1614,7 @@ export default function AdminPortal({
 
   const resetMaterialForm = () => {
     setEditingMaterial(null);
+    setMaterialFormOpen(false);
     setMaterialForm({
       code: '',
       name: '',
@@ -1680,6 +1698,7 @@ export default function AdminPortal({
 
   const resetSupplierForm = () => {
     setEditingSupplier(null);
+    setSupplierFormOpen(false);
     setSupplierForm({
       name: '',
       gstin: '',
@@ -2241,79 +2260,104 @@ export default function AdminPortal({
       )}
 
       {/* 2. Customer RFQs & Itemised Engineering Quotations */}
-      {tab === 'rfqs' && (
+      {tab === 'rfqs' && (() => {
+        const openRfqs = rfqs.filter((r) => !['CANCELLED', 'CLOSED'].includes(r.status));
+        const showRfqs = rfqSubTab === 'open_rfqs' || rfqSubTab === 'all';
+        const showQuotes = rfqSubTab === 'quotes' || rfqSubTab === 'all';
+        const visibleRfqs = rfqSubTab === 'open_rfqs' ? openRfqs : rfqs;
+
+        return (
         <div className="d-grid gap-3">
-          {rfqs.length === 0 && (
-            <div className="kpc-card p-5 text-center text-muted">
-              No custom RFQs submitted yet. Customer engineering requests with CAD files will appear here.
-            </div>
-          )}
-          {rfqs.map((r) => (
-            <div key={r.id} className="kpc-card p-3">
-              <div className="d-flex flex-wrap justify-content-between align-items-start gap-2">
-                <div>
-                  <span className="badge bg-kpc-slate me-2 font-mono">{r.rfq_number}</span>
-                  <strong className="text-kpc-slate">{r.title}</strong>
-                  <span className="badge bg-kpc-cobalt ms-2 font-mono">{r.status}</span>
-                  {r.order_type && (
-                    <span className="badge bg-light text-dark border ms-2 font-mono">
-                      {r.order_type === 'STANDARD' ? 'Standard Reference' : 'Custom Drawing'}
-                    </span>
-                  )}
-                  <div className="small text-muted mt-1">
-                    Customer: <strong>{r.customer_company}</strong> ({r.customer_email}) |{' '}
-                    {r.material_preference} | {r.pattern_type} |{' '}
-                    <span className="font-mono">{r.length_mm}x{r.width_mm}x{r.height_mm} mm</span>
-                  </div>
-                  <div className="small font-mono text-muted">
-                    Alloy: <strong>{r.casting_alloy || 'Grey Cast Iron'}</strong> | Shrinkage:{' '}
-                    <strong>{r.shrinkage_allowance || '1.0%'}</strong> | Draft:{' '}
-                    <strong>{r.draft_angle || '1.5°'}</strong> | Tol: <strong>{r.tolerance_spec}</strong> |{' '}
-                    Core Box: <strong>{r.core_box_required ? `Yes (${r.core_boxes_count})` : 'No'}</strong> | Qty: {r.quantity}
-                  </div>
+          <SubTabBar
+            tabs={[
+              { key: 'open_rfqs', label: 'Open RFQs', icon: 'bi-inbox', badge: openRfqs.length },
+              { key: 'quotes', label: 'Sent Quotations & Revisions', icon: 'bi-file-earmark-text', badge: quotes.length },
+              { key: 'all', label: 'All', icon: 'bi-layers', badge: rfqs.length + quotes.length },
+            ]}
+            activeKey={rfqSubTab}
+            onChange={setRfqSubTab}
+          />
+
+          {showRfqs && (
+            <div className="d-grid gap-3">
+              {visibleRfqs.length === 0 && (
+                <div className="kpc-card p-5 text-center text-muted">
+                  No open customer RFQs right now. Customer engineering requests with CAD files will appear here.
                 </div>
-                <div className="d-flex flex-wrap gap-2">
-                  {r.documents.map((d) => (
-                    <div key={d.id} className="btn-group btn-group-sm">
+              )}
+              {visibleRfqs.map((r) => (
+                <div key={r.id} className="kpc-card p-3">
+                  <div className="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                    <div>
+                      <span className="badge bg-kpc-slate me-2 font-mono">{r.rfq_number}</span>
+                      <strong className="text-kpc-slate">{r.title}</strong>
+                      <span className="badge bg-kpc-cobalt ms-2 font-mono">{r.status}</span>
+                      {r.order_type && (
+                        <span className="badge bg-light text-dark border ms-2 font-mono">
+                          {r.order_type === 'STANDARD' ? 'Standard Reference' : 'Custom Drawing'}
+                        </span>
+                      )}
+                      <div className="small text-muted mt-1">
+                        Customer: <strong>{r.customer_company}</strong> ({r.customer_email}) |{' '}
+                        {r.material_preference} | {r.pattern_type} |{' '}
+                        <span className="font-mono">{r.length_mm}x{r.width_mm}x{r.height_mm} mm</span>
+                      </div>
+                      <div className="small font-mono text-muted">
+                        Alloy: <strong>{r.casting_alloy || 'Grey Cast Iron'}</strong> | Shrinkage:{' '}
+                        <strong>{r.shrinkage_allowance || '1.0%'}</strong> | Draft:{' '}
+                        <strong>{r.draft_angle || '1.5°'}</strong> | Tol: <strong>{r.tolerance_spec}</strong> |{' '}
+                        Core Box: <strong>{r.core_box_required ? `Yes (${r.core_boxes_count})` : 'No'}</strong> | Qty: {r.quantity}
+                      </div>
+                    </div>
+                    <div className="d-flex flex-wrap gap-2">
+                      {r.documents.map((d) => (
+                        <div key={d.id} className="btn-group btn-group-sm">
+                          <button
+                            className="btn btn-outline-kpc-cobalt"
+                            onClick={() => setPreviewDoc({ doc: d, title: r.title })}
+                          >
+                            <i className="bi bi-eye me-1"></i>Preview {d.file_name}
+                          </button>
+                          <button
+                            className="btn btn-outline-secondary"
+                            onClick={() => handleDownloadCad(d)}
+                            title="Download CAD file"
+                          >
+                            <i className="bi bi-download"></i>
+                          </button>
+                        </div>
+                      ))}
+                      {r.external_cad_url && (
+                        <a
+                          href={r.external_cad_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn btn-sm btn-outline-primary"
+                        >
+                          <i className="bi bi-cloud-arrow-down me-1"></i>Cloud CAD Link
+                        </a>
+                      )}
                       <button
-                        className="btn btn-outline-kpc-cobalt"
-                        onClick={() => setPreviewDoc({ doc: d, title: r.title })}
+                        className="btn btn-sm btn-kpc-amber"
+                        onClick={() => openQuoteModal(r)}
                       >
-                        <i className="bi bi-eye me-1"></i>Preview {d.file_name}
-                      </button>
-                      <button
-                        className="btn btn-outline-secondary"
-                        onClick={() => handleDownloadCad(d)}
-                        title="Download CAD file"
-                      >
-                        <i className="bi bi-download"></i>
+                        <i className="bi bi-file-earmark-text me-1"></i>Enter Costing &amp; Send Quotation
                       </button>
                     </div>
-                  ))}
-                  {r.external_cad_url && (
-                    <a
-                      href={r.external_cad_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn btn-sm btn-outline-primary"
-                    >
-                      <i className="bi bi-cloud-arrow-down me-1"></i>Cloud CAD Link
-                    </a>
-                  )}
-                  <button
-                    className="btn btn-sm btn-kpc-amber"
-                    onClick={() => openQuoteModal(r)}
-                  >
-                    <i className="bi bi-file-earmark-text me-1"></i>Enter Costing &amp; Send Quotation
-                  </button>
+                  </div>
                 </div>
-              </div>
+              ))}
             </div>
-          ))}
+          )}
 
-          {quotes.length > 0 && (
+          {showQuotes && (
+            quotes.length === 0 ? (
+              <div className="kpc-card p-5 text-center text-muted">
+                No quotations sent yet. Review an Open RFQ above to issue an official GST quotation.
+              </div>
+            ) : (
             <div className="kpc-card p-3">
-              <h6 className="fw-bold text-kpc-slate">Sent Quotations &amp; Customer Negotiation Ledger</h6>
+              <h6 className="fw-bold text-kpc-slate">Sent Quotations &amp; Customer Negotiation Ledger ({quotes.length})</h6>
               <div className="table-responsive">
                 <table className="table table-sm small align-middle mb-0">
                   <thead className="table-light">
@@ -2383,9 +2427,11 @@ export default function AdminPortal({
                 </table>
               </div>
             </div>
+            )
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* 3. Active & Pending Factory Orders + Completed History Ledger */}
       {tab === 'production' && (() => {
@@ -2398,27 +2444,48 @@ export default function AdminPortal({
         const cancelledOrders = orders.filter((o) => o.status === 'CANCELLED');
 
         return (
-        <div className="d-grid gap-4">
-          {/* Top Section: Active & Pending Factory Orders */}
-          <div className="d-grid gap-3">
-            <div className="kpc-card p-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-              <div>
-                <h5 className="fw-bold text-kpc-slate mb-0">
-                  <i className="bi bi-hourglass-split text-kpc-amber me-2"></i>
-                  Active &amp; Pending Factory Orders ({activeOrders.length})
-                </h5>
-                <div className="small text-muted">
-                  Assign workshop craftsmen, track fabrication from Pending to Completed, print Job Cards &amp; dispatch Challans.
-                </div>
+        <div className="d-grid gap-3">
+          <div className="kpc-card p-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <h5 className="fw-bold text-kpc-slate mb-0">
+                <i className="bi bi-gear-wide-connected text-kpc-cobalt me-2"></i>
+                Workshop Orders &amp; Production Tracking
+              </h5>
+              <div className="small text-muted">
+                Assign craftsmen, track fabrication from Pending to Completed, print Job Cards &amp; dispatch Challans.
               </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-kpc-amber fw-semibold text-nowrap"
-                onClick={openDirectOrderModal}
-              >
-                <i className="bi bi-plus-circle me-1"></i>+ Create Direct Factory Order
-              </button>
             </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-kpc-amber fw-semibold text-nowrap"
+              onClick={openDirectOrderModal}
+            >
+              <i className="bi bi-plus-circle me-1"></i>+ Create Direct Factory Order
+            </button>
+          </div>
+
+          <SubTabBar
+            tabs={[
+              {
+                key: 'active',
+                label: 'Active & Pending Factory Orders',
+                icon: 'bi-hourglass-split',
+                badge: activeOrders.length,
+              },
+              {
+                key: 'completed',
+                label: 'Completed & Delivered History',
+                icon: 'bi-check2-circle',
+                badge: completedOrders.length + cancelledOrders.length,
+              },
+            ]}
+            activeKey={prodSubTab}
+            onChange={setProdSubTab}
+          />
+
+          {/* Top Section: Active & Pending Factory Orders */}
+          {prodSubTab === 'active' && (
+          <div className="d-grid gap-3">
 
             {activeOrders.length === 0 ? (
               <div className="kpc-card p-4 p-md-5 text-center">
@@ -2565,8 +2632,11 @@ export default function AdminPortal({
               ))
             )}
           </div>
+          )}
 
           {/* Bottom Section: Completed & Delivered Orders History */}
+          {prodSubTab === 'completed' && (
+          <div className="d-grid gap-3">
           <div className="kpc-card p-3 p-md-4">
             <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
               <h5 className="fw-bold text-kpc-slate mb-0">
@@ -2669,6 +2739,8 @@ export default function AdminPortal({
                 ))}
               </div>
             </div>
+          )}
+          </div>
           )}
         </div>
         );
@@ -2808,157 +2880,186 @@ export default function AdminPortal({
 
       {/* 5. Inventory & Smart Procurement POs */}
       {tab === 'inventory' && (
-        <div className="d-grid gap-4">
-          {/* Add / Edit Raw Material & Raw Material Stock Table */}
-          <div className="row g-4">
-            <div className="col-lg-4">
-              <form noValidate onSubmit={handleSaveMaterial} className="kpc-card p-3 h-100">
-                <div className="d-flex justify-content-between align-items-center mb-2">
-                  <h6 className="fw-bold text-kpc-slate mb-0">
-                    {editingMaterial ? `Edit Material (${editingMaterial.code})` : 'Add Raw Material'}
-                  </h6>
-                  {editingMaterial && (
-                    <button type="button" className="btn btn-sm btn-link p-0" onClick={resetMaterialForm}>
-                      Cancel
-                    </button>
-                  )}
-                </div>
-                <div className="row g-2">
-                  <div className="col-5">
-                    <label className="form-label small mb-0">Code *</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="RM-TEAK-01"
-                      value={materialForm.code}
-                      onChange={(e) => setMaterialForm({ ...materialForm, code: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="col-7">
-                    <label className="form-label small mb-0">Name *</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      placeholder="Burma Teak / Al 6061"
-                      value={materialForm.name}
-                      onChange={(e) => setMaterialForm({ ...materialForm, name: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="col-6">
-                    <label className="form-label small mb-0">Category *</label>
-                    <input
-                      type="text"
-                      list="kpcMaterialCategories"
-                      className="form-control form-control-sm"
-                      placeholder="Timber / Alloy / Coating"
-                      value={materialForm.category}
-                      onChange={(e) => setMaterialForm({ ...materialForm, category: e.target.value })}
-                      required
-                    />
-                    <datalist id="kpcMaterialCategories">
-                      <option value="Timber" />
-                      <option value="Metal Alloy" />
-                      <option value="Resin / Coating" />
-                      <option value="Consumables" />
-                    </datalist>
-                  </div>
-                  <div className="col-6">
-                    <label className="form-label small mb-0">Unit *</label>
-                    <input
-                      type="text"
-                      list="kpcMaterialUnits"
-                      className="form-control form-control-sm"
-                      placeholder="CFT / Kg / Ltr / Set"
-                      value={materialForm.unit}
-                      onChange={(e) => setMaterialForm({ ...materialForm, unit: e.target.value })}
-                      required
-                    />
-                    <datalist id="kpcMaterialUnits">
-                      <option value="CFT" />
-                      <option value="Kg" />
-                      <option value="Ltr" />
-                      <option value="Set" />
-                    </datalist>
-                  </div>
-                  <div className="col-4">
-                    <label className="form-label small mb-0">Rate (₹) *</label>
-                    <input
-                      type="number"
-                      min="1"
-                      step="0.01"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="e.g. 4200"
-                      value={materialForm.unit_cost_inr}
-                      onChange={(e) => setMaterialForm({ ...materialForm, unit_cost_inr: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="col-4">
-                    <label className="form-label small mb-0">Qty On Hand</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="0"
-                      value={materialForm.initial_quantity}
-                      onChange={(e) => setMaterialForm({ ...materialForm, initial_quantity: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-4">
-                    <label className="form-label small mb-0">Reorder At</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="e.g. 10"
-                      value={materialForm.reorder_level}
-                      onChange={(e) => setMaterialForm({ ...materialForm, reorder_level: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-6">
-                    <label className="form-label small mb-0">Bay / Location</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      placeholder="e.g. Odhav Unit-1 Timber Bay"
-                      value={materialForm.warehouse_location}
-                      onChange={(e) => setMaterialForm({ ...materialForm, warehouse_location: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-6">
-                    <label className="form-label small mb-0">Supplier</label>
-                    <select
-                      className="form-select form-select-sm"
-                      value={materialForm.supplier_id}
-                      onChange={(e) => setMaterialForm({ ...materialForm, supplier_id: e.target.value })}
-                    >
-                      <option value="">Direct Purchase</option>
-                      {suppliers.map((s) => (
-                        <option key={s.id} value={s.id}>{s.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <button type="submit" className="btn btn-sm btn-kpc-cobalt w-100 mt-3 fw-semibold">
-                  {editingMaterial ? 'Save Raw Material Changes' : 'Add Raw Material'}
-                </button>
-              </form>
-            </div>
+        <div className="d-grid gap-3">
+          <SubTabBar
+            tabs={[
+              { key: 'materials', label: 'Raw Material Stock', icon: 'bi-boxes', badge: materials.length },
+              { key: 'suppliers', label: 'Suppliers Directory', icon: 'bi-building', badge: suppliers.length },
+              { key: 'pos', label: 'Supplier Purchase Orders', icon: 'bi-receipt', badge: pos.length },
+            ]}
+            activeKey={invSubTab}
+            onChange={setInvSubTab}
+          />
 
-            <div className="col-lg-8">
-              <div className="kpc-card p-3 h-100">
-                <h6 className="fw-bold text-kpc-slate mb-2">Raw Material &amp; Inventory Stock (Odhav Store)</h6>
+          {/* Sub-tab 1: Raw Material Stock (100% Full Width + Collapsible Form) */}
+          {invSubTab === 'materials' && (
+            <div className="d-grid gap-3">
+              {(materialFormOpen || editingMaterial) && (
+                <form noValidate onSubmit={handleSaveMaterial} className="kpc-card p-3 border-kpc-cobalt">
+                  <div className="d-flex justify-content-between align-items-center mb-2">
+                    <h6 className="fw-bold text-kpc-slate mb-0">
+                      {editingMaterial ? `Edit Material (${editingMaterial.code})` : 'Add Raw Material'}
+                    </h6>
+                    <button type="button" className="btn btn-sm btn-outline-secondary py-0" onClick={resetMaterialForm}>
+                      Close
+                    </button>
+                  </div>
+                  <div className="row g-2">
+                    <div className="col-md-2">
+                      <label className="form-label small mb-0">Code *</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="RM-TEAK-01"
+                        value={materialForm.code}
+                        onChange={(e) => setMaterialForm({ ...materialForm, code: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div className="col-md-3">
+                      <label className="form-label small mb-0">Name *</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        placeholder="Burma Teak / Al 6061"
+                        value={materialForm.name}
+                        onChange={(e) => setMaterialForm({ ...materialForm, name: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div className="col-md-2">
+                      <label className="form-label small mb-0">Category *</label>
+                      <input
+                        type="text"
+                        list="kpcMaterialCategories"
+                        className="form-control form-control-sm"
+                        placeholder="Timber / Alloy"
+                        value={materialForm.category}
+                        onChange={(e) => setMaterialForm({ ...materialForm, category: e.target.value })}
+                        required
+                      />
+                      <datalist id="kpcMaterialCategories">
+                        <option value="Timber" />
+                        <option value="Metal Alloy" />
+                        <option value="Resin / Coating" />
+                        <option value="Consumables" />
+                      </datalist>
+                    </div>
+                    <div className="col-md-2">
+                      <label className="form-label small mb-0">Unit *</label>
+                      <input
+                        type="text"
+                        list="kpcMaterialUnits"
+                        className="form-control form-control-sm"
+                        placeholder="CFT / Kg / Ltr"
+                        value={materialForm.unit}
+                        onChange={(e) => setMaterialForm({ ...materialForm, unit: e.target.value })}
+                        required
+                      />
+                      <datalist id="kpcMaterialUnits">
+                        <option value="CFT" />
+                        <option value="Kg" />
+                        <option value="Ltr" />
+                        <option value="Set" />
+                      </datalist>
+                    </div>
+                    <div className="col-md-3">
+                      <label className="form-label small mb-0">Rate (₹) *</label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.01"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="e.g. 4200"
+                        value={materialForm.unit_cost_inr}
+                        onChange={(e) => setMaterialForm({ ...materialForm, unit_cost_inr: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div className="col-md-2">
+                      <label className="form-label small mb-0">Qty On Hand</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="0"
+                        value={materialForm.initial_quantity}
+                        onChange={(e) => setMaterialForm({ ...materialForm, initial_quantity: e.target.value })}
+                      />
+                    </div>
+                    <div className="col-md-2">
+                      <label className="form-label small mb-0">Reorder At</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="e.g. 10"
+                        value={materialForm.reorder_level}
+                        onChange={(e) => setMaterialForm({ ...materialForm, reorder_level: e.target.value })}
+                      />
+                    </div>
+                    <div className="col-md-3">
+                      <label className="form-label small mb-0">Bay / Location</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        placeholder="e.g. Odhav Unit-1 Timber Bay"
+                        value={materialForm.warehouse_location}
+                        onChange={(e) => setMaterialForm({ ...materialForm, warehouse_location: e.target.value })}
+                      />
+                    </div>
+                    <div className="col-md-3">
+                      <label className="form-label small mb-0">Supplier</label>
+                      <select
+                        className="form-select form-select-sm"
+                        value={materialForm.supplier_id}
+                        onChange={(e) => setMaterialForm({ ...materialForm, supplier_id: e.target.value })}
+                      >
+                        <option value="">Direct Purchase</option>
+                        {suppliers.map((s) => (
+                          <option key={s.id} value={s.id}>{s.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="col-md-2 d-flex align-items-end">
+                      <button type="submit" className="btn btn-sm btn-kpc-cobalt w-100 fw-semibold">
+                        {editingMaterial ? 'Save Changes' : 'Add Material'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              <div className="kpc-card p-3 p-md-4">
+                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
+                  <h6 className="fw-bold text-kpc-slate mb-0">
+                    Raw Material &amp; Inventory Stock — Odhav Store ({materials.length})
+                  </h6>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-kpc-cobalt fw-semibold"
+                    onClick={() => {
+                      if (materialFormOpen && !editingMaterial) {
+                        setMaterialFormOpen(false);
+                      } else {
+                        resetMaterialForm();
+                        setMaterialFormOpen(true);
+                      }
+                    }}
+                  >
+                    <i className={`bi ${materialFormOpen && !editingMaterial ? 'bi-dash-circle' : 'bi-plus-circle'} me-1`}></i>
+                    {materialFormOpen && !editingMaterial ? 'Hide Form' : '+ Add Raw Material'}
+                  </button>
+                </div>
                 {materials.length === 0 ? (
-                  <div className="text-muted small py-4 text-center">
-                    No raw materials added yet. Add shop-floor timber, alloy blocks, or resin stock using the form.
+                  <div className="text-muted small py-4 text-center bg-light border rounded">
+                    No raw materials added yet. Click &quot;+ Add Raw Material&quot; above to enter timber, alloy blocks, or resin stock.
                   </div>
                 ) : (
                   <div className="table-responsive">
-                    <table className="table table-sm align-middle small mb-0">
+                    <table className="table table-sm table-hover align-middle small mb-0">
                       <thead className="table-light">
                         <tr>
                           <th>Code</th>
@@ -2973,13 +3074,13 @@ export default function AdminPortal({
                       <tbody>
                         {materials.map((m) => (
                           <tr key={m.id}>
-                            <td className="fw-bold font-mono">{m.code}</td>
+                            <td className="fw-bold font-mono text-nowrap">{m.code}</td>
                             <td>
-                              <div>{m.name}</div>
+                              <div className="fw-semibold">{m.name}</div>
                               <small className="text-muted">{m.warehouse_location}</small>
                             </td>
-                            <td className="font-mono">{m.quantity_on_hand} {m.unit}</td>
-                            <td className="font-mono">{formatINR(m.unit_cost_inr)}</td>
+                            <td className="font-mono text-nowrap">{m.quantity_on_hand} {m.unit}</td>
+                            <td className="font-mono text-nowrap">{formatINR(m.unit_cost_inr)}</td>
                             <td>{m.supplier_name}</td>
                             <td>
                               {m.is_low_stock ? (
@@ -2996,14 +3097,15 @@ export default function AdminPortal({
                                 <span className="badge bg-success">OK</span>
                               )}
                             </td>
-                            <td>
-                              <div className="d-flex gap-1 flex-wrap">
+                            <td className="text-nowrap">
+                              <div className="d-flex gap-1">
                                 <button className="btn btn-sm btn-outline-success py-0" onClick={() => handleAdjustStock(m.id, 10)}>+10</button>
                                 <button className="btn btn-sm btn-outline-danger py-0" onClick={() => handleAdjustStock(m.id, -5)}>-5</button>
                                 <button
                                   className="btn btn-sm btn-outline-kpc-cobalt py-0"
                                   onClick={() => {
                                     setEditingMaterial(m);
+                                    setMaterialFormOpen(true);
                                     setMaterialForm({
                                       code: m.code,
                                       name: m.name,
@@ -3035,112 +3137,130 @@ export default function AdminPortal({
                 )}
               </div>
             </div>
-          </div>
+          )}
 
-          {/* Suppliers Directory CRUD */}
-          <div className="row g-4">
-            <div className="col-lg-4">
-              <form noValidate onSubmit={handleSaveSupplier} className="kpc-card p-3 h-100">
-                <div className="d-flex justify-content-between align-items-center mb-2">
-                  <h6 className="fw-bold text-kpc-slate mb-0">
-                    {editingSupplier ? `Edit Supplier` : 'Add Raw Material Supplier'}
-                  </h6>
-                  {editingSupplier && (
-                    <button type="button" className="btn btn-sm btn-link p-0" onClick={resetSupplierForm}>
-                      Cancel
+          {/* Sub-tab 2: Suppliers Directory (100% Full Width + Collapsible Form) */}
+          {invSubTab === 'suppliers' && (
+            <div className="d-grid gap-3">
+              {(supplierFormOpen || editingSupplier) && (
+                <form noValidate onSubmit={handleSaveSupplier} className="kpc-card p-3 border-kpc-cobalt">
+                  <div className="d-flex justify-content-between align-items-center mb-2">
+                    <h6 className="fw-bold text-kpc-slate mb-0">
+                      {editingSupplier ? `Edit Supplier (${editingSupplier.name})` : 'Add Raw Material Supplier'}
+                    </h6>
+                    <button type="button" className="btn btn-sm btn-outline-secondary py-0" onClick={resetSupplierForm}>
+                      Close
                     </button>
-                  )}
-                </div>
-                <div className="row g-2">
-                  <div className="col-12">
-                    <label className="form-label small mb-0">Supplier Company Name *</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      value={supplierForm.name}
-                      onChange={(e) => setSupplierForm({ ...supplierForm, name: e.target.value })}
-                      required
-                    />
                   </div>
-                  <div className="col-6">
-                    <label className="form-label small mb-0">Phone *</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      value={supplierForm.phone}
-                      onChange={(e) => setSupplierForm({ ...supplierForm, phone: e.target.value })}
-                      required
-                    />
+                  <div className="row g-2">
+                    <div className="col-md-3">
+                      <label className="form-label small mb-0">Supplier Company Name *</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        value={supplierForm.name}
+                        onChange={(e) => setSupplierForm({ ...supplierForm, name: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div className="col-md-2">
+                      <label className="form-label small mb-0">Phone *</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm font-mono"
+                        value={supplierForm.phone}
+                        onChange={(e) => setSupplierForm({ ...supplierForm, phone: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div className="col-md-2">
+                      <label className="form-label small mb-0">Contact Person</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        value={supplierForm.contact_person}
+                        onChange={(e) => setSupplierForm({ ...supplierForm, contact_person: e.target.value })}
+                      />
+                    </div>
+                    <div className="col-md-3">
+                      <label className="form-label small mb-0">GSTIN</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm font-mono"
+                        value={supplierForm.gstin}
+                        onChange={(e) => setSupplierForm({ ...supplierForm, gstin: e.target.value.toUpperCase() })}
+                      />
+                    </div>
+                    <div className="col-md-2">
+                      <label className="form-label small mb-0">City *</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        placeholder="e.g. Ahmedabad"
+                        value={supplierForm.city}
+                        onChange={(e) => setSupplierForm({ ...supplierForm, city: e.target.value })}
+                      />
+                    </div>
+                    <div className="col-md-4">
+                      <label className="form-label small mb-0">Email</label>
+                      <input
+                        type="email"
+                        className="form-control form-control-sm"
+                        value={supplierForm.email}
+                        onChange={(e) => setSupplierForm({ ...supplierForm, email: e.target.value })}
+                      />
+                    </div>
+                    <div className="col-md-6">
+                      <label className="form-label small mb-0">Address</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        value={supplierForm.address}
+                        onChange={(e) => setSupplierForm({ ...supplierForm, address: e.target.value })}
+                      />
+                    </div>
+                    <div className="col-md-2 d-flex align-items-end">
+                      <button type="submit" className="btn btn-sm btn-kpc-slate w-100 fw-semibold">
+                        {editingSupplier ? 'Save Changes' : 'Add Supplier'}
+                      </button>
+                    </div>
                   </div>
-                  <div className="col-6">
-                    <label className="form-label small mb-0">Contact Person</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      value={supplierForm.contact_person}
-                      onChange={(e) => setSupplierForm({ ...supplierForm, contact_person: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-6">
-                    <label className="form-label small mb-0">GSTIN</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
-                      value={supplierForm.gstin}
-                      onChange={(e) => setSupplierForm({ ...supplierForm, gstin: e.target.value.toUpperCase() })}
-                    />
-                  </div>
-                  <div className="col-6">
-                    <label className="form-label small mb-0">City</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      placeholder="e.g. Ahmedabad"
-                      value={supplierForm.city}
-                      onChange={(e) => setSupplierForm({ ...supplierForm, city: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-12">
-                    <label className="form-label small mb-0">Email</label>
-                    <input
-                      type="email"
-                      className="form-control form-control-sm"
-                      value={supplierForm.email}
-                      onChange={(e) => setSupplierForm({ ...supplierForm, email: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-12">
-                    <label className="form-label small mb-0">Address</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      value={supplierForm.address}
-                      onChange={(e) => setSupplierForm({ ...supplierForm, address: e.target.value })}
-                    />
-                  </div>
-                </div>
-                <button type="submit" className="btn btn-sm btn-kpc-slate w-100 mt-3 fw-semibold">
-                  {editingSupplier ? 'Save Supplier Changes' : 'Add Supplier'}
-                </button>
-              </form>
-            </div>
+                </form>
+              )}
 
-            <div className="col-lg-8">
-              <div className="kpc-card p-3 h-100">
-                <h6 className="fw-bold text-kpc-slate mb-2">Verified Suppliers Directory ({suppliers.length})</h6>
+              <div className="kpc-card p-3 p-md-4">
+                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
+                  <h6 className="fw-bold text-kpc-slate mb-0">Verified Suppliers Directory ({suppliers.length})</h6>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-kpc-slate fw-semibold"
+                    onClick={() => {
+                      if (supplierFormOpen && !editingSupplier) {
+                        setSupplierFormOpen(false);
+                      } else {
+                        resetSupplierForm();
+                        setSupplierFormOpen(true);
+                      }
+                    }}
+                  >
+                    <i className={`bi ${supplierFormOpen && !editingSupplier ? 'bi-dash-circle' : 'bi-plus-circle'} me-1`}></i>
+                    {supplierFormOpen && !editingSupplier ? 'Hide Form' : '+ Add Supplier'}
+                  </button>
+                </div>
                 {suppliers.length === 0 ? (
-                  <div className="text-muted small py-4 text-center">
-                    No suppliers configured yet. Add your timber, CNC billet, or foundry coating vendors here.
+                  <div className="text-muted small py-4 text-center bg-light border rounded">
+                    No suppliers configured yet. Click &quot;+ Add Supplier&quot; to add timber, CNC billet, or foundry coating vendors.
                   </div>
                 ) : (
                   <div className="table-responsive">
-                    <table className="table table-sm align-middle small mb-0">
+                    <table className="table table-sm table-hover align-middle small mb-0">
                       <thead className="table-light">
                         <tr>
                           <th>Supplier</th>
                           <th>Contact</th>
                           <th>GSTIN</th>
                           <th>City</th>
+                          <th>Email</th>
                           <th>Actions</th>
                         </tr>
                       </thead>
@@ -3154,30 +3274,34 @@ export default function AdminPortal({
                             </td>
                             <td className="font-mono">{s.gstin || '—'}</td>
                             <td>{s.city}</td>
-                            <td className="d-flex gap-1">
-                              <button
-                                className="btn btn-sm btn-outline-kpc-cobalt py-0"
-                                onClick={() => {
-                                  setEditingSupplier(s);
-                                  setSupplierForm({
-                                    name: s.name || '',
-                                    gstin: s.gstin || '',
-                                    contact_person: s.contact_person || '',
-                                    phone: s.phone || '',
-                                    email: s.email || '',
-                                    address: s.address || '',
-                                    city: s.city || 'Ahmedabad',
-                                  });
-                                }}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                className="btn btn-sm btn-outline-danger py-0"
-                                onClick={() => handleDeleteSupplier(s.id)}
-                              >
-                                Delete
-                              </button>
+                            <td className="text-muted">{s.email || '—'}</td>
+                            <td className="text-nowrap">
+                              <div className="d-flex gap-1">
+                                <button
+                                  className="btn btn-sm btn-outline-kpc-cobalt py-0"
+                                  onClick={() => {
+                                    setEditingSupplier(s);
+                                    setSupplierFormOpen(true);
+                                    setSupplierForm({
+                                      name: s.name || '',
+                                      gstin: s.gstin || '',
+                                      contact_person: s.contact_person || '',
+                                      phone: s.phone || '',
+                                      email: s.email || '',
+                                      address: s.address || '',
+                                      city: s.city || 'Ahmedabad',
+                                    });
+                                  }}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  className="btn btn-sm btn-outline-danger py-0"
+                                  onClick={() => handleDeleteSupplier(s.id)}
+                                >
+                                  Delete
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -3187,963 +3311,1121 @@ export default function AdminPortal({
                 )}
               </div>
             </div>
-          </div>
-
-          <div className="row g-4">
-            <div className="col-lg-5">
-              <form noValidate onSubmit={handleCreatePO} className="kpc-card p-3">
-                <h6 className="fw-bold text-kpc-slate">Issue Supplier Purchase Order</h6>
-                <div className="mb-2">
-                  <label className="form-label small">Supplier</label>
-                  <select
-                    className="form-select form-select-sm"
-                    value={newPO.supplier_id}
-                    onChange={(e) => setNewPO({ ...newPO, supplier_id: e.target.value })}
-                  >
-                    {suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="mb-2">
-                  <label className="form-label small">Raw Material</label>
-                  <select
-                    className="form-select form-select-sm"
-                    value={newPO.raw_material_id}
-                    onChange={(e) => setNewPO({ ...newPO, raw_material_id: e.target.value })}
-                  >
-                    {materials.map((m) => (
-                      <option key={m.id} value={m.id}>{m.name} ({m.unit})</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="row g-2 mb-3">
-                  <div className="col-4">
-                    <label className="form-label small">Quantity *</label>
-                    <input
-                      type="number"
-                      min="1"
-                      step="0.01"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="e.g. 25"
-                      value={newPO.quantity}
-                      onChange={(e) => setNewPO({ ...newPO, quantity: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="col-4">
-                    <label className="form-label small">Unit Rate (₹) *</label>
-                    <input
-                      type="number"
-                      min="1"
-                      step="0.01"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="e.g. 420"
-                      value={newPO.unit_price_inr}
-                      onChange={(e) => setNewPO({ ...newPO, unit_price_inr: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="col-4">
-                    <label className="form-label small">Expected Date</label>
-                    <input
-                      type="date"
-                      className="form-control form-control-sm font-mono"
-                      value={newPO.expected_date}
-                      onChange={(e) => setNewPO({ ...newPO, expected_date: e.target.value })}
-                    />
-                  </div>
-                </div>
-                <button type="submit" className="btn btn-sm btn-kpc-slate w-100">Create Purchase Order</button>
-              </form>
-            </div>
-            <div className="col-lg-7">
-              <div className="kpc-card p-3">
-                <h6 className="fw-bold text-kpc-slate">Purchase Orders &amp; Supplier Invoices</h6>
-                {pos.length === 0 ? (
-                  <div className="text-muted small py-4 text-center bg-light border rounded mt-2">
-                    No purchase orders issued yet. Add a supplier and raw material first to issue POs.
-                  </div>
-                ) : (
-                <div className="table-responsive">
-                <table className="table table-sm small mb-0">
-                  <thead className="table-light">
-                    <tr>
-                      <th>PO #</th>
-                      <th>Supplier</th>
-                      <th>Amount</th>
-                      <th>Status</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pos.map((p) => (
-                      <tr key={p.id}>
-                        <td className="fw-bold font-mono">{p.po_number}</td>
-                        <td>{p.supplier_name}</td>
-                        <td className="font-mono">{formatINR(p.total_amount_inr)}</td>
-                        <td><span className="badge bg-kpc-slate font-mono">{p.status}</span></td>
-                        <td>
-                          {p.status !== 'RECEIVED' ? (
-                            <button className="btn btn-sm btn-success py-0" onClick={() => handleReceivePO(p.id)}>
-                              Receive Goods
-                            </button>
-                          ) : (
-                            <span className="text-success">Stocked</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 6. Billing & Support */}
-      {tab === 'billing' && (
-        <div className="d-grid gap-4">
-          <div className="kpc-card p-3">
-            <h6 className="fw-bold text-kpc-slate">Customer GST Invoices &amp; Payments</h6>
-            {invoices.length === 0 ? (
-              <div className="text-muted small py-4 text-center bg-light border rounded mt-2">
-                No GST Tax Invoices generated yet. Invoices are automatically issued on quotation acceptance or direct walk-in order creation.
-              </div>
-            ) : (
-            <div className="table-responsive">
-            <table className="table table-sm small mb-0">
-              <thead className="table-light">
-                <tr>
-                  <th>Invoice #</th>
-                  <th>Buyer &amp; Place of Supply</th>
-                  <th>Tax Regime</th>
-                  <th>Total</th>
-                  <th>Paid</th>
-                  <th>Status</th>
-                  <th>Print</th>
-                </tr>
-              </thead>
-              <tbody>
-                {invoices.map((inv) => (
-                  <tr key={inv.id}>
-                    <td className="fw-bold font-mono">{inv.invoice_number}</td>
-                    <td>
-                      <div>{inv.buyer.company_name}</div>
-                      <div className="font-mono text-muted" style={{ fontSize: '0.72rem' }}>
-                        {inv.buyer.place_of_supply || `${inv.place_of_supply_state || 'Gujarat'} (${inv.place_of_supply_code || '24'})`}
-                      </div>
-                    </td>
-                    <td className="font-mono">
-                      {inv.tax_type === 'INTER_STATE_IGST' || Number(inv.igst_inr || 0) > 0
-                        ? `IGST ${formatINR(inv.igst_inr)}`
-                        : `CGST ${formatINR(inv.cgst_inr)} + SGST ${formatINR(inv.sgst_inr)}`}
-                    </td>
-                    <td className="font-mono">{formatINR(inv.total_amount_inr)}</td>
-                    <td className="font-mono">{formatINR(inv.paid_amount_inr)}</td>
-                    <td><span className="badge bg-kpc-slate font-mono">{inv.status}</span></td>
-                    <td>
-                      <button className="btn btn-sm btn-outline-kpc-slate py-0" onClick={() => setSelectedInvoice(inv)}>
-                        View GST Invoice
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            </div>
-            )}
-          </div>
-
-          <div className="row g-4">
-            <div className="col-md-6">
-              <div className="kpc-card p-3 h-100">
-                <h6 className="fw-bold text-kpc-slate mb-2">Customer Inquiries ({inquiries.length})</h6>
-                {inquiries.length === 0 ? (
-                  <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
-                    No customer support inquiries received yet.
-                  </div>
-                ) : (
-                <div className="d-grid gap-2">
-                {inquiries.map((i) => (
-                  <div key={i.id} className="border rounded p-2 small bg-white">
-                    <div className="d-flex justify-content-between align-items-start gap-2">
-                      <div>
-                        <strong>{i.subject}</strong> — {i.name} <span className="text-muted font-mono">({i.email})</span>
-                      </div>
-                      <span className={`badge font-mono ${i.status === 'RESOLVED' ? 'bg-success' : i.status === 'RESPONDED' ? 'bg-kpc-cobalt' : 'bg-secondary'}`}>
-                        {i.status}
-                      </span>
-                    </div>
-                    <div className="text-muted mt-1">{i.message}</div>
-                    {i.admin_reply && (
-                      <div className="text-success mt-1 p-1 px-2 bg-light rounded border">
-                        <strong>KPC Reply:</strong> {i.admin_reply}
-                      </div>
-                    )}
-                    <div className="mt-2">
-                      <button className="btn btn-sm btn-outline-kpc-cobalt py-0" onClick={() => handleReplyInquiry(i)}>
-                        <i className="bi bi-reply me-1"></i>{i.admin_reply ? 'Update Reply' : 'Reply'}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-                </div>
-                )}
-              </div>
-            </div>
-            <div className="col-md-6 d-grid gap-3 align-content-start">
-              <div className="kpc-card p-3">
-                <h6 className="fw-bold text-kpc-slate mb-2">Order Complaints &amp; QA Support Tickets ({complaints.length})</h6>
-                {complaints.length === 0 ? (
-                  <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
-                    No customer QA complaints or order tickets raised yet.
-                  </div>
-                ) : (
-                  <div className="d-grid gap-2">
-                    {complaints.map((c) => (
-                      <div key={c.id} className="small border rounded p-2 bg-white">
-                        <div className="d-flex justify-content-between align-items-center gap-2">
-                          <strong>{c.subject}</strong>
-                          <span className={`badge font-mono ${c.status === 'RESOLVED' ? 'bg-success' : 'bg-warning text-dark'}`}>
-                            {c.status}
-                          </span>
-                        </div>
-                        <div className="text-muted mt-1">{c.description}</div>
-                        {c.customer_name && (
-                          <div className="font-mono text-muted mt-1" style={{ fontSize: '0.72rem' }}>
-                            Buyer: {c.customer_name} {c.order_id ? `• Order #${c.order_id}` : ''}
-                          </div>
-                        )}
-                        {c.resolution && (
-                          <div className="text-success mt-1 p-1 px-2 bg-success bg-opacity-10 rounded border border-success">
-                            <strong>Resolution:</strong> {c.resolution}
-                          </div>
-                        )}
-                        <div className="mt-2">
-                          <button
-                            className="btn btn-sm btn-kpc-cobalt py-0"
-                            onClick={() => handleOpenResolveComplaint(c)}
-                          >
-                            <i className="bi bi-check2-circle me-1"></i>{c.resolution ? 'Update Resolution' : 'Resolve / Reply'}
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="kpc-card p-3">
-                <h6 className="fw-bold text-kpc-slate">Recent Payments Ledger</h6>
-                {payments.length === 0 ? (
-                  <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
-                    No advance or final payments recorded yet.
-                  </div>
-                ) : (
-                payments.map((p) => (
-                  <div key={p.id} className="border-bottom py-2 small d-flex justify-content-between">
-                    <div>
-                      <strong className="font-mono">{p.payment_ref}</strong> ({p.order_number}) — {p.method}
-                    </div>
-                    <div className="fw-bold text-success font-mono">{formatINR(p.amount_inr)}</div>
-                  </div>
-                ))
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 7. Audit Logs, Backup & Account Security */}
-      {tab === 'audit' && (
-        <div className="d-grid gap-4">
-          {/* Dynamic Company Profile, WhatsApp, Hero & Invoice Bank Master Settings */}
-          {companyForm && (
-            <form noValidate onSubmit={handleSaveCompanySettings} className="kpc-card p-4">
-              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
-                <div>
-                  <h5 className="fw-bold text-kpc-slate mb-0">
-                    <i className="bi bi-building-gear text-kpc-cobalt me-2"></i>
-                    Company Profile, WhatsApp, Hero &amp; Invoice Bank Settings
-                  </h5>
-                  <small className="text-muted">
-                    Changes update the public website, product WhatsApp CTA, A4 quotations, delivery challans, and GST tax invoices live.
-                  </small>
-                </div>
-                <button type="submit" className="btn btn-sm btn-kpc-cobalt fw-semibold px-3" disabled={savingCompany}>
-                  <i className="bi bi-check2-circle me-1"></i>
-                  {savingCompany ? 'Saving Settings...' : 'Save Company & Site Settings'}
-                </button>
-              </div>
-
-              <div className="row g-3 small">
-                <div className="col-md-4">
-                  <label className="form-label fw-semibold mb-1">Company Name</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    value={companyForm.name}
-                    onChange={(e) => setCompanyForm({ ...companyForm, name: e.target.value })}
-                    required
-                  />
-                </div>
-                <div className="col-md-2">
-                  <label className="form-label fw-semibold mb-1">Short Initials</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm font-mono"
-                    value={companyForm.initials}
-                    onChange={(e) => setCompanyForm({ ...companyForm, initials: e.target.value })}
-                    required
-                  />
-                </div>
-                <div className="col-md-6">
-                  <label className="form-label fw-semibold mb-1">Brand Tagline</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    value={companyForm.tagline}
-                    onChange={(e) => setCompanyForm({ ...companyForm, tagline: e.target.value })}
-                    required
-                  />
-                </div>
-
-                <div className="col-md-6">
-                  <label className="form-label fw-semibold mb-1">Plant Address</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    value={companyForm.address}
-                    onChange={(e) => setCompanyForm({ ...companyForm, address: e.target.value })}
-                    required
-                  />
-                </div>
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold mb-1">Landline / Desk Phone</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm font-mono"
-                    value={companyForm.phone_landline}
-                    onChange={(e) => setCompanyForm({ ...companyForm, phone_landline: e.target.value })}
-                  />
-                </div>
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold mb-1">Primary Mobile Phone</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm font-mono"
-                    value={companyForm.phone_mobile}
-                    onChange={(e) => setCompanyForm({ ...companyForm, phone_mobile: e.target.value })}
-                  />
-                </div>
-
-                <div className="col-md-4">
-                  <label className="form-label fw-semibold mb-1">Official Email</label>
-                  <input
-                    type="email"
-                    className="form-control form-control-sm"
-                    value={companyForm.email}
-                    onChange={(e) => setCompanyForm({ ...companyForm, email: e.target.value })}
-                    required
-                  />
-                </div>
-                <div className="col-md-4">
-                  <label className="form-label fw-semibold mb-1">WhatsApp Business Number (Digits + Country Code)</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm font-mono"
-                    placeholder="e.g. 919979231737 (leave blank to hide)"
-                    value={companyForm.whatsapp_number}
-                    onChange={(e) => setCompanyForm({ ...companyForm, whatsapp_number: e.target.value })}
-                  />
-                </div>
-                <div className="col-md-4">
-                  <label className="form-label fw-semibold mb-1">Google Maps Plant URL</label>
-                  <input
-                    type="url"
-                    className="form-control form-control-sm"
-                    value={companyForm.maps_url}
-                    onChange={(e) => setCompanyForm({ ...companyForm, maps_url: e.target.value })}
-                  />
-                </div>
-
-                <div className="col-md-4">
-                  <label className="form-label fw-semibold mb-1">Hero Location / GST Badge</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    value={companyForm.hero_badge}
-                    onChange={(e) => setCompanyForm({ ...companyForm, hero_badge: e.target.value })}
-                  />
-                </div>
-                <div className="col-md-4">
-                  <label className="form-label fw-semibold mb-1">Public Hero Main Headline</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    value={companyForm.hero_title}
-                    onChange={(e) => setCompanyForm({ ...companyForm, hero_title: e.target.value })}
-                  />
-                </div>
-                <div className="col-md-4">
-                  <label className="form-label fw-semibold mb-1">Public Catalogue Pricing Display</label>
-                  <select
-                    className="form-select form-select-sm"
-                    value={companyForm.catalogue_price_mode}
-                    onChange={(e) => setCompanyForm({ ...companyForm, catalogue_price_mode: e.target.value })}
-                  >
-                    <option value="CUSTOM_QUOTE">Custom B2B Quotation Only</option>
-                    <option value="INDICATIVE_REF">Show Indicative Starting Reference Price</option>
-                  </select>
-                </div>
-                <div className="col-12">
-                  <label className="form-label fw-semibold mb-1">Public Hero Subtitle</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    value={companyForm.hero_subtitle}
-                    onChange={(e) => setCompanyForm({ ...companyForm, hero_subtitle: e.target.value })}
-                  />
-                </div>
-
-                <div className="col-12 border-top pt-2 mt-2">
-                  <span className="badge bg-kpc-slate font-mono">GST TAXATION &amp; OFFICIAL INVOICE BANK DETAILS</span>
-                </div>
-
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold mb-1">Plant GSTIN</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm font-mono"
-                    value={companyForm.gstin}
-                    onChange={(e) => setCompanyForm({ ...companyForm, gstin: e.target.value.toUpperCase() })}
-                  />
-                </div>
-                <div className="col-md-2">
-                  <label className="form-label fw-semibold mb-1">State Code</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm font-mono"
-                    value={companyForm.state_code}
-                    onChange={(e) => setCompanyForm({ ...companyForm, state_code: e.target.value })}
-                  />
-                </div>
-                <div className="col-md-2">
-                  <label className="form-label fw-semibold mb-1">Default HSN</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm font-mono"
-                    value={companyForm.hsn_code}
-                    onChange={(e) => setCompanyForm({ ...companyForm, hsn_code: e.target.value })}
-                  />
-                </div>
-                <div className="col-md-2">
-                  <label className="form-label fw-semibold mb-1">GST Rate (%)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    className="form-control form-control-sm font-mono"
-                    value={companyForm.gst_rate_percent}
-                    onChange={(e) => setCompanyForm({ ...companyForm, gst_rate_percent: e.target.value })}
-                  />
-                </div>
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold mb-1">Quote Validity (Days)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    className="form-control form-control-sm font-mono"
-                    value={companyForm.default_quote_validity_days}
-                    onChange={(e) => setCompanyForm({ ...companyForm, default_quote_validity_days: e.target.value })}
-                  />
-                </div>
-
-                <div className="col-md-4">
-                  <label className="form-label fw-semibold mb-1">Bank Name</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    value={companyForm.bank_name}
-                    onChange={(e) => setCompanyForm({ ...companyForm, bank_name: e.target.value })}
-                  />
-                </div>
-                <div className="col-md-4">
-                  <label className="form-label fw-semibold mb-1">Bank Branch</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    value={companyForm.bank_branch}
-                    onChange={(e) => setCompanyForm({ ...companyForm, bank_branch: e.target.value })}
-                  />
-                </div>
-                <div className="col-md-4">
-                  <label className="form-label fw-semibold mb-1">Account Holder Name</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    value={companyForm.bank_account_holder}
-                    onChange={(e) => setCompanyForm({ ...companyForm, bank_account_holder: e.target.value })}
-                  />
-                </div>
-
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold mb-1">Account Number</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm font-mono"
-                    value={companyForm.account_number}
-                    onChange={(e) => setCompanyForm({ ...companyForm, account_number: e.target.value })}
-                  />
-                </div>
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold mb-1">IFSC Code</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm font-mono"
-                    value={companyForm.ifsc_code}
-                    onChange={(e) => setCompanyForm({ ...companyForm, ifsc_code: e.target.value.toUpperCase() })}
-                  />
-                </div>
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold mb-1">UPI ID</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm font-mono"
-                    value={companyForm.bank_upi_id}
-                    onChange={(e) => setCompanyForm({ ...companyForm, bank_upi_id: e.target.value })}
-                  />
-                </div>
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold mb-1">Default Payment Terms</label>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    value={companyForm.default_payment_terms}
-                    onChange={(e) => setCompanyForm({ ...companyForm, default_payment_terms: e.target.value })}
-                  />
-                </div>
-              </div>
-            </form>
           )}
 
-          {/* WhatsApp Customer Automation Settings & Outbound Delivery Log */}
-          <div className="row g-4">
-            <div className="col-lg-5">
-              <div className="kpc-card p-3 h-100">
-                <div className="d-flex justify-content-between align-items-start border-bottom pb-2 mb-3">
-                  <div>
-                    <h6 className="fw-bold text-kpc-slate mb-0">
-                      <i className="bi bi-whatsapp text-success me-2"></i>WhatsApp Customer Automation Settings
-                    </h6>
-                    <small className="text-muted">Official KPC WhatsApp updates across RFQ, Quote, Order, Start, Ready &amp; Dispatch.</small>
-                  </div>
-                  <span
-                    className={`badge font-mono ${waConfigForm.api_ready ? 'bg-success' : 'bg-warning text-dark'}`}
-                  >
-                    {waConfigForm.api_ready ? 'Auto-API Active' : '₹0 Free 1-Click Mode'}
-                  </span>
-                </div>
-
-                <div
-                  className={`p-2 rounded border small mb-3 ${
-                    waConfigForm.api_ready
-                      ? 'bg-success bg-opacity-10 border-success text-success'
-                      : 'bg-light border-secondary-subtle text-dark'
-                  }`}
-                >
-                  {waConfigForm.api_ready ? (
-                    <>
-                      <i className="bi bi-check-circle-fill me-1"></i>
-                      <strong>100% Click-Free WhatsApp Auto-Send Active:</strong> Customer milestones automatically dispatch via WhatsApp API (with 1-click fallback link saved in log).
-                    </>
-                  ) : (
-                    <>
-                      <i className="bi bi-info-circle-fill text-kpc-cobalt me-1"></i>
-                      Currently active in <strong>₹0 Free 1-Click WhatsApp Mode</strong>. Paste your Meta WhatsApp API keys anytime in the future to enable 100% click-free background auto-sending.
-                    </>
-                  )}
-                </div>
-
-                <form noValidate onSubmit={handleSaveWhatsappConfig} className="row g-2 small">
-                  <div className="col-12 d-flex align-items-center gap-2 mb-1">
-                    <input
-                      type="checkbox"
-                      id="kpcWaAutoSend"
-                      className="form-check-input"
-                      checked={Boolean(waConfigForm.auto_send_enabled)}
-                      onChange={(e) => setWaConfigForm({ ...waConfigForm, auto_send_enabled: e.target.checked })}
-                    />
-                    <label htmlFor="kpcWaAutoSend" className="form-check-label fw-semibold">
-                      Enable 100% Auto-Send via WhatsApp API
-                    </label>
-                  </div>
-
-                  <div className="col-12">
-                    <label className="form-label fw-semibold mb-1">Meta WhatsApp Phone Number ID</label>
-                    <input
-                      type="text"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="e.g. 104928374651920 (Optional for ₹0 Mode)"
-                      value={waConfigForm.meta_phone_number_id}
-                      onChange={(e) => setWaConfigForm({ ...waConfigForm, meta_phone_number_id: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-12">
-                    <label className="form-label fw-semibold mb-1">
-                      Meta Cloud API Access Token {waConfigForm.has_meta_token ? '(Configured)' : ''}
-                    </label>
-                    <PasswordInput
-                      value={waConfigForm.meta_access_token}
-                      onChange={(e) => setWaConfigForm({ ...waConfigForm, meta_access_token: e.target.value })}
-                      placeholder={waConfigForm.has_meta_token ? 'Leave blank to keep existing token' : 'Optional Meta Bearer token'}
-                      autoComplete="new-password"
-                    />
-                  </div>
-                  <div className="col-12">
-                    <label className="form-label fw-semibold mb-1">Custom WhatsApp Gateway URL (Optional)</label>
-                    <input
-                      type="url"
-                      className="form-control form-control-sm font-mono"
-                      placeholder="https://your-gateway.example/send-whatsapp"
-                      value={waConfigForm.custom_gateway_url}
-                      onChange={(e) => setWaConfigForm({ ...waConfigForm, custom_gateway_url: e.target.value })}
-                    />
-                  </div>
-                  <div className="col-12 mt-2">
-                    <button type="submit" className="btn btn-sm btn-kpc-cobalt fw-semibold" disabled={savingWaConfig}>
-                      <i className="bi bi-save me-1"></i>
-                      {savingWaConfig ? 'Saving WhatsApp Settings...' : 'Save WhatsApp Settings'}
-                    </button>
-                  </div>
-                </form>
-
-                <hr className="my-3" />
-
-                <form noValidate onSubmit={handleTestWhatsappDispatch} className="small">
-                  <label className="form-label fw-bold text-kpc-slate mb-1">
-                    <i className="bi bi-send-check text-success me-1"></i>Test WhatsApp Dispatch
-                  </label>
-                  <div className="input-group input-group-sm">
-                    <span className="input-group-text font-mono">+91</span>
-                    <input
-                      type="tel"
-                      className="form-control font-mono"
-                      placeholder="10-digit mobile number"
-                      value={testWaMobile}
-                      onChange={(e) => setTestWaMobile(e.target.value)}
-                    />
-                    <button
-                      type="submit"
-                      className="btn btn-success fw-semibold text-nowrap"
-                      disabled={testingWa}
+          {/* Sub-tab 3: Supplier Purchase Orders */}
+          {invSubTab === 'pos' && (
+            <div className="row g-4">
+              <div className="col-lg-5">
+                <form noValidate onSubmit={handleCreatePO} className="kpc-card p-3">
+                  <h6 className="fw-bold text-kpc-slate">Issue Supplier Purchase Order</h6>
+                  <div className="mb-2">
+                    <label className="form-label small">Supplier</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={newPO.supplier_id}
+                      onChange={(e) => setNewPO({ ...newPO, supplier_id: e.target.value })}
                     >
-                      <i className="bi bi-whatsapp me-1"></i>
-                      {testingWa ? 'Testing...' : 'Test WhatsApp Dispatch'}
-                    </button>
+                      {suppliers.map((s) => (
+                        <option key={s.id} value={s.id}>{s.name}</option>
+                      ))}
+                    </select>
                   </div>
+                  <div className="mb-2">
+                    <label className="form-label small">Raw Material</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={newPO.raw_material_id}
+                      onChange={(e) => setNewPO({ ...newPO, raw_material_id: e.target.value })}
+                    >
+                      {materials.map((m) => (
+                        <option key={m.id} value={m.id}>{m.name} ({m.unit})</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="row g-2 mb-3">
+                    <div className="col-4">
+                      <label className="form-label small">Quantity *</label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.01"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="e.g. 25"
+                        value={newPO.quantity}
+                        onChange={(e) => setNewPO({ ...newPO, quantity: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div className="col-4">
+                      <label className="form-label small">Unit Rate (₹) *</label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.01"
+                        className="form-control form-control-sm font-mono"
+                        placeholder="e.g. 420"
+                        value={newPO.unit_price_inr}
+                        onChange={(e) => setNewPO({ ...newPO, unit_price_inr: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div className="col-4">
+                      <label className="form-label small">Expected Date</label>
+                      <input
+                        type="date"
+                        className="form-control form-control-sm font-mono"
+                        value={newPO.expected_date}
+                        onChange={(e) => setNewPO({ ...newPO, expected_date: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <button type="submit" className="btn btn-sm btn-kpc-slate w-100">Create Purchase Order</button>
                 </form>
               </div>
-            </div>
-
-            <div className="col-lg-7">
-              <div className="kpc-card p-3 h-100">
-                <div className="d-flex justify-content-between align-items-center border-bottom pb-2 mb-2">
-                  <h6 className="fw-bold text-kpc-slate mb-0">
-                    <i className="bi bi-whatsapp text-success me-2"></i>
-                    WhatsApp Outbound Delivery Log ({whatsappLogs.length})
-                  </h6>
-                  <span className="badge bg-light text-kpc-slate border font-mono">Customer Milestone Ledger</span>
-                </div>
-                <div style={{ maxHeight: '390px', overflowY: 'auto' }} className="table-responsive">
-                  <table className="table table-sm small mb-0">
+              <div className="col-lg-7">
+                <div className="kpc-card p-3">
+                  <h6 className="fw-bold text-kpc-slate">Purchase Orders &amp; Supplier Invoices ({pos.length})</h6>
+                  {pos.length === 0 ? (
+                    <div className="text-muted small py-4 text-center bg-light border rounded mt-2">
+                      No purchase orders issued yet. Add a supplier and raw material first to issue POs.
+                    </div>
+                  ) : (
+                  <div className="table-responsive">
+                  <table className="table table-sm table-hover align-middle small mb-0">
                     <thead className="table-light">
                       <tr>
-                        <th>Customer</th>
-                        <th>Event</th>
-                        <th>Message Preview</th>
+                        <th>PO #</th>
+                        <th>Supplier</th>
+                        <th>Amount</th>
                         <th>Status</th>
-                        <th>Time</th>
                         <th>Action</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {whatsappLogs.length === 0 ? (
-                        <tr>
-                          <td colSpan="6" className="text-center text-muted py-4">
-                            No customer WhatsApp dispatches logged yet. Use &quot;Test WhatsApp Dispatch&quot; or submit an RFQ / Quote to test!
+                      {pos.map((p) => (
+                        <tr key={p.id}>
+                          <td className="fw-bold font-mono">{p.po_number}</td>
+                          <td>{p.supplier_name}</td>
+                          <td className="font-mono">{formatINR(p.total_amount_inr)}</td>
+                          <td><span className="badge bg-kpc-slate font-mono">{p.status}</span></td>
+                          <td>
+                            {p.status !== 'RECEIVED' ? (
+                              <button className="btn btn-sm btn-success py-0" onClick={() => handleReceivePO(p.id)}>
+                                Receive Goods
+                              </button>
+                            ) : (
+                              <span className="text-success">Stocked</span>
+                            )}
                           </td>
                         </tr>
-                      ) : (
-                        whatsappLogs.map((w) => (
-                          <tr key={w.id}>
-                            <td>
-                              <div className="fw-semibold text-kpc-slate">{w.customer_name}</div>
-                              <small className="text-muted font-mono">{w.customer_phone ? `+${w.customer_phone}` : 'Contact Picker'}</small>
-                            </td>
-                            <td>
-                              <span className="badge bg-kpc-slate font-mono">{w.event_type}</span>
-                            </td>
-                            <td style={{ maxWidth: '240px' }}>
-                              <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                                {w.message_preview}
-                              </div>
-                              {w.error_detail && (
-                                <small className="text-danger d-block" style={{ fontSize: '0.7rem' }}>
-                                  {w.error_detail}
-                                </small>
-                              )}
-                            </td>
-                            <td>
-                              <span
-                                className={`badge font-mono ${
-                                  w.status === 'AUTO_SENT_API'
-                                    ? 'bg-success bg-opacity-10 text-success border border-success'
-                                    : w.status === 'FAILED'
-                                    ? 'bg-danger bg-opacity-10 text-danger border border-danger'
-                                    : 'bg-warning bg-opacity-10 text-dark border border-warning'
-                                }`}
-                                style={{ fontSize: '0.68rem' }}
-                              >
-                                {w.status}
-                              </span>
-                            </td>
-                            <td className="text-muted font-mono text-nowrap" style={{ fontSize: '0.72rem' }}>
-                              {w.created_at ? new Date(w.created_at).toLocaleString('en-IN') : ''}
-                            </td>
-                            <td className="text-nowrap">
-                              {w.wa_url && (
-                                <a
-                                  href={w.wa_url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="btn btn-sm btn-success fw-semibold"
-                                >
-                                  <i className="bi bi-whatsapp me-1"></i>Send on WhatsApp
-                                </a>
-                              )}
-                            </td>
-                          </tr>
-                        ))
-                      )}
+                      ))}
+                    </tbody>
+                  </table>
+                  </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 6. Billing & Support (3 Structured Sub-Tabs) */}
+      {tab === 'billing' && (() => {
+        const openTicketsCount =
+          inquiries.filter((i) => i.status !== 'RESOLVED').length +
+          complaints.filter((c) => c.status !== 'RESOLVED').length;
+
+        return (
+        <div className="d-grid gap-3">
+          <SubTabBar
+            tabs={[
+              { key: 'invoices', label: 'Customer GST Invoices', icon: 'bi-receipt-cutoff', badge: invoices.length },
+              { key: 'payments', label: 'Payments Ledger', icon: 'bi-credit-card', badge: payments.length },
+              {
+                key: 'support',
+                label: 'Customer Inquiries & QA Tickets',
+                icon: 'bi-headset',
+                badge: openTicketsCount > 0 ? `${openTicketsCount} Open` : inquiries.length + complaints.length,
+                badgeClass: openTicketsCount > 0 ? 'bg-danger text-white' : '',
+              },
+            ]}
+            activeKey={billingSubTab}
+            onChange={setBillingSubTab}
+          />
+
+          {billingSubTab === 'invoices' && (
+            <div className="kpc-card p-3 p-md-4">
+              <h6 className="fw-bold text-kpc-slate">Customer GST Invoices ({invoices.length})</h6>
+              {invoices.length === 0 ? (
+                <div className="text-muted small py-4 text-center bg-light border rounded mt-2">
+                  No GST Tax Invoices generated yet. Invoices are automatically issued on quotation acceptance or direct walk-in order creation.
+                </div>
+              ) : (
+              <div className="table-responsive">
+              <table className="table table-sm table-hover align-middle small mb-0">
+                <thead className="table-light">
+                  <tr>
+                    <th>Invoice #</th>
+                    <th>Buyer &amp; Place of Supply</th>
+                    <th>Tax Regime</th>
+                    <th>Total</th>
+                    <th>Paid</th>
+                    <th>Status</th>
+                    <th>Print</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {invoices.map((inv) => (
+                    <tr key={inv.id}>
+                      <td className="fw-bold font-mono text-nowrap">{inv.invoice_number}</td>
+                      <td>
+                        <div>{inv.buyer.company_name}</div>
+                        <div className="font-mono text-muted" style={{ fontSize: '0.72rem' }}>
+                          {inv.buyer.place_of_supply || `${inv.place_of_supply_state || 'Gujarat'} (${inv.place_of_supply_code || '24'})`}
+                        </div>
+                      </td>
+                      <td className="font-mono">
+                        {inv.tax_type === 'INTER_STATE_IGST' || Number(inv.igst_inr || 0) > 0
+                          ? `IGST ${formatINR(inv.igst_inr)}`
+                          : `CGST ${formatINR(inv.cgst_inr)} + SGST ${formatINR(inv.sgst_inr)}`}
+                      </td>
+                      <td className="font-mono text-nowrap">{formatINR(inv.total_amount_inr)}</td>
+                      <td className="font-mono text-nowrap">{formatINR(inv.paid_amount_inr)}</td>
+                      <td><span className="badge bg-kpc-slate font-mono">{inv.status}</span></td>
+                      <td className="text-nowrap">
+                        <button className="btn btn-sm btn-outline-kpc-slate py-0" onClick={() => setSelectedInvoice(inv)}>
+                          View GST Invoice
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              </div>
+              )}
+            </div>
+          )}
+
+          {billingSubTab === 'payments' && (
+            <div className="kpc-card p-3 p-md-4">
+              <h6 className="fw-bold text-kpc-slate mb-3">Payments Ledger ({payments.length})</h6>
+              {payments.length === 0 ? (
+                <div className="text-muted small py-4 text-center bg-light border rounded">
+                  No advance or final payments recorded yet.
+                </div>
+              ) : (
+                <div className="table-responsive">
+                  <table className="table table-sm table-hover align-middle small mb-0">
+                    <thead className="table-light">
+                      <tr>
+                        <th>Payment Ref / UTR</th>
+                        <th>Order #</th>
+                        <th>Method</th>
+                        <th>Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {payments.map((p) => (
+                        <tr key={p.id}>
+                          <td className="fw-bold font-mono">{p.payment_ref}</td>
+                          <td className="font-mono">{p.order_number}</td>
+                          <td>{p.method}</td>
+                          <td className="fw-bold text-success font-mono">{formatINR(p.amount_inr)}</td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="row g-4">
-          <div className="col-lg-7">
-            <div className="kpc-card p-3">
-              <h6 className="fw-bold text-kpc-slate">System Audit Logs (Immutable Trail)</h6>
-            <div style={{ maxHeight: '420px', overflowY: 'auto' }} className="table-responsive">
-                <table className="table table-sm small mb-0">
-                  <thead className="table-light">
-                    <tr>
-                      <th>Action</th>
-                      <th>Actor</th>
-                      <th>Entity</th>
-                      <th>Timestamp</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {auditLogs.length === 0 ? (
-                      <tr>
-                        <td colSpan="4" className="text-center text-muted py-4">
-                          No audit log events recorded yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      auditLogs.map((l) => (
-                        <tr key={l.id}>
-                          <td><span className="badge bg-kpc-slate font-mono">{l.action}</span></td>
-                          <td>{l.actor_email} ({l.actor_role})</td>
-                          <td className="font-mono">{l.entity_type} #{l.entity_id}</td>
-                          <td className="text-muted font-mono">{new Date(l.created_at).toLocaleString()}</td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-          <div className="col-lg-5 d-grid gap-3 align-content-start">
-            {(() => {
-              const normalizedDraftEmail = (adminProfileForm.email || '').trim().toLowerCase();
-              const currentEmail = (user?.email || '').trim().toLowerCase();
-              const isEmailChanged = Boolean(normalizedDraftEmail && normalizedDraftEmail !== currentEmail);
-              const handleSaveAdminProfile = async (e) => {
-                e.preventDefault();
-                setAdminProfileFeedback({ text: '', type: 'info' });
-                const valErr =
-                  validateMinLength(adminProfileForm.full_name, 2, 'Full Name / Title') ||
-                  validateEmailFormat(adminProfileForm.email, 'Admin Login Email') ||
-                  validateIndianPhone(adminProfileForm.phone, false, 'Personal Mobile Number') ||
-                  (isEmailChanged && !adminProfileForm.current_password.trim()
-                    ? 'Enter current password to confirm changing your login email.'
-                    : null);
-                if (valErr) {
-                  setAdminProfileFeedback({ text: valErr, type: 'danger' });
-                  return;
-                }
-                setSavingAdminProfile(true);
-                try {
-                  const res = await apiFetch('/api/auth/profile', {
-                    method: 'PUT',
-                    body: JSON.stringify({
-                      full_name: adminProfileForm.full_name.trim(),
-                      email: normalizedDraftEmail,
-                      phone: adminProfileForm.phone.trim() || null,
-                      ...(isEmailChanged ? { current_password: adminProfileForm.current_password } : {}),
-                    }),
-                  });
-                  onUserUpdated?.(res);
-                  setAdminProfileForm((prev) => ({ ...prev, current_password: '' }));
-                  setAdminProfileFeedback({
-                    text: 'Admin account profile updated. Session refreshed seamlessly.',
-                    type: 'success',
-                  });
-                  setFeedback('My Admin Account Profile updated successfully.');
-                  await loadAll(true);
-                } catch (err) {
-                  setAdminProfileFeedback({ text: err.message || 'Unable to update profile.', type: 'danger' });
-                } finally {
-                  setSavingAdminProfile(false);
-                }
-              };
-
-              return (
-                <div id="admin-personal-profile" className="kpc-card p-3 border-kpc-cobalt">
-                  <div className="d-flex justify-content-between align-items-center mb-2">
-                    <h6 className="fw-bold text-kpc-slate mb-0">
-                      <i className="bi bi-person-badge me-2 text-kpc-cobalt"></i>
-                      My Admin Account Profile (Proprietor Login Details)
-                    </h6>
-                    <span className="badge bg-kpc-slate font-mono" style={{ fontSize: '0.68rem' }}>SELF-ONLY</span>
-                  </div>
-                  <p className="text-muted mb-2" style={{ fontSize: '0.76rem' }}>
-                    Update your own Proprietor display name, login email, and personal mobile without affecting other staff or buyer records.
-                  </p>
-                  {adminProfileFeedback.text && (
-                    <div className={`alert alert-${adminProfileFeedback.type} py-2 small mb-2`}>
-                      {adminProfileFeedback.text}
-                    </div>
-                  )}
-                  <form noValidate onSubmit={handleSaveAdminProfile} className="d-grid gap-2">
-                    <div>
-                      <label className="form-label small fw-semibold mb-1">Full Name / Title *</label>
-                      <input
-                        type="text"
-                        className="form-control form-control-sm"
-                        placeholder="Kaushik Mistry (Proprietor)"
-                        value={adminProfileForm.full_name}
-                        onChange={(e) => setAdminProfileForm((prev) => ({ ...prev, full_name: e.target.value }))}
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label className="form-label small fw-semibold mb-1">Admin Login Email *</label>
-                      <input
-                        type="email"
-                        className="form-control form-control-sm font-mono"
-                        placeholder="owner@company.com"
-                        value={adminProfileForm.email}
-                        onChange={(e) => setAdminProfileForm((prev) => ({ ...prev, email: e.target.value }))}
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label className="form-label small fw-semibold mb-1">Personal Mobile Number</label>
-                      <input
-                        type="tel"
-                        className="form-control form-control-sm font-mono"
-                        placeholder="9979231737"
-                        value={adminProfileForm.phone}
-                        onChange={(e) => setAdminProfileForm((prev) => ({ ...prev, phone: e.target.value }))}
-                      />
-                    </div>
-                    {isEmailChanged && (
-                      <div className="p-2 rounded bg-light border border-warning-subtle">
-                        <PasswordInput
-                          label="Current Password *"
-                          className="form-control form-control-sm"
-                          placeholder="Confirm password to change login email"
-                          value={adminProfileForm.current_password}
-                          onChange={(e) =>
-                            setAdminProfileForm((prev) => ({ ...prev, current_password: e.target.value }))
-                          }
-                          required
-                        />
-                        <small className="text-muted d-block mt-1" style={{ fontSize: '0.72rem' }}>
-                          Enter current password to confirm changing your login email.
-                        </small>
-                      </div>
-                    )}
-                    <button
-                      type="submit"
-                      className="btn btn-sm btn-kpc-cobalt fw-semibold mt-1"
-                      disabled={savingAdminProfile}
-                    >
-                      {savingAdminProfile ? 'Saving Profile...' : 'Save My Profile'}
-                    </button>
-                  </form>
-                </div>
-              );
-            })()}
-            <ChangePasswordCard compact />
-            <div className="kpc-card p-3">
-              <div className="d-flex justify-content-between align-items-center mb-2">
-                <h6 className="fw-bold text-kpc-slate mb-0">Plant Configuration &amp; Backups</h6>
-                <button className="btn btn-sm btn-kpc-amber" onClick={handleTriggerBackup}>
-                  Create Backup
-                </button>
-              </div>
-              <div className="small mb-2 d-flex justify-content-between align-items-center">
-                <span>Odhav G.I.D.C. Unit Status:</span>
-                <span className="badge bg-success font-mono">OPERATIONAL</span>
-              </div>
-              <div className="small border-bottom py-1 d-flex justify-content-between gap-2">
-                <strong>Plant GSTIN:</strong>
-                <span className="font-mono">{companyInfo?.gstin || '24AAEFK7650C1ZM'} (Gujarat - 24)</span>
-              </div>
-              {sysInfo.settings
-                .filter((s) => !s.key.toLowerCase().includes('ai'))
-                .map((s) => (
-                  <div key={s.key} className="small border-bottom py-1">
-                    <strong>{SETTING_DISPLAY_LABELS[s.key] || s.key}:</strong>{' '}
-                    <span className="text-muted">{formatSettingDisplay(s)}</span>
-                  </div>
-                ))}
-              <h6 className="fw-bold text-kpc-slate mt-3 small">Recent ERP JSON Snapshots</h6>
-              {sysInfo.backups.length === 0 ? (
-                <div className="small text-muted">No snapshots generated yet. Click Create Backup above.</div>
-              ) : (
-                sysInfo.backups.map((b) => (
-                  <div key={b.id} className="d-flex justify-content-between align-items-center small border-bottom py-1 gap-2">
-                    <span className="text-muted font-mono text-truncate">
-                      {b.backup_name} ({b.size_bytes} B)
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2"
-                      onClick={() => handleDownloadBackup(b)}
-                    >
-                      <i className="bi bi-download me-1"></i>JSON
-                    </button>
-                  </div>
-                ))
               )}
             </div>
-          </div>
-          </div>
+          )}
+
+          {billingSubTab === 'support' && (
+            <div className="row g-4">
+              <div className="col-md-6">
+                <div className="kpc-card p-3 h-100">
+                  <h6 className="fw-bold text-kpc-slate mb-2">Customer Inquiries ({inquiries.length})</h6>
+                  {inquiries.length === 0 ? (
+                    <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
+                      No customer support inquiries received yet.
+                    </div>
+                  ) : (
+                  <div className="d-grid gap-2">
+                  {inquiries.map((i) => (
+                    <div key={i.id} className="border rounded p-2 small bg-white">
+                      <div className="d-flex justify-content-between align-items-start gap-2">
+                        <div>
+                          <strong>{i.subject}</strong> — {i.name} <span className="text-muted font-mono">({i.email})</span>
+                        </div>
+                        <span className={`badge font-mono ${i.status === 'RESOLVED' ? 'bg-success' : i.status === 'RESPONDED' ? 'bg-kpc-cobalt' : 'bg-secondary'}`}>
+                          {i.status}
+                        </span>
+                      </div>
+                      <div className="text-muted mt-1">{i.message}</div>
+                      {i.admin_reply && (
+                        <div className="text-success mt-1 p-1 px-2 bg-light rounded border">
+                          <strong>KPC Reply:</strong> {i.admin_reply}
+                        </div>
+                      )}
+                      <div className="mt-2">
+                        <button className="btn btn-sm btn-outline-kpc-cobalt py-0" onClick={() => handleReplyInquiry(i)}>
+                          <i className="bi bi-reply me-1"></i>{i.admin_reply ? 'Update Reply' : 'Reply'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  </div>
+                  )}
+                </div>
+              </div>
+              <div className="col-md-6">
+                <div className="kpc-card p-3 h-100">
+                  <h6 className="fw-bold text-kpc-slate mb-2">Order Complaints &amp; QA Support Tickets ({complaints.length})</h6>
+                  {complaints.length === 0 ? (
+                    <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
+                      No customer QA complaints or order tickets raised yet.
+                    </div>
+                  ) : (
+                    <div className="d-grid gap-2">
+                      {complaints.map((c) => (
+                        <div key={c.id} className="small border rounded p-2 bg-white">
+                          <div className="d-flex justify-content-between align-items-center gap-2">
+                            <strong>{c.subject}</strong>
+                            <span className={`badge font-mono ${c.status === 'RESOLVED' ? 'bg-success' : 'bg-warning text-dark'}`}>
+                              {c.status}
+                            </span>
+                          </div>
+                          <div className="text-muted mt-1">{c.description}</div>
+                          {c.customer_name && (
+                            <div className="font-mono text-muted mt-1" style={{ fontSize: '0.72rem' }}>
+                              Buyer: {c.customer_name} {c.order_id ? `• Order #${c.order_id}` : ''}
+                            </div>
+                          )}
+                          {c.resolution && (
+                            <div className="text-success mt-1 p-1 px-2 bg-success bg-opacity-10 rounded border border-success">
+                              <strong>Resolution:</strong> {c.resolution}
+                            </div>
+                          )}
+                          <div className="mt-2">
+                            <button
+                              className="btn btn-sm btn-kpc-cobalt py-0"
+                              onClick={() => handleOpenResolveComplaint(c)}
+                            >
+                              <i className="bi bi-check2-circle me-1"></i>{c.resolution ? 'Update Resolution' : 'Resolve / Reply'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
-      )}
+        );
+      })()}
+
+      {/* 7. Audit, Company Branding, GST Bank, WhatsApp & Security (5 Structured Sub-Tabs) */}
+      {tab === 'audit' && (() => {
+        const normalizedDraftEmail = (adminProfileForm.email || '').trim().toLowerCase();
+        const currentEmail = (user?.email || '').trim().toLowerCase();
+        const isEmailChanged = Boolean(normalizedDraftEmail && normalizedDraftEmail !== currentEmail);
+
+        const handleSaveAdminProfile = async (e) => {
+          e.preventDefault();
+          setAdminProfileFeedback({ text: '', type: 'info' });
+          const valErr =
+            validateMinLength(adminProfileForm.full_name, 2, 'Full Name / Title') ||
+            validateEmailFormat(adminProfileForm.email, 'Admin Login Email') ||
+            validateIndianPhone(adminProfileForm.phone, false, 'Personal Mobile Number') ||
+            (isEmailChanged && !adminProfileForm.current_password.trim()
+              ? 'Enter current password to confirm changing your login email.'
+              : null);
+          if (valErr) {
+            setAdminProfileFeedback({ text: valErr, type: 'danger' });
+            return;
+          }
+          setSavingAdminProfile(true);
+          try {
+            const res = await apiFetch('/api/auth/profile', {
+              method: 'PUT',
+              body: JSON.stringify({
+                full_name: adminProfileForm.full_name.trim(),
+                email: normalizedDraftEmail,
+                phone: adminProfileForm.phone.trim() || null,
+                ...(isEmailChanged ? { current_password: adminProfileForm.current_password } : {}),
+              }),
+            });
+            onUserUpdated?.(res);
+            setAdminProfileForm((prev) => ({ ...prev, current_password: '' }));
+            setAdminProfileFeedback({
+              text: 'Admin account profile updated. Session refreshed seamlessly.',
+              type: 'success',
+            });
+            setFeedback('My Admin Account Profile updated successfully.');
+            await loadAll(true);
+          } catch (err) {
+            setAdminProfileFeedback({ text: err.message || 'Unable to update profile.', type: 'danger' });
+          } finally {
+            setSavingAdminProfile(false);
+          }
+        };
+
+        const filteredAuditLogs = auditLogs.filter((l) => {
+          const actionText = `${l.action || ''} ${l.entity_type || ''}`.toUpperCase();
+          if (auditFilter === 'AUTH') {
+            if (!/(LOGIN|REGISTER|PASSWORD|USER|PROFILE|ACCOUNT|AUTH)/.test(actionText)) return false;
+          } else if (auditFilter === 'ORDERS') {
+            if (!/(RFQ|QUOTE|QUOTATION|ORDER|JOB|DISPATCH|INVOICE|PAYMENT|ISSUE|CHALLAN)/.test(actionText)) return false;
+          } else if (auditFilter === 'CATALOGUE') {
+            if (!/(PRODUCT|CATEGORY|MEDIA|COMPANY|SETTING|MATERIAL|SUPPLIER|BACKUP|WHATSAPP)/.test(actionText)) return false;
+          }
+          if (auditSearch.trim()) {
+            const q = auditSearch.trim().toLowerCase();
+            const hay = `${l.action} ${l.actor_email} ${l.actor_role} ${l.entity_type} ${l.entity_id}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        const auditTabs = [
+          { key: 'profile', label: 'My Profile & Security', icon: 'bi-person-badge' },
+          { key: 'company', label: 'Company & Website Branding', icon: 'bi-building-gear' },
+          { key: 'gst_bank', label: 'GST, Taxation & Invoice Bank', icon: 'bi-bank' },
+          {
+            key: 'whatsapp',
+            label: 'WhatsApp Automation & Delivery Log',
+            icon: 'bi-whatsapp',
+            badge: whatsappLogs.length,
+          },
+          {
+            key: 'audit_backups',
+            label: 'Audit Trail & Backups',
+            icon: 'bi-shield-check',
+            badge: auditLogs.length,
+          },
+        ];
+
+        return (
+          <div className="d-grid gap-3">
+            <SubTabBar tabs={auditTabs} activeKey={auditSubTab} onChange={setAuditSubTab} />
+
+            {/* Sub-tab 1: My Profile & Security */}
+            {auditSubTab === 'profile' && (
+              <div className="row g-4 align-items-stretch">
+                <div className="col-lg-6">
+                  <div id="admin-personal-profile" className="kpc-card p-3 p-md-4 border-kpc-cobalt h-100">
+                    <div className="d-flex justify-content-between align-items-center mb-2">
+                      <h6 className="fw-bold text-kpc-slate mb-0">
+                        <i className="bi bi-person-badge me-2 text-kpc-cobalt"></i>
+                        My Admin Account Profile (Proprietor Login Details)
+                      </h6>
+                      <span className="badge bg-kpc-slate font-mono" style={{ fontSize: '0.68rem' }}>SELF-ONLY</span>
+                    </div>
+                    <p className="text-muted mb-3" style={{ fontSize: '0.8rem' }}>
+                      Update your own Proprietor display name, login email, and personal mobile without affecting other staff or buyer records.
+                    </p>
+                    {adminProfileFeedback.text && (
+                      <div className={`alert alert-${adminProfileFeedback.type} py-2 small mb-2`}>
+                        {adminProfileFeedback.text}
+                      </div>
+                    )}
+                    <form noValidate onSubmit={handleSaveAdminProfile} className="d-grid gap-2">
+                      <div>
+                        <label className="form-label small fw-semibold mb-1">Full Name / Title *</label>
+                        <input
+                          type="text"
+                          className="form-control form-control-sm"
+                          placeholder="Kaushik Mistry (Proprietor)"
+                          value={adminProfileForm.full_name}
+                          onChange={(e) => setAdminProfileForm((prev) => ({ ...prev, full_name: e.target.value }))}
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="form-label small fw-semibold mb-1">Admin Login Email *</label>
+                        <input
+                          type="email"
+                          className="form-control form-control-sm font-mono"
+                          placeholder="owner@company.com"
+                          value={adminProfileForm.email}
+                          onChange={(e) => setAdminProfileForm((prev) => ({ ...prev, email: e.target.value }))}
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="form-label small fw-semibold mb-1">Personal Mobile Number</label>
+                        <input
+                          type="tel"
+                          className="form-control form-control-sm font-mono"
+                          placeholder="9979231737"
+                          value={adminProfileForm.phone}
+                          onChange={(e) => setAdminProfileForm((prev) => ({ ...prev, phone: e.target.value }))}
+                        />
+                      </div>
+                      {isEmailChanged && (
+                        <div className="p-2 rounded bg-light border border-warning-subtle">
+                          <PasswordInput
+                            label="Current Password *"
+                            className="form-control form-control-sm"
+                            placeholder="Confirm password to change login email"
+                            value={adminProfileForm.current_password}
+                            onChange={(e) =>
+                              setAdminProfileForm((prev) => ({ ...prev, current_password: e.target.value }))
+                            }
+                            required
+                          />
+                          <small className="text-muted d-block mt-1" style={{ fontSize: '0.72rem' }}>
+                            Enter current password to confirm changing your login email.
+                          </small>
+                        </div>
+                      )}
+                      <button
+                        type="submit"
+                        className="btn btn-sm btn-kpc-cobalt fw-semibold mt-1"
+                        disabled={savingAdminProfile}
+                      >
+                        {savingAdminProfile ? 'Saving Profile...' : 'Save My Profile'}
+                      </button>
+                    </form>
+                  </div>
+                </div>
+                <div className="col-lg-6">
+                  <ChangePasswordCard />
+                </div>
+              </div>
+            )}
+
+            {/* Sub-tab 2: Company & Website Branding */}
+            {auditSubTab === 'company' && companyForm && (
+              <form noValidate onSubmit={handleSaveCompanySettings} className="kpc-card p-3 p-md-4">
+                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
+                  <div>
+                    <h5 className="fw-bold text-kpc-slate mb-0">
+                      <i className="bi bi-building-gear text-kpc-cobalt me-2"></i>
+                      Company &amp; Website Branding Settings
+                    </h5>
+                    <small className="text-muted">
+                      Updates Navbar, Public Hero, Google Maps directions, Product WhatsApp CTA, and Public Catalogue Pricing Display live.
+                    </small>
+                  </div>
+                  <button type="submit" className="btn btn-sm btn-kpc-cobalt fw-semibold px-3" disabled={savingCompany}>
+                    <i className="bi bi-check2-circle me-1"></i>
+                    {savingCompany ? 'Saving Branding...' : 'Save Company Branding'}
+                  </button>
+                </div>
+
+                <div className="row g-3 small">
+                  <div className="col-md-4">
+                    <label className="form-label fw-semibold mb-1">Company Name</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={companyForm.name}
+                      onChange={(e) => setCompanyForm({ ...companyForm, name: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-md-2">
+                    <label className="form-label fw-semibold mb-1">Short Initials</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={companyForm.initials}
+                      onChange={(e) => setCompanyForm({ ...companyForm, initials: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-md-6">
+                    <label className="form-label fw-semibold mb-1">Brand Tagline</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={companyForm.tagline}
+                      onChange={(e) => setCompanyForm({ ...companyForm, tagline: e.target.value })}
+                      required
+                    />
+                  </div>
+
+                  <div className="col-md-6">
+                    <label className="form-label fw-semibold mb-1">Plant Address</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={companyForm.address}
+                      onChange={(e) => setCompanyForm({ ...companyForm, address: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label fw-semibold mb-1">Landline / Desk Phone</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={companyForm.phone_landline}
+                      onChange={(e) => setCompanyForm({ ...companyForm, phone_landline: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label fw-semibold mb-1">Primary Mobile Phone</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={companyForm.phone_mobile}
+                      onChange={(e) => setCompanyForm({ ...companyForm, phone_mobile: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="col-md-4">
+                    <label className="form-label fw-semibold mb-1">Official Email</label>
+                    <input
+                      type="email"
+                      className="form-control form-control-sm"
+                      value={companyForm.email}
+                      onChange={(e) => setCompanyForm({ ...companyForm, email: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label fw-semibold mb-1">WhatsApp Business Number (Digits + Country Code)</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      placeholder="e.g. 919979231737 (leave blank to hide)"
+                      value={companyForm.whatsapp_number}
+                      onChange={(e) => setCompanyForm({ ...companyForm, whatsapp_number: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label fw-semibold mb-1">Google Maps Plant URL</label>
+                    <input
+                      type="url"
+                      className="form-control form-control-sm"
+                      value={companyForm.maps_url}
+                      onChange={(e) => setCompanyForm({ ...companyForm, maps_url: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="col-md-4">
+                    <label className="form-label fw-semibold mb-1">Hero Location / GST Badge</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={companyForm.hero_badge}
+                      onChange={(e) => setCompanyForm({ ...companyForm, hero_badge: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label fw-semibold mb-1">Public Hero Main Headline</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={companyForm.hero_title}
+                      onChange={(e) => setCompanyForm({ ...companyForm, hero_title: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label fw-semibold mb-1">Public Catalogue Pricing Display</label>
+                    <select
+                      className="form-select form-select-sm"
+                      value={companyForm.catalogue_price_mode}
+                      onChange={(e) => setCompanyForm({ ...companyForm, catalogue_price_mode: e.target.value })}
+                    >
+                      <option value="CUSTOM_QUOTE">Custom B2B Quotation Only</option>
+                      <option value="INDICATIVE_REF">Show Indicative Starting Reference Price</option>
+                    </select>
+                  </div>
+                  <div className="col-12">
+                    <label className="form-label fw-semibold mb-1">Public Hero Subtitle</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={companyForm.hero_subtitle}
+                      onChange={(e) => setCompanyForm({ ...companyForm, hero_subtitle: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </form>
+            )}
+
+            {/* Sub-tab 3: GST, Taxation & Invoice Bank */}
+            {auditSubTab === 'gst_bank' && companyForm && (
+              <form noValidate onSubmit={handleSaveCompanySettings} className="kpc-card p-3 p-md-4">
+                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
+                  <div>
+                    <h5 className="fw-bold text-kpc-slate mb-0">
+                      <i className="bi bi-bank text-kpc-cobalt me-2"></i>
+                      GST, Taxation &amp; Official Invoice Bank Details
+                    </h5>
+                    <small className="text-muted">
+                      Controls CA-grade CGST/SGST vs IGST billing rules, HSN 8480 defaults, quote validity, and printed A4 Invoice/Quote bank details.
+                    </small>
+                  </div>
+                  <button type="submit" className="btn btn-sm btn-kpc-cobalt fw-semibold px-3" disabled={savingCompany}>
+                    <i className="bi bi-check2-circle me-1"></i>
+                    {savingCompany ? 'Saving GST & Bank...' : 'Save GST & Bank Details'}
+                  </button>
+                </div>
+
+                <div className="row g-3 small">
+                  <div className="col-md-3">
+                    <label className="form-label fw-semibold mb-1">Plant GSTIN</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={companyForm.gstin}
+                      onChange={(e) => setCompanyForm({ ...companyForm, gstin: e.target.value.toUpperCase() })}
+                    />
+                  </div>
+                  <div className="col-md-2">
+                    <label className="form-label fw-semibold mb-1">State Code</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={companyForm.state_code}
+                      onChange={(e) => setCompanyForm({ ...companyForm, state_code: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-2">
+                    <label className="form-label fw-semibold mb-1">Default HSN</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={companyForm.hsn_code}
+                      onChange={(e) => setCompanyForm({ ...companyForm, hsn_code: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-2">
+                    <label className="form-label fw-semibold mb-1">GST Rate (%)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      className="form-control form-control-sm font-mono"
+                      value={companyForm.gst_rate_percent}
+                      onChange={(e) => setCompanyForm({ ...companyForm, gst_rate_percent: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label fw-semibold mb-1">Quote Validity (Days)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      className="form-control form-control-sm font-mono"
+                      value={companyForm.default_quote_validity_days}
+                      onChange={(e) => setCompanyForm({ ...companyForm, default_quote_validity_days: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="col-md-6">
+                    <label className="form-label fw-semibold mb-1">Default Payment Terms</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={companyForm.default_payment_terms}
+                      onChange={(e) => setCompanyForm({ ...companyForm, default_payment_terms: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-6">
+                    <label className="form-label fw-semibold mb-1">Account Holder Name</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={companyForm.bank_account_holder}
+                      onChange={(e) => setCompanyForm({ ...companyForm, bank_account_holder: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="col-md-4">
+                    <label className="form-label fw-semibold mb-1">Bank Name</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={companyForm.bank_name}
+                      onChange={(e) => setCompanyForm({ ...companyForm, bank_name: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label fw-semibold mb-1">Bank Branch</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={companyForm.bank_branch}
+                      onChange={(e) => setCompanyForm({ ...companyForm, bank_branch: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label fw-semibold mb-1">UPI ID</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={companyForm.bank_upi_id}
+                      onChange={(e) => setCompanyForm({ ...companyForm, bank_upi_id: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="col-md-6">
+                    <label className="form-label fw-semibold mb-1">Account Number</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={companyForm.account_number}
+                      onChange={(e) => setCompanyForm({ ...companyForm, account_number: e.target.value })}
+                    />
+                  </div>
+                  <div className="col-md-6">
+                    <label className="form-label fw-semibold mb-1">IFSC Code</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm font-mono"
+                      value={companyForm.ifsc_code}
+                      onChange={(e) => setCompanyForm({ ...companyForm, ifsc_code: e.target.value.toUpperCase() })}
+                    />
+                  </div>
+                </div>
+              </form>
+            )}
+
+            {/* Sub-tab 4: WhatsApp Automation & 100% Full-Width Delivery Log */}
+            {auditSubTab === 'whatsapp' && (
+              <div className="d-grid gap-4">
+                <div className="kpc-card p-3 p-md-4">
+                  <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 border-bottom pb-2 mb-3">
+                    <div>
+                      <h5 className="fw-bold text-kpc-slate mb-0">
+                        <i className="bi bi-whatsapp text-success me-2"></i>WhatsApp Customer Automation Settings
+                      </h5>
+                      <small className="text-muted">
+                        Official KPC WhatsApp updates across RFQ, Quote, Order, Start, Ready &amp; Dispatch.
+                      </small>
+                    </div>
+                    <span className={`badge font-mono ${waConfigForm.api_ready ? 'bg-success' : 'bg-warning text-dark'}`}>
+                      {waConfigForm.api_ready ? 'Auto-API Active' : '₹0 Free 1-Click Mode'}
+                    </span>
+                  </div>
+
+                  <div className="row g-4 align-items-start">
+                    <div className="col-lg-7">
+                      <form noValidate onSubmit={handleSaveWhatsappConfig} className="row g-2 small">
+                        <div className="col-12 d-flex align-items-center gap-2 mb-1">
+                          <input
+                            type="checkbox"
+                            id="kpcWaAutoSend"
+                            className="form-check-input"
+                            checked={Boolean(waConfigForm.auto_send_enabled)}
+                            onChange={(e) => setWaConfigForm({ ...waConfigForm, auto_send_enabled: e.target.checked })}
+                          />
+                          <label htmlFor="kpcWaAutoSend" className="form-check-label fw-semibold">
+                            Enable 100% Auto-Send via WhatsApp API
+                          </label>
+                        </div>
+                        <div className="col-md-6">
+                          <label className="form-label fw-semibold mb-1">Meta WhatsApp Phone Number ID</label>
+                          <input
+                            type="text"
+                            className="form-control form-control-sm font-mono"
+                            placeholder="e.g. 104928374651920 (Optional for ₹0 Mode)"
+                            value={waConfigForm.meta_phone_number_id}
+                            onChange={(e) => setWaConfigForm({ ...waConfigForm, meta_phone_number_id: e.target.value })}
+                          />
+                        </div>
+                        <div className="col-md-6">
+                          <label className="form-label fw-semibold mb-1">
+                            Meta Cloud API Access Token {waConfigForm.has_meta_token ? '(Configured)' : ''}
+                          </label>
+                          <PasswordInput
+                            value={waConfigForm.meta_access_token}
+                            onChange={(e) => setWaConfigForm({ ...waConfigForm, meta_access_token: e.target.value })}
+                            placeholder={waConfigForm.has_meta_token ? 'Leave blank to keep existing token' : 'Optional Meta Bearer token'}
+                            autoComplete="new-password"
+                          />
+                        </div>
+                        <div className="col-md-8">
+                          <label className="form-label fw-semibold mb-1">Custom WhatsApp Gateway URL (Optional)</label>
+                          <input
+                            type="url"
+                            className="form-control form-control-sm font-mono"
+                            placeholder="https://your-gateway.example/send-whatsapp"
+                            value={waConfigForm.custom_gateway_url}
+                            onChange={(e) => setWaConfigForm({ ...waConfigForm, custom_gateway_url: e.target.value })}
+                          />
+                        </div>
+                        <div className="col-md-4 d-flex align-items-end">
+                          <button type="submit" className="btn btn-sm btn-kpc-cobalt fw-semibold w-100" disabled={savingWaConfig}>
+                            <i className="bi bi-save me-1"></i>
+                            {savingWaConfig ? 'Saving...' : 'Save WhatsApp Settings'}
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+
+                    <div className="col-lg-5 d-grid gap-3">
+                      <div
+                        className={`p-3 rounded border small ${
+                          waConfigForm.api_ready
+                            ? 'bg-success bg-opacity-10 border-success text-success'
+                            : 'bg-light border-secondary-subtle text-dark'
+                        }`}
+                      >
+                        {waConfigForm.api_ready ? (
+                          <>
+                            <i className="bi bi-check-circle-fill me-1"></i>
+                            <strong>100% Click-Free WhatsApp Auto-Send Active:</strong> Customer milestones automatically dispatch via WhatsApp API (with 1-click fallback link saved below).
+                          </>
+                        ) : (
+                          <>
+                            <i className="bi bi-info-circle-fill text-kpc-cobalt me-1"></i>
+                            Currently active in <strong>₹0 Free 1-Click WhatsApp Mode</strong>. Paste your Meta WhatsApp API keys anytime to enable background auto-sending.
+                          </>
+                        )}
+                      </div>
+
+                      <form noValidate onSubmit={handleTestWhatsappDispatch} className="small">
+                        <label className="form-label fw-bold text-kpc-slate mb-1">
+                          <i className="bi bi-send-check text-success me-1"></i>Test WhatsApp Dispatch
+                        </label>
+                        <div className="input-group input-group-sm">
+                          <span className="input-group-text font-mono">+91</span>
+                          <input
+                            type="tel"
+                            className="form-control font-mono"
+                            placeholder="10-digit mobile number"
+                            value={testWaMobile}
+                            onChange={(e) => setTestWaMobile(e.target.value)}
+                          />
+                          <button
+                            type="submit"
+                            className="btn btn-success fw-semibold text-nowrap"
+                            disabled={testingWa}
+                          >
+                            <i className="bi bi-whatsapp me-1"></i>
+                            {testingWa ? 'Testing...' : 'Test Dispatch'}
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 100% Full-Width Delivery Log */}
+                <div className="kpc-card p-3 p-md-4">
+                  <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
+                    <h5 className="fw-bold text-kpc-slate mb-0">
+                      <i className="bi bi-whatsapp text-success me-2"></i>
+                      WhatsApp Outbound Delivery Log ({whatsappLogs.length})
+                    </h5>
+                    <span className="badge bg-light text-kpc-slate border font-mono">Customer Milestone Ledger</span>
+                  </div>
+                  <div className="table-responsive">
+                    <table className="table table-sm table-hover align-middle small mb-0">
+                      <thead className="table-light">
+                        <tr>
+                          <th style={{ minWidth: '140px' }}>Customer</th>
+                          <th style={{ minWidth: '140px' }}>Event</th>
+                          <th style={{ minWidth: '280px' }}>Message Preview</th>
+                          <th style={{ minWidth: '125px' }}>Status</th>
+                          <th style={{ minWidth: '145px' }}>Time</th>
+                          <th style={{ minWidth: '150px' }}>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {whatsappLogs.length === 0 ? (
+                          <tr>
+                            <td colSpan="6" className="text-center text-muted py-4">
+                              No customer WhatsApp dispatches logged yet. Use &quot;Test Dispatch&quot; or submit an RFQ / Quote to test!
+                            </td>
+                          </tr>
+                        ) : (
+                          whatsappLogs.map((w) => (
+                            <tr key={w.id}>
+                              <td>
+                                <div className="fw-semibold text-kpc-slate">{w.customer_name}</div>
+                                <small className="text-muted font-mono">{w.customer_phone ? `+${w.customer_phone}` : 'Contact Picker'}</small>
+                              </td>
+                              <td>
+                                <span className="badge bg-kpc-slate font-mono">{w.event_type}</span>
+                              </td>
+                              <td>
+                                <div className="text-muted" style={{ fontSize: '0.78rem' }}>
+                                  {w.message_preview}
+                                </div>
+                                {w.error_detail && (
+                                  <small className="text-danger d-block" style={{ fontSize: '0.72rem' }}>
+                                    {w.error_detail}
+                                  </small>
+                                )}
+                              </td>
+                              <td>
+                                <span
+                                  className={`badge font-mono ${
+                                    w.status === 'AUTO_SENT_API'
+                                      ? 'bg-success bg-opacity-10 text-success border border-success'
+                                      : w.status === 'FAILED'
+                                      ? 'bg-danger bg-opacity-10 text-danger border border-danger'
+                                      : 'bg-warning bg-opacity-10 text-dark border border-warning'
+                                  }`}
+                                  style={{ fontSize: '0.7rem' }}
+                                >
+                                  {w.status}
+                                </span>
+                              </td>
+                              <td className="text-muted font-mono text-nowrap" style={{ fontSize: '0.75rem' }}>
+                                {w.created_at ? new Date(w.created_at).toLocaleString('en-IN') : ''}
+                              </td>
+                              <td className="text-nowrap">
+                                {w.wa_url && (
+                                  <a
+                                    href={w.wa_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="btn btn-sm btn-success fw-semibold text-nowrap px-3"
+                                  >
+                                    <i className="bi bi-whatsapp me-1"></i>Send WhatsApp
+                                  </a>
+                                )}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Sub-tab 5: Audit Trail & JSON Backups */}
+            {auditSubTab === 'audit_backups' && (
+              <div className="d-grid gap-4">
+                <div className="kpc-card p-3 p-md-4">
+                  <div className="row g-3 align-items-start">
+                    <div className="col-lg-5">
+                      <div className="d-flex justify-content-between align-items-center mb-2">
+                        <h6 className="fw-bold text-kpc-slate mb-0">
+                          <i className="bi bi-hdd-stack text-kpc-cobalt me-2"></i>
+                          JSON Database Snapshot Backup
+                        </h6>
+                        <button className="btn btn-sm btn-kpc-amber fw-semibold" onClick={handleTriggerBackup}>
+                          <i className="bi bi-download me-1"></i>Create Backup
+                        </button>
+                      </div>
+                      <div className="small mb-2 d-flex justify-content-between align-items-center">
+                        <span>Odhav G.I.D.C. Unit Status:</span>
+                        <span className="badge bg-success font-mono">OPERATIONAL</span>
+                      </div>
+                      <div className="small border-bottom py-1 d-flex justify-content-between gap-2">
+                        <strong>Plant GSTIN:</strong>
+                        <span className="font-mono">{companyInfo?.gstin || '24AAEFK7650C1ZM'} (Gujarat - 24)</span>
+                      </div>
+                      {sysInfo.settings
+                        .filter((s) => !s.key.toLowerCase().includes('ai'))
+                        .map((s) => (
+                          <div key={s.key} className="small border-bottom py-1">
+                            <strong>{SETTING_DISPLAY_LABELS[s.key] || s.key}:</strong>{' '}
+                            <span className="text-muted">{formatSettingDisplay(s)}</span>
+                          </div>
+                        ))}
+                    </div>
+                    <div className="col-lg-7">
+                      <h6 className="fw-bold text-kpc-slate small mb-2">Recent ERP JSON Snapshots ({sysInfo.backups.length})</h6>
+                      {sysInfo.backups.length === 0 ? (
+                        <div className="p-3 bg-light border rounded small text-muted text-center">
+                          No snapshots generated yet. Click Create Backup to download a timestamped `.json` ERP snapshot.
+                        </div>
+                      ) : (
+                        <div className="border rounded bg-white p-2" style={{ maxHeight: '220px', overflowY: 'auto' }}>
+                          {sysInfo.backups.map((b) => (
+                            <div key={b.id} className="d-flex justify-content-between align-items-center small border-bottom py-1 px-1 gap-2">
+                              <span className="text-muted font-mono text-truncate">
+                                {b.backup_name} ({b.size_bytes} B)
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-kpc-cobalt py-0 px-2 text-nowrap"
+                                onClick={() => handleDownloadBackup(b)}
+                              >
+                                <i className="bi bi-download me-1"></i>JSON
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="kpc-card p-3 p-md-4">
+                  <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
+                    <h6 className="fw-bold text-kpc-slate mb-0">
+                      <i className="bi bi-journal-check text-kpc-cobalt me-2"></i>
+                      System Audit Logs — Immutable Trail ({filteredAuditLogs.length})
+                    </h6>
+                    <div className="d-flex flex-wrap align-items-center gap-2">
+                      <div className="btn-group btn-group-sm" role="group" aria-label="Audit log filter">
+                        {[
+                          { key: 'ALL', label: 'All' },
+                          { key: 'AUTH', label: 'Auth & Users' },
+                          { key: 'ORDERS', label: 'Orders & Quotes' },
+                          { key: 'CATALOGUE', label: 'Catalogue & Settings' },
+                        ].map((f) => (
+                          <button
+                            key={f.key}
+                            type="button"
+                            className={`btn ${auditFilter === f.key ? 'btn-kpc-slate' : 'btn-outline-secondary'}`}
+                            onClick={() => setAuditFilter(f.key)}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="search"
+                        className="form-control form-control-sm"
+                        style={{ width: '210px' }}
+                        placeholder="Search action, actor, ID..."
+                        value={auditSearch}
+                        onChange={(e) => setAuditSearch(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div style={{ maxHeight: '460px', overflowY: 'auto' }} className="table-responsive">
+                    <table className="table table-sm table-hover align-middle small mb-0">
+                      <thead className="table-light">
+                        <tr>
+                          <th>Action</th>
+                          <th>Actor</th>
+                          <th>Entity</th>
+                          <th>Timestamp</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredAuditLogs.length === 0 ? (
+                          <tr>
+                            <td colSpan="4" className="text-center text-muted py-4">
+                              No audit log events match this filter.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredAuditLogs.map((l) => (
+                            <tr key={l.id}>
+                              <td><span className="badge bg-kpc-slate font-mono">{l.action}</span></td>
+                              <td>{l.actor_email} ({l.actor_role})</td>
+                              <td className="font-mono">{l.entity_type} #{l.entity_id}</td>
+                              <td className="text-muted font-mono text-nowrap">{new Date(l.created_at).toLocaleString()}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Centralized Media & Image Hub */}
       {tab === 'media' && (

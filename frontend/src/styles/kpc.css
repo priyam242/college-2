@@ -582,6 +582,73 @@ code {
   color: var(--kpc-slate-dark);
 }
 
+/* Segmented Sub-Category Pill Bar for Multi-Section Portal Pages */
+.kpc-subtab-bar {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 0.5rem 0.65rem;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+}
+
+.kpc-subtab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid #CBD5E1;
+  background: #F8FAFC;
+  color: #334155;
+  font-size: 0.84rem;
+  font-weight: 600;
+  padding: 0.44rem 0.85rem;
+  border-radius: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.kpc-subtab-btn:hover:not(.active) {
+  background: #E2E8F0;
+  color: var(--kpc-slate-dark);
+  border-color: #94A3B8;
+}
+
+.kpc-subtab-btn.active {
+  background: var(--kpc-slate-dark);
+  color: #FFFFFF;
+  border-color: var(--kpc-slate-dark);
+  box-shadow: 0 2px 8px rgba(11, 19, 43, 0.2);
+}
+
+.kpc-subtab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.1);
+  color: #1E293B;
+}
+
+.kpc-subtab-btn.active .kpc-subtab-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+}
+
+@media (max-width: 767.98px) {
+  .kpc-subtab-bar {
+    padding: 0.45rem;
+  }
+
+  .kpc-subtab-btn {
+    font-size: 0.78rem;
+    padding: 0.38rem 0.68rem;
+  }
+}
+
 /* 11-Stage Visual Production State-Chart Tracker */
 .stage-tracker-grid {
   display: grid;

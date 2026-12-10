@@ -25,6 +25,7 @@ import ChallanModal from './ChallanModal';
 import CADPreviewModal from './CADPreviewModal';
 import ChangePasswordCard from './ChangePasswordCard';
 import Sidebar from './Sidebar';
+import SubTabBar from './SubTabBar';
 
 function formatShortDate(isoStr) {
   if (!isoStr) return '—';
@@ -173,6 +174,9 @@ export default function CustomerPortal({
   onLogout,
 }) {
   const [tab, setTab] = useState(prefilledProduct ? 'rfq' : requestedTab?.tab || 'overview');
+  const [quotesSubTab, setQuotesSubTab] = useState(requestedTab?.subTab || 'quotes');
+  const [ordersSubTab, setOrdersSubTab] = useState('active');
+  const [supportSubTab, setSupportSubTab] = useState('tickets');
 
   const handleSelectTab = (nextTab) => {
     setTab(nextTab);
@@ -259,6 +263,9 @@ export default function CustomerPortal({
     if (requestedTab?.tab && !prefilledProduct) {
       const mapped = requestedTab.tab === 'quotations' ? 'quotes' : requestedTab.tab;
       setTab(mapped);
+      if (mapped === 'quotes' && requestedTab?.subTab) {
+        setQuotesSubTab(requestedTab.subTab);
+      }
     }
   }, [requestedTab]);
 
@@ -386,7 +393,8 @@ export default function CustomerPortal({
       setRfqForm((p) => ({ ...p, title: '', external_cad_url: '', notes: '' }));
       if (onClearPrefill) onClearPrefill();
       await loadAll();
-      setTab('rfq');
+      setQuotesSubTab('inquiries');
+      setTab('quotes');
     } catch (err) {
       setFeedback(`RFQ Error: ${err.message}`);
     }
@@ -495,6 +503,7 @@ export default function CustomerPortal({
       realtimeBus.publishLocal('RFQ_SUBMITTED', cloned);
       setFeedback(`Repeat Inquiry ${cloned.rfq_number} created from previous pattern specs!`);
       await loadAll();
+      setQuotesSubTab('inquiries');
       setTab('quotes');
     } catch (err) {
       setFeedback(`Repeat Order Error: ${err.message}`);
@@ -743,24 +752,39 @@ export default function CustomerPortal({
         );
 
         return (
-          <div className="d-grid gap-4">
+          <div className="d-grid gap-3">
+            <SubTabBar
+              tabs={[
+                { key: 'active', label: 'Active & Pending Orders', icon: 'bi-hourglass-split', badge: activeOrders.length },
+                { key: 'completed', label: 'Completed Orders & Past Records', icon: 'bi-check2-circle', badge: completedOrders.length },
+              ]}
+              activeKey={ordersSubTab}
+              onChange={setOrdersSubTab}
+              rightSlot={
+                pendingQuotes.length > 0 ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-kpc-cobalt fw-semibold"
+                    onClick={() => {
+                      setQuotesSubTab('quotes');
+                      setTab('quotes');
+                    }}
+                  >
+                    <i className="bi bi-file-earmark-check me-1"></i>
+                    {pendingQuotes.length} Pending Quote{pendingQuotes.length > 1 ? 's' : ''}
+                  </button>
+                ) : null
+              }
+            />
+
             {/* TOP SECTION: Active & Pending Orders / Quotes */}
+            {ordersSubTab === 'active' && (
             <div className="d-grid gap-3">
               <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <h5 className="fw-bold text-kpc-slate mb-0">
                   <i className="bi bi-hourglass-split text-kpc-amber me-2"></i>
                   Active &amp; Pending Orders ({activeOrders.length})
                 </h5>
-                {pendingQuotes.length > 0 && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-kpc-cobalt fw-semibold"
-                    onClick={() => setTab('quotes')}
-                  >
-                    <i className="bi bi-file-earmark-check me-1"></i>
-                    {pendingQuotes.length} Pending Quote{pendingQuotes.length > 1 ? 's' : ''} Awaiting Your Approval
-                  </button>
-                )}
               </div>
 
               {activeOrders.length === 0 ? (
@@ -876,8 +900,10 @@ export default function CustomerPortal({
                 })
               )}
             </div>
+            )}
 
             {/* BOTTOM SECTION: Completed Orders & Past Records Ledger */}
+            {ordersSubTab === 'completed' && (
             <div className="kpc-card p-3 p-md-4">
               <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
                 <h5 className="fw-bold text-kpc-slate mb-0">
@@ -960,6 +986,7 @@ export default function CustomerPortal({
                 </div>
               )}
             </div>
+            )}
           </div>
         );
       })()}
@@ -1337,13 +1364,15 @@ export default function CustomerPortal({
 
       {/* My Submitted Pattern Inquiries & Official Quotations */}
       {tab === 'quotes' && (
-        <div className="d-grid gap-4">
-          <div className="kpc-card p-3 p-md-4">
-            <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
-              <h6 className="fw-bold text-kpc-slate mb-0">
-                <i className="bi bi-send-check text-kpc-cobalt me-2"></i>
-                My Submitted Pattern Inquiries ({rfqs.length})
-              </h6>
+        <div className="d-grid gap-3">
+          <SubTabBar
+            tabs={[
+              { key: 'quotes', label: 'Official Quotations Received', icon: 'bi-file-earmark-check', badge: quotes.length },
+              { key: 'inquiries', label: 'My Submitted Inquiries', icon: 'bi-send-check', badge: rfqs.length },
+            ]}
+            activeKey={quotesSubTab}
+            onChange={setQuotesSubTab}
+            rightSlot={
               <button
                 type="button"
                 className="btn btn-sm btn-kpc-amber fw-semibold"
@@ -1351,6 +1380,16 @@ export default function CustomerPortal({
               >
                 <i className="bi bi-plus-circle me-1"></i>New Custom CAD Inquiry
               </button>
+            }
+          />
+
+          {quotesSubTab === 'inquiries' && (
+          <div className="kpc-card p-3 p-md-4">
+            <div className="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+              <h6 className="fw-bold text-kpc-slate mb-0">
+                <i className="bi bi-send-check text-kpc-cobalt me-2"></i>
+                My Submitted Pattern Inquiries ({rfqs.length})
+              </h6>
             </div>
             {rfqs.length === 0 ? (
               <div className="p-4 text-center text-muted small bg-light border rounded">
@@ -1438,7 +1477,9 @@ export default function CustomerPortal({
               </div>
             )}
           </div>
+          )}
 
+          {quotesSubTab === 'quotes' && (
           <div className="d-grid gap-3">
             <h6 className="fw-bold text-kpc-slate mb-0">
               <i className="bi bi-file-earmark-check text-kpc-amber me-2"></i>
@@ -1551,6 +1592,7 @@ export default function CustomerPortal({
             ))
           )}
           </div>
+          )}
         </div>
       )}
 
@@ -1753,151 +1795,174 @@ export default function CustomerPortal({
 
       {/* Support & Reviews */}
       {tab === 'support' && (
-        <div className="row g-4">
-          <div className="col-md-6">
-            <form noValidate onSubmit={handleComplaintSubmit} className="kpc-card p-3 mb-3">
-              <h6 className="fw-bold text-kpc-slate">Raise Order Complaint / QA Ticket</h6>
-              <div className="mb-2">
-                <select
-                  className="form-select form-select-sm"
-                  value={compForm.order_id}
-                  onChange={(e) => setCompForm({ ...compForm, order_id: e.target.value })}
-                >
-                  <option value="">General / No Specific Order</option>
-                  {orders.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.order_number}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="mb-2">
-                <input
-                  type="text"
-                  className="form-control form-control-sm"
-                  placeholder="Subject"
-                  value={compForm.subject}
-                  onChange={(e) => setCompForm({ ...compForm, subject: e.target.value })}
-                  required
-                />
-              </div>
-              <div className="mb-2">
-                <textarea
-                  rows="2"
-                  className="form-control form-control-sm"
-                  placeholder="Describe issue..."
-                  value={compForm.description}
-                  onChange={(e) => setCompForm({ ...compForm, description: e.target.value })}
-                  required
-                ></textarea>
-              </div>
-              <button type="submit" className="btn btn-sm btn-kpc-slate">
-                Submit Ticket
-              </button>
-            </form>
+        <div className="d-grid gap-3">
+          <SubTabBar
+            tabs={[
+              {
+                key: 'tickets',
+                label: 'Support & QA Tickets',
+                icon: 'bi-headset',
+                badge: complaints.length + inquiries.length,
+              },
+              { key: 'review', label: 'Write Pattern Review', icon: 'bi-star-fill' },
+            ]}
+            activeKey={supportSubTab}
+            onChange={setSupportSubTab}
+          />
 
-            <div className="kpc-card p-3">
-              <h6 className="fw-bold text-kpc-slate mb-2">
-                My Tickets &amp; Inquiries ({complaints.length + inquiries.length})
-              </h6>
-              {complaints.length === 0 && inquiries.length === 0 && (
-                <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
-                  No support tickets or general inquiries raised yet.
+          {supportSubTab === 'tickets' && (
+          <div className="row g-4">
+            <div className="col-lg-5">
+              <form noValidate onSubmit={handleComplaintSubmit} className="kpc-card p-3 h-100">
+                <h6 className="fw-bold text-kpc-slate">Raise Order Complaint / QA Ticket</h6>
+                <div className="mb-2">
+                  <select
+                    className="form-select form-select-sm"
+                    value={compForm.order_id}
+                    onChange={(e) => setCompForm({ ...compForm, order_id: e.target.value })}
+                  >
+                    <option value="">General / No Specific Order</option>
+                    {orders.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.order_number}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              )}
-              <div className="d-grid gap-2">
-                {complaints.map((c) => (
-                  <div key={`comp-${c.id}`} className="border rounded p-2 bg-white small">
-                    <div className="d-flex justify-content-between align-items-center gap-2">
-                      <strong>{c.subject}</strong>
-                      <span className={`badge font-mono ${c.status === 'RESOLVED' ? 'bg-success' : 'bg-kpc-cobalt'}`}>
-                        {c.status}
-                      </span>
-                    </div>
-                    <div className="text-muted mt-1">{c.description}</div>
-                    {c.resolution && (
-                      <div className="mt-2 p-2 rounded bg-success bg-opacity-10 border border-success text-success">
-                        <strong><i className="bi bi-check2-circle me-1"></i>KPC Resolution:</strong> {c.resolution}
-                      </div>
-                    )}
+                <div className="mb-2">
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    placeholder="Subject"
+                    value={compForm.subject}
+                    onChange={(e) => setCompForm({ ...compForm, subject: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="mb-2">
+                  <textarea
+                    rows="3"
+                    className="form-control form-control-sm"
+                    placeholder="Describe issue..."
+                    value={compForm.description}
+                    onChange={(e) => setCompForm({ ...compForm, description: e.target.value })}
+                    required
+                  ></textarea>
+                </div>
+                <button type="submit" className="btn btn-sm btn-kpc-slate">
+                  Submit Ticket
+                </button>
+              </form>
+            </div>
+            <div className="col-lg-7">
+              <div className="kpc-card p-3 h-100">
+                <h6 className="fw-bold text-kpc-slate mb-2">
+                  My Tickets &amp; Inquiries ({complaints.length + inquiries.length})
+                </h6>
+                {complaints.length === 0 && inquiries.length === 0 && (
+                  <div className="text-muted small py-3 text-center bg-light border rounded mt-2">
+                    No support tickets or general inquiries raised yet.
                   </div>
-                ))}
-                {inquiries.map((i) => (
-                  <div key={`inq-${i.id}`} className="border rounded p-2 bg-white small">
-                    <div className="d-flex justify-content-between align-items-center gap-2">
-                      <strong>Inquiry: {i.subject}</strong>
-                      <span className={`badge font-mono ${i.status === 'RESOLVED' ? 'bg-success' : i.status === 'RESPONDED' ? 'bg-kpc-cobalt' : 'bg-secondary'}`}>
-                        {i.status}
-                      </span>
-                    </div>
-                    <div className="text-muted mt-1">{i.message}</div>
-                    {i.admin_reply && (
-                      <div className="mt-2 p-2 rounded bg-light border text-kpc-slate">
-                        <strong><i className="bi bi-chat-left-text me-1 text-kpc-cobalt"></i>KPC Reply:</strong> {i.admin_reply}
+                )}
+                <div className="d-grid gap-2">
+                  {complaints.map((c) => (
+                    <div key={`comp-${c.id}`} className="border rounded p-2 bg-white small">
+                      <div className="d-flex justify-content-between align-items-center gap-2">
+                        <strong>{c.subject}</strong>
+                        <span className={`badge font-mono ${c.status === 'RESOLVED' ? 'bg-success' : 'bg-kpc-cobalt'}`}>
+                          {c.status}
+                        </span>
                       </div>
-                    )}
-                  </div>
-                ))}
+                      <div className="text-muted mt-1">{c.description}</div>
+                      {c.resolution && (
+                        <div className="mt-2 p-2 rounded bg-success bg-opacity-10 border border-success text-success">
+                          <strong><i className="bi bi-check2-circle me-1"></i>KPC Resolution:</strong> {c.resolution}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  {inquiries.map((i) => (
+                    <div key={`inq-${i.id}`} className="border rounded p-2 bg-white small">
+                      <div className="d-flex justify-content-between align-items-center gap-2">
+                        <strong>Inquiry: {i.subject}</strong>
+                        <span className={`badge font-mono ${i.status === 'RESOLVED' ? 'bg-success' : i.status === 'RESPONDED' ? 'bg-kpc-cobalt' : 'bg-secondary'}`}>
+                          {i.status}
+                        </span>
+                      </div>
+                      <div className="text-muted mt-1">{i.message}</div>
+                      {i.admin_reply && (
+                        <div className="mt-2 p-2 rounded bg-light border text-kpc-slate">
+                          <strong><i className="bi bi-chat-left-text me-1 text-kpc-cobalt"></i>KPC Reply:</strong> {i.admin_reply}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
+          )}
 
-          <div className="col-md-6">
-            <form noValidate onSubmit={handleReviewSubmit} className="kpc-card p-3">
-              <h6 className="fw-bold text-kpc-slate">Publish Verified Pattern Review</h6>
-              <div className="mb-2">
-                <label className="form-label small">Product</label>
-                <select
-                  className="form-select form-select-sm"
-                  value={reviewForm.product_id}
-                  onChange={(e) => setReviewForm({ ...reviewForm, product_id: e.target.value })}
-                >
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="mb-2">
-                <label className="form-label small">Rating (1-5)</label>
-                <select
-                  className="form-select form-select-sm"
-                  value={reviewForm.rating}
-                  onChange={(e) => setReviewForm({ ...reviewForm, rating: e.target.value })}
-                >
-                  {[5, 4, 3, 2, 1].map((n) => (
-                    <option key={n} value={n}>
-                      {n} Stars
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="mb-2">
-                <input
-                  type="text"
-                  className="form-control form-control-sm"
-                  placeholder="Review Headline"
-                  value={reviewForm.title}
-                  onChange={(e) => setReviewForm({ ...reviewForm, title: e.target.value })}
-                  required
-                />
-              </div>
-              <div className="mb-2">
-                <textarea
-                  rows="3"
-                  className="form-control form-control-sm"
-                  placeholder="Share casting dimensional performance & finish quality..."
-                  value={reviewForm.comment}
-                  onChange={(e) => setReviewForm({ ...reviewForm, comment: e.target.value })}
-                  required
-                ></textarea>
-              </div>
-              <button type="submit" className="btn btn-sm btn-kpc-cobalt">
-                Submit Verified Review
-              </button>
-            </form>
+          {supportSubTab === 'review' && (
+          <div className="row g-4">
+            <div className="col-lg-8">
+              <form noValidate onSubmit={handleReviewSubmit} className="kpc-card p-3 p-md-4">
+                <h6 className="fw-bold text-kpc-slate mb-3">Publish Verified Pattern Review</h6>
+                <div className="mb-2">
+                  <label className="form-label small">Product</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={reviewForm.product_id}
+                    onChange={(e) => setReviewForm({ ...reviewForm, product_id: e.target.value })}
+                  >
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="mb-2">
+                  <label className="form-label small">Rating (1-5)</label>
+                  <select
+                    className="form-select form-select-sm"
+                    value={reviewForm.rating}
+                    onChange={(e) => setReviewForm({ ...reviewForm, rating: e.target.value })}
+                  >
+                    {[5, 4, 3, 2, 1].map((n) => (
+                      <option key={n} value={n}>
+                        {n} Stars
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="mb-2">
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    placeholder="Review Headline"
+                    value={reviewForm.title}
+                    onChange={(e) => setReviewForm({ ...reviewForm, title: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="mb-2">
+                  <textarea
+                    rows="3"
+                    className="form-control form-control-sm"
+                    placeholder="Share casting dimensional performance & finish quality..."
+                    value={reviewForm.comment}
+                    onChange={(e) => setReviewForm({ ...reviewForm, comment: e.target.value })}
+                    required
+                  ></textarea>
+                </div>
+                <button type="submit" className="btn btn-sm btn-kpc-cobalt">
+                  Submit Verified Review
+                </button>
+              </form>
+            </div>
           </div>
+          )}
         </div>
       )}
 
