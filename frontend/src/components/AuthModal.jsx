@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { apiFetch, setTabAuth } from '../services/api';
+import { realtimeBus } from '../services/realtime';
 import { KPC_BRAND } from '../constants';
 import {
   findFirstFieldError,
@@ -101,6 +102,7 @@ export default function AuthModal({ show, companyInfo = null, customLogoUrl = nu
         }),
       });
       setTabAuth(data.access_token, data.user);
+      realtimeBus.publishLocal('USER_CREATED', data.user);
       onLoginSuccess(data.user, data.initial_bootstrap || null);
       onClose();
     } catch (err) {
@@ -160,6 +162,7 @@ export default function AuthModal({ show, companyInfo = null, customLogoUrl = nu
         body: JSON.stringify(cleanPayload),
       });
       setTabAuth(data.access_token, data.user);
+      realtimeBus.publishLocal('USER_CREATED', data.user);
       onLoginSuccess(data.user, data.initial_bootstrap || null);
       onClose();
     } catch (err) {

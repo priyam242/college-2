@@ -295,11 +295,17 @@ export default function App() {
           'QUOTATION_SENT',
           'QUOTATION_DECISION',
           'ORDER_CREATED',
+          'ORDER_DIRECT_CREATED',
           'ORDER_CANCELLED',
           'PRODUCTION_UPDATED',
+          'PRODUCTION_ISSUE',
+          'PRODUCTION_ISSUE_RESOLVED',
           'JOB_ASSIGNED',
           'PAYMENT_RECORDED',
           'INVENTORY_UPDATED',
+          'USER_CREATED',
+          'USER_STATUS_UPDATED',
+          'USER_DELETED',
         ].includes(evtName)
       ) {
         if (evt?.source !== 'local_tab') {

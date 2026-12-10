@@ -120,38 +120,6 @@ function SimpleCustomerOrderTracker({ order }) {
             </div>
           );
         })}
-      {cancelOrderModalId && (
-        <div className="modal d-block" style={{ backgroundColor: 'rgba(11, 19, 43, 0.7)', zIndex: 1080 }}>
-          <div className="modal-dialog modal-dialog-centered">
-            <form noValidate onSubmit={handleConfirmCancelOrder} className="modal-content">
-              <div className="modal-header bg-kpc-slate text-white">
-                <h5 className="modal-title fw-bold">
-                  <i className="bi bi-x-circle me-2 text-kpc-amber"></i>Cancel Pre-Machining Order
-                </h5>
-                <button type="button" className="btn-close btn-close-white" onClick={() => setCancelOrderModalId(null)}></button>
-              </div>
-              <div className="modal-body">
-                <label className="form-label small fw-semibold">Reason for pre-machining order cancellation</label>
-                <textarea
-                  rows="2"
-                  className="form-control form-control-sm"
-                  value={cancelOrderReason}
-                  onChange={(e) => setCancelOrderReason(e.target.value)}
-                  required
-                ></textarea>
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-sm btn-secondary" onClick={() => setCancelOrderModalId(null)}>
-                  Keep Order
-                </button>
-                <button type="submit" className="btn btn-sm btn-danger">
-                  Confirm Cancel
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
       </div>
     </div>
   );
