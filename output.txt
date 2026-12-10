@@ -1,60 +1,91 @@
 ================================================================================
-KHODEL PATTERN CRAFT — PATTERN CATALOGUE STUDIO & UX POLISH REPORT
+KHODEL PATTERN CRAFT — AUTOMATED MESSAGING ENGINE & 17-SCREEN BUG SWEEP REPORT
 ================================================================================
 
-1. ATOMIC MULTI-PHOTO UPLOAD & ZERO SVG PLACEHOLDERS ON REAL PHOTOS
-   - Backend (backend/app/schemas.py -> ProductCreate.skip_placeholder;
-     backend/app/routes/catalogue.py -> POST /api/catalogue/products/with-photos,
-     _store_product_image_uploads, _is_svg_placeholder, POST /api/catalogue/products/{id}/images):
-     * Added atomic multipart endpoint POST /api/catalogue/products/with-photos creating
-       a Product and uploading 1+ real photos (with primary_index selection and 2 MB
-       validation) in one transaction with 0 placeholder SVGs created when photos attach.
-     * Refactored upload_product_images to share _store_product_image_uploads, which
-       automatically purges generated SVG placeholder ProductImage rows when real images
-       upload and sets the uploaded photo as primary when no real image existed.
+1. CENTRALIZED AUTOMATED MESSAGING ENGINE
+   - Backend Service (backend/app/messaging_service.py, ws_manager.py,
+     models.py -> Notification, main.py -> DB_SCHEMA_VERSION = "2026.12.v12"):
+     * Added Notification schema columns (entity_type, entity_id, channel_status,
+       recipient_email, is_dismissed) migrated cleanly on cold start via
+       ensure_schema_migrations().
+     * Implemented dispatch_automated_message() persisting in-app alerts while
+       dispatching non-blocking SMTP HTML emails and Webhook JSON POSTs via
+       3-second daemon background threads with zero API latency impact.
+   - All 7 Mandatory Lifecycle Triggers Wired:
+     1) WELCOME_CUSTOMER (auth.py -> register_customer): sends welcome alert to
+        new Customer + registration notice to Admin.
+     2) RFQ_SUBMITTED (rfq.py -> submit_rfq, repeat_rfq_inquiry): notifies Admin
+        (link_tab="rfqs") and confirms receipt to Customer (link_tab="quotes").
+     3) QUOTATION_SENT / QUOTATION_REVISED (quotations.py): notifies Customer with
+        Quote #, GST total (CGST+SGST or IGST), and validity (link_tab="quotes").
+     4) ORDER_CONFIRMED (quotations.py -> decide_quotation & orders_production.py
+        -> create_admin_direct_order): notifies Admin (UTR/advance) & Customer
+        (Order # + GST Invoice #).
+     5) JOB_ASSIGNED / JOB_REOPENED (orders_production.py): notifies assigned
+        Employee with Job #, Pattern Title, Dimensions, Target Date, and
+        Admin Instructions (link_tab="jobs").
+     6) WORK_STARTED / WORK_COMPLETED + LOW_STOCK_ALERT (orders_production.py):
+        Start Work alerts Customer & Admin; Mark Work Completed alerts Admin &
+        Customer plus fires LOW_STOCK_ALERT when stock <= reorder_level.
+     7) ORDER_DISPATCHED & SUPPORT_REPLY (orders_production.py, billing.py):
+        Dispatch sends Transporter, Vehicle, LR/Bilty, Challan & balance alert;
+        Inquiry reply / QA Ticket resolution / Workshop Issue resolution alert
+        the recipient with exact Admin notes.
 
-2. CATEGORY-SYNCED PRESETS, AUTO-SKU, 3-BOX LxWxH INPUTS & FULL-WIDTH TABLE
-   - Frontend (frontend/src/components/AdminPortal.jsx):
-     * Replaced the redundant top Media Hub banner in tab === 'catalogue' with a
-       compact header (Pattern Catalogue count + "Manage Categories" + "+ Add New Pattern")
-       above a full-width products table featuring photo thumbnails, count badges, status
-       toggles, and unwrapped single-row Actions ("Edit & Photos" and "Delete").
-     * Replaced the cramped split sidebar form and separate editingProd modal with a
-       unified Add / Edit Pattern & Photos modal (productModalOpen) and Category Manager
-       modal (catManagerOpen).
-     * Added getCategoryPreset and computeNextSkuForPrefix so Wooden Patterns default cleanly
-       to KPC-WD-10X + Seasoned Burma Teak Wood + 2-Piece Split Wooden Pattern + IS 1513
-       Grade-A (±0.25 mm), Metallic CNC Patterns sync to KPC-AL-20X + CNC Aluminium 6061-T6,
-       Core Boxes sync to KPC-CB-30X, and custom categories sync to KPC-PT-40X.
-     * Replaced the single dimensions string box with 3 numeric Length (L) x Width (W) x
-       Height (H) mm inputs (parseDimsLWH / formatDimsLWH), clickable Supported Material
-       chips + custom material input, and an inline multi-photo uploader with compression,
-       thumbnail previews, primary selection, and existing photo management in Edit mode.
-     * Cleaned hardcoded text defaults in materialForm, supplierForm, newPO, and
-       directOrderForm inputs into muted placeholders and datalist suggestions.
+2. INTERACTIVE BELL DRAWER & ADMIN MESSAGING CONTROLS
+   - Frontend (frontend/src/components/NotificationBellDrawer.jsx, Navbar.jsx,
+     App.jsx, AdminPortal.jsx):
+     * Added unread badge on Navbar Bell opening a slide-over Automated Messages
+       & Alerts drawer with color-coded event badges, channel status, timestamp,
+       click-to-mark-read + deep-link tab jump, "Mark All Read", and "Clear".
+     * Added GET/POST/DELETE /api/billing/notifications endpoints (soft-dismiss
+       on Clear preserves immutable Admin dispatch audit history).
+     * Added Automated Messaging Channels config (SMTP / Webhook), Dispatch Log,
+       and "Send Test Automated Message" inside Admin -> Audit & Settings
+       (/api/admin/messaging/config, /logs, /test).
 
-3. VERIFICATION & LIVE PRODUCTION DEPLOYMENT PROOFS
-   - Pytest Suite (backend/tests/test_api.py): 24 passed, 1 warning in 16.64s.
-     (Includes test_catalogue_atomic_create_with_photos_and_zero_svg_placeholders
-      verifying POST /api/catalogue/products/with-photos primary_index & zero SVGs plus
-      placeholder SVG cleanup on subsequent real PNG upload.)
-   - Frontend Production Build (frontend && npm run build): vite build in 1.77s (0 errors).
-   - Playwright 1366x768 E2E Check (isolated temp SQLite DB, cleaned after):
-     * CAT_1_PASS: Compact header, breadcrumb, no overflow & zero Media Hub banner
-     * CAT_2_PASS: Single-row unwrapped table Actions verified
-     * CAT_3_PASS: Wooden Patterns auto-preset clean (KPC-WD-102 | Seasoned Burma Teak Wood)
-     * CAT_4_PASS: Switching to Metallic synced (KPC-AL-202 | CNC Aluminium 6061-T6)
-     * CAT_5_PASS: Atomic real photo published (src=/api/catalogue/images/db/4?v=81)
-     * CAT_6_PASS: Edit & Photos parsed 550x400x250 & displayed saved image
-     * CAT_7_PASS: Category Manager modal verified
-     * PLAYWRIGHT_ALL_PASS: console_errors=0 page_errors=0 bad_responses=0
-   - Live Production Deployment (https://khodal-pattern.vercel.app, origin/main):
-     * GET /                                        -> 200
-     * GET /api/health                              -> 200 (database_backend=postgresql, db_env_detected=true, db_fallback_reason=null)
-     * GET /api/catalogue/home-bundle               -> 200
-     * POST /api/catalogue/products/with-photos     -> 401 (unauthenticated check confirming route live)
+3. CROSS-SCREEN BUG & UX SWEEP
+   - Eliminated ALL window.prompt / window.alert calls across frontend/src/
+     (replaced with React modals for Resolve Workshop Issue, Cancel Order,
+     Reply to Customer Inquiry, and Resolve QA Complaint; grep verified 0 hits).
+   - Verified Raw Materials Edit / Adjust / Delete (safe FK nulling on
+     ProductionUpdate) and Supplier PO Receive Goods stock increment.
+   - Added sanitize_whatsapp_number() backend & frontend helper normalizing
+     Indian numbers cleanly to wa.me/<digits>.
+   - Propagated customLogoUrl / live company updates across Navbar, Sidebar,
+     AuthModal, AdminLoginPage, InvoiceModal, ChallanModal, and JobCardModal.
+   - Synced Casting Alloy -> Shrinkage % in CustomerPortal.jsx (New Custom CAD
+     Inquiry) and ProductDetailPage.jsx (Grey CI 1.0%, SG Iron 1.2%, Aluminium
+     1.3%, Bronze/Gunmetal 1.5%, Cast Steel 2.0%).
+   - Upgraded two-way Support & QA Ticket replies across Customer & Admin
+     portals and added Admin Resolution display + custom issue quantity in
+     EmployeePortal.jsx.
 
-4. CREDENTIALS REFERENCE
+4. VERIFICATION & LIVE PRODUCTION DEPLOYMENT PROOFS
+   - Frontend Prompt/Alert Grep: 0 matches for window.(prompt|alert) in frontend/src/.
+   - Pytest Suite (backend/tests/test_api.py): 26 passed, 1 warning in 31.05s
+     (including test_automated_messaging_all_7_triggers_and_bell_controls &
+      test_inventory_edit_delete_po_receive_and_whatsapp_sanitizer).
+   - Frontend Build (frontend && npm run build): vite build in 1.77s (0 errors).
+   - Playwright 1366x768 E2E Check (isolated SQLite DB, cleaned after):
+     * MSG_CHECK_1_PASS: WELCOME_CUSTOMER Bell badge = 1
+     * MSG_CHECK_2_PASS: Drawer opens and Mark All Read clears unread badge
+     * MSG_CHECK_3_PASS: Casting Alloy -> Shrinkage % auto-synced cleanly
+     * MSG_CHECK_4_PASS: Customer RFQ submitted
+     * MSG_CHECK_5_PASS: Admin Bell badge = 2
+     * MSG_CHECK_6_PASS: Deep-link click jumped directly to Admin RFQs tab
+     * MSG_CHECK_7_PASS: Raw Material Create -> Edit -> Delete verified
+     * MSG_CHECK_8_PASS: Audit & Settings Messaging Config & Test Automated Message verified
+     * MSG_CHECK_9_PASS: Reset Password modal rendered cleanly
+     * CONSOLE_ERRORS=0 PAGE_ERRORS=0 BAD_RESPONSES=0
+   - Live Production Verification (https://khodal-pattern.vercel.app):
+     * GET /                              -> 200
+     * GET /api/health                    -> 200 (postgresql, db_env_detected=true, db_fallback_reason=null)
+     * GET /api/catalogue/home-bundle     -> 200
+     * GET /api/admin/messaging/logs      -> 401 (unauthenticated check confirming route live)
+     * DELETE /api/billing/notifications/clear -> 401 (confirming route live)
+
+5. CREDENTIALS REFERENCE
    - Admin (Proprietor): admin@khodelpattern.com    / Admin@123  ("Workshop Staff" tab)
    - Employee (Staff):   employee@khodelpattern.com / Emp@123    ("Workshop Staff" tab)
    - Customer (Buyer):   customer@khodelpattern.com / Cust@123   ("Customer" tab)
